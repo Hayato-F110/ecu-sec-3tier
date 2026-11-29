@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { type EcuSummary, listEcus, versionLabel } from "./api";
+import { type EcuSummary, listEcus, REVIEW_LABELS, versionLabel } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
 
 /** 自社 ECU 一覧。どの ECU が見えるかは API が会社で絞り込む（画面では絞らない） */
@@ -40,6 +40,8 @@ export const EcuList = ({ token }: { token: string }) => {
           <th>品番</th>
           <th>車種</th>
           <th>最新の版</th>
+          <th>承認済みの版の確認</th>
+          <th>未読</th>
         </tr>
       </thead>
       <tbody>
@@ -55,6 +57,12 @@ export const EcuList = ({ token }: { token: string }) => {
                 ? "未入力"
                 : versionLabel(ecu.latest_version, ecu.latest_status)}
             </td>
+            <td>
+              {ecu.review_status === null
+                ? ""
+                : (REVIEW_LABELS[ecu.review_status] ?? ecu.review_status)}
+            </td>
+            <td>{ecu.unread_count > 0 ? `${ecu.unread_count} 件` : ""}</td>
           </tr>
         ))}
       </tbody>
