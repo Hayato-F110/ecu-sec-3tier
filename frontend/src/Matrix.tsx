@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import {
   getMatrix,
+  isHidden,
   type MatrixView,
   REVIEW_LABELS,
   type ReviewStatus,
@@ -38,7 +39,8 @@ export const Matrix = ({
       },
       (e: unknown) => {
         if (!active) return;
-        setView(null);
+        // 一時的な失敗では、前に読んだ表と書きかけの理由を残す
+        if (isHidden(e)) setView(null);
         setError(e);
       },
     );
@@ -54,8 +56,8 @@ export const Matrix = ({
     return [...byId];
   }, [view]);
 
-  if (error !== null) return <ErrorMessage error={error} />;
-  if (view === null) return <p>読み込み中…</p>;
+  if (view === null)
+    return error !== null ? <ErrorMessage error={error} /> : <p>読み込み中…</p>;
 
   // 確認状況で絞ると、承認済みの版がない行（確認状況が空）はどれにも当たらない
   const rows = view.rows.filter(
@@ -95,7 +97,11 @@ export const Matrix = ({
             ))}
           </select>
         </label>
+        <button type="button" onClick={() => setReload((n) => n + 1)}>
+          最新の表を表示
+        </button>
       </div>
+      {error !== null && <ErrorMessage error={error} />}
       {rows.length === 0 ? (
         <p>該当なし</p>
       ) : (

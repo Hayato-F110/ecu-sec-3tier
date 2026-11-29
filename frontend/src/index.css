@@ -35,6 +35,12 @@ textarea {
   box-sizing: border-box;
 }
 
+/* コメントの本文：改行をそのまま出し、長い文字列は枠の中で折り返す */
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .error {
   color: #b00020;
 }

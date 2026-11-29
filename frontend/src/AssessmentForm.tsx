@@ -124,6 +124,7 @@ export const AssessmentForm = ({
   restore,
   onRestored,
   onDraftChange,
+  onApproved,
 }: {
   token: string;
   ecuId: number;
@@ -136,6 +137,8 @@ export const AssessmentForm = ({
   onRestored?: () => void;
   /** 保存していない入力が変わるたびに呼ぶ。入力がない・保存したら null */
   onDraftChange?: (input: KeptInput | null) => void;
+  /** 版を承認したら呼ぶ（同じ画面のコメントを、新しい版のものにするため。SC3-15） */
+  onApproved?: () => void;
 }) => {
   const [view, setView] = useState<AssessmentView | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -285,6 +288,7 @@ export const AssessmentForm = ({
       setRestored(false);
       setSkipped(false);
       setReason("");
+      if (result.assessment?.status === "approved") onApproved?.();
     } catch (e: unknown) {
       if (currentTarget.current !== sentFor) return;
       setActionError({ target: sentFor, error: e });

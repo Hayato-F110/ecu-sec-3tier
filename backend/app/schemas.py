@@ -177,8 +177,16 @@ class ThreadOut(CommentOut):
     answers: list[CommentOut]
 
 
+class MatrixItem(BaseModel):
+    id: int
+    code: str
+    title: str
+
+
 class CommentsView(BaseModel):
     version: int | None
+    # 質問の対象に選べる対策項目（全社共通のマスタ）。承認済みの版がなければ空
+    items: list[MatrixItem]
     threads: list[ThreadOut]
 
 
@@ -219,12 +227,6 @@ class AssessmentView(BaseModel):
 # ---- 一括確認マトリクス（メーカー用）。返す欄はここで決めたものだけ ----
 # 根拠の説明・対応予定日・差し戻しの理由・申請者・承認者は、承認済みの版でも返さない
 # （docs/test-plans/SC3-11.md）。欄を足すときは、テストの決めた集合も直す
-
-
-class MatrixItem(BaseModel):
-    id: int
-    code: str
-    title: str
 
 
 class MatrixCell(BaseModel):

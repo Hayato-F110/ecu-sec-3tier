@@ -7,6 +7,7 @@ import {
   type CommentOut,
   type CommentsView,
   getComments,
+  isHidden,
   markRead,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
@@ -17,29 +18,41 @@ const BODY_MAX = 2000;
 const allOf = (view: CommentsView): CommentOut[] =>
   view.threads.flatMap((t) => [t, ...t.answers]);
 
-/** 1件のコメント。本文は文字のまま出す（HTML として読まない） */
-const Item = ({ comment }: { comment: CommentOut }) => (
+/** 1件のコメント。本文は文字のまま出す（HTML として読まない）。target は質問の対象 */
+const Item = ({
+  comment,
+  target,
+}: {
+  comment: CommentOut;
+  target?: string;
+}) => (
   <div>
     <p>
       {COMMENT_LABELS[comment.kind] ?? comment.kind}（{comment.company_name}、
       {new Date(comment.created_at).toLocaleString("ja-JP")}）
       {comment.unread && <strong>未読</strong>}
     </p>
+    {target !== undefined && <p>{`対象：${target}`}</p>}
     <p className="comment-body">{comment.body}</p>
   </div>
 );
 
-/** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す */
+const WHOLE_ECU = "ECU 全体";
+
+/** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す。items があれば、質問の対象を選べる */
 const Writer = ({
   label,
   button,
+  items,
   onSend,
 }: {
   label: string;
   button: string;
-  onSend: (body: string) => Promise<void>;
+  items?: CommentsView["items"];
+  onSend: (body: string, itemId: number | null) => Promise<void>;
 }) => {
   const [body, setBody] = useState("");
+  const [item, setItem] = useState(""); // "" は ECU 全体
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -47,8 +60,9 @@ const Writer = ({
     setSending(true);
     setError(null);
     try {
-      await onSend(body);
+      await onSend(body, item === "" ? null : Number(item));
       setBody("");
+      setItem("");
     } catch (e: unknown) {
       setError(e);
     } finally {
@@ -58,6 +72,21 @@ const Writer = ({
 
   return (
     <div>
+      {items !== undefined && (
+        <select
+          aria-label={`${label}の対象`}
+          value={item}
+          disabled={sending}
+          onChange={(e) => setItem(e.target.value)}
+        >
+          <option value="">{WHOLE_ECU}</option>
+          {items.map((i) => (
+            <option key={i.id} value={String(i.id)}>
+              {i.title}
+            </option>
+          ))}
+        </select>
+      )}
       <label>
         {label}
         <textarea
@@ -87,10 +116,13 @@ export const Comments = ({
   token,
   ecuId,
   role,
+  refresh = 0,
 }: {
   token: string;
   ecuId: number;
   role: string;
+  /** 上の部品が増やすと読み直す（同じ画面で版を承認したときなど） */
+  refresh?: number;
 }) => {
   const [view, setView] = useState<CommentsView | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -114,20 +146,30 @@ export const Comments = ({
       },
       (e: unknown) => {
         if (!active) return;
-        setView(null);
+        // 一時的な失敗では、前に読んだ内容と書きかけを残す
+        if (isHidden(e)) setView(null);
         setError(e);
       },
     );
     return () => {
       active = false;
     };
-  }, [token, ecuId, reload]);
+  }, [token, ecuId, reload, refresh]);
 
-  if (error !== null) return <ErrorMessage error={error} />;
-  if (view === null) return <p>コメントを読み込み中…</p>;
+  if (view === null)
+    return error !== null ? (
+      <ErrorMessage error={error} />
+    ) : (
+      <p>コメントを読み込み中…</p>
+    );
   if (view.version === null)
     return <p>承認済みの版がないため、コメントはありません</p>;
-  const { version } = view;
+  const { version, items } = view;
+  const targetOf = (c: CommentOut) => {
+    if (c.kind !== "question") return undefined;
+    if (c.item_id === null) return WHOLE_ECU;
+    return items.find((i) => i.id === c.item_id)?.title ?? "不明な対策項目";
+  };
 
   const send = async (comment: CommentIn) => {
     await addComment(token, ecuId, comment);
@@ -137,11 +179,15 @@ export const Comments = ({
   return (
     <section>
       <h3>{`版 ${version} のコメント`}</h3>
+      <button type="button" onClick={() => setReload((n) => n + 1)}>
+        最新のコメントを表示
+      </button>
+      {error !== null && <ErrorMessage error={error} />}
       {view.threads.length === 0 && <p>コメントはありません</p>}
       <ul>
         {view.threads.map((t) => (
           <li key={t.id}>
-            <Item comment={t} />
+            <Item comment={t} target={targetOf(t)} />
             <ul>
               {t.answers.map((a) => (
                 <li key={a.id}>
@@ -162,10 +208,20 @@ export const Comments = ({
         ))}
       </ul>
       {role === "reviewer" && (
+        // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
         <Writer
+          key={version}
           label="質問"
           button="質問する"
-          onSend={(body) => send({ kind: "question", version, body })}
+          items={items}
+          onSend={(body, itemId) =>
+            send({
+              kind: "question",
+              version,
+              body,
+              ...(itemId === null ? {} : { item_id: itemId }),
+            })
+          }
         />
       )}
     </section>

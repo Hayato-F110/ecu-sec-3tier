@@ -85,6 +85,8 @@ export type CommentOut = {
 export type CommentsView = {
   /** 最新の承認済みの版の番号。なければ null */
   version: number | null;
+  /** 質問の対象に選べる対策項目（承認済みの版がなければ空） */
+  items: { id: number; code: string; title: string }[];
   threads: (CommentOut & { answers: CommentOut[] })[];
 };
 
@@ -110,6 +112,10 @@ export class ApiError extends Error {
     this.details = details;
   }
 }
+
+/** 見る権限がない・見えない。前に読んだ内容も画面に残さない */
+export const isHidden = (error: unknown) =>
+  error instanceof ApiError && (error.status === 403 || error.status === 404);
 
 /** API の理由（detail）を画面に並べる状態コード。保存が重なった 409 と承認待ちの 409 のように、
  *  同じ状態コードでも理由が違うため。401・403・404 は画面の決まった文言だけにする */

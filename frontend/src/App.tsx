@@ -73,6 +73,8 @@ export const AssessmentPage = ({
 }) => {
   const { ecuId } = useParams();
   const id = toEcuId(ecuId);
+  // 承認するたびに増やし、コメントを読み直す
+  const [approvals, setApprovals] = useState(0);
   const restore =
     kept !== null && kept.ecuId === id && sameEmail(kept.email, email)
       ? { base: kept.base, rows: kept.rows }
@@ -92,6 +94,7 @@ export const AssessmentPage = ({
             role={role}
             restore={restore}
             onRestored={onRestored}
+            onApproved={() => setApprovals((n) => n + 1)}
             onDraftChange={(input) =>
               onDraftChange?.(
                 input === null ? null : { ...input, email, ecuId: id },
@@ -104,6 +107,7 @@ export const AssessmentPage = ({
             token={token}
             ecuId={id}
             role={role}
+            refresh={approvals}
           />
         </>
       ) : (

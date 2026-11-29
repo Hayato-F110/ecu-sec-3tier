@@ -29,10 +29,10 @@ export const ReviewCell = ({
     setError(null);
     try {
       await reviewEcu(token, ecuId, body);
+      // 成功したら、押せないまま読み直しを待つ（もう一度押させない）
       onDone();
     } catch (e: unknown) {
       setError(e);
-    } finally {
       setSending(false);
     }
   };
