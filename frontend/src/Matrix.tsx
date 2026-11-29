@@ -56,8 +56,20 @@ export const Matrix = ({
     return [...byId];
   }, [view]);
 
-  if (view === null)
-    return error !== null ? <ErrorMessage error={error} /> : <p>読み込み中…</p>;
+  // 失敗したときも読み直せるようにする（ブラウザの再読み込みはログアウトになるため）
+  const retry = (
+    <button type="button" onClick={() => setReload((n) => n + 1)}>
+      最新の表を表示
+    </button>
+  );
+  if (view === null && error !== null)
+    return (
+      <>
+        {retry}
+        <ErrorMessage error={error} />
+      </>
+    );
+  if (view === null) return <p>読み込み中…</p>;
 
   // 確認状況で絞ると、承認済みの版がない行（確認状況が空）はどれにも当たらない
   const rows = view.rows.filter(
@@ -97,9 +109,7 @@ export const Matrix = ({
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => setReload((n) => n + 1)}>
-          最新の表を表示
-        </button>
+        {retry}
       </div>
       {error !== null && <ErrorMessage error={error} />}
       {rows.length === 0 ? (

@@ -156,14 +156,24 @@ export const Comments = ({
     };
   }, [token, ecuId, reload, refresh]);
 
-  if (view === null)
-    return error !== null ? (
-      <ErrorMessage error={error} />
-    ) : (
-      <p>コメントを読み込み中…</p>
-    );
+  // どの場合も、失敗の理由と読み直すボタンを出す（ブラウザの再読み込みはログアウトになるため）
+  const retry = (
+    <>
+      <button type="button" onClick={() => setReload((n) => n + 1)}>
+        最新のコメントを表示
+      </button>
+      {error !== null && <ErrorMessage error={error} />}
+    </>
+  );
+  if (view === null && error !== null) return retry;
+  if (view === null) return <p>コメントを読み込み中…</p>;
   if (view.version === null)
-    return <p>承認済みの版がないため、コメントはありません</p>;
+    return (
+      <section>
+        <p>承認済みの版がないため、コメントはありません</p>
+        {retry}
+      </section>
+    );
   const { version, items } = view;
   const targetOf = (c: CommentOut) => {
     if (c.kind !== "question") return undefined;
@@ -179,10 +189,7 @@ export const Comments = ({
   return (
     <section>
       <h3>{`版 ${version} のコメント`}</h3>
-      <button type="button" onClick={() => setReload((n) => n + 1)}>
-        最新のコメントを表示
-      </button>
-      {error !== null && <ErrorMessage error={error} />}
+      {retry}
       {view.threads.length === 0 && <p>コメントはありません</p>}
       <ul>
         {view.threads.map((t) => (
