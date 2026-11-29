@@ -328,7 +328,7 @@ def test_change_request_comment_is_in_audit_log(api: Api) -> None:
     logs = api.session.scalars(select(AuditLog).where(AuditLog.id > before)).all()
     assert {(log.action, log.target) for log in logs} == {
         ("request_change", f"assessment:{comment.assessment_id}"),
-        ("add_comment", f"comment:{comment.id}"),
+        ("comment_change_request", f"comment:{comment.id}"),
     }
     assert {log.user_id for log in logs} == {api.user(OEM_REVIEWER).id}
 

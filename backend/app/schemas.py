@@ -1,7 +1,7 @@
 """API の入力と出力の形（Pydantic）。形の誤りは 422 になる。"""
 
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -52,6 +52,9 @@ class EcuSummary(BaseModel):
     vehicle_model: str
     latest_version: int | None
     latest_status: str | None
+    # 最新の承認済みの版の、メーカーの確認状況（修正依頼中を一覧に出す）。未読の件数は見る人ごと
+    review_status: str | None
+    unread_count: int
 
 
 class EntryIn(BaseModel):
@@ -120,6 +123,65 @@ class ChangeRequestIn(BaseModel):
     reason: ReasonText
 
 
+# ---- コメント（SC3-15） ----
+
+# 本文の番号。PostgreSQL の BIGINT を超えると DB で 500 になるので、入口で止める
+RowId = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+
+class QuestionIn(BaseModel):
+    """メーカーの質問。item_id がなければ ECU 全体への質問"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["question"]
+    version: SeenVersion
+    item_id: RowId | None = None
+    body: ReasonText
+
+
+class AnswerIn(BaseModel):
+    """サプライヤの回答。対策項目は質問と同じにする（本文では決められない）"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["answer"]
+    parent_id: RowId
+    body: ReasonText
+
+
+class ReadIn(BaseModel):
+    """画面で見た、いちばん大きいコメントの番号"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    up_to_id: RowId
+
+
+class UnreadOut(BaseModel):
+    unread_count: int
+
+
+class CommentOut(BaseModel):
+    id: int
+    kind: str
+    item_id: int | None
+    body: str
+    # 書いた人は会社の名前だけ（メールアドレス・利用者の番号は返さない）
+    company_name: str
+    created_at: datetime
+    unread: bool
+
+
+class ThreadOut(CommentOut):
+    answers: list[CommentOut]
+
+
+class CommentsView(BaseModel):
+    version: int | None
+    threads: list[ThreadOut]
+
+
 class ReviewOut(BaseModel):
     ecu_id: int
     version: int
@@ -181,6 +243,7 @@ class MatrixRow(BaseModel):
     vehicle_model: str
     version: int | None
     review_status: str | None
+    unread_count: int
     cells: list[MatrixCell]
 
 

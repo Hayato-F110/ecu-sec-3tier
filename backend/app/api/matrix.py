@@ -34,12 +34,13 @@ from app.schemas import (
     MatrixView,
     ReviewOut,
 )
+from app.unread import unread_counts
 
 router = APIRouter(prefix="/api/matrix", tags=["matrix"])
 
 
 @router.get("", response_model=MatrixView)
-def get_matrix(_user: OemUser, db: Db) -> MatrixView:
+def get_matrix(user: OemUser, db: Db) -> MatrixView:
     items = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)).all()
 
     # ECU ごとの、承認済みの版の中でいちばん大きい番号（作業中の版は見ない）
@@ -68,6 +69,7 @@ def get_matrix(_user: OemUser, db: Db) -> MatrixView:
         ).tuples()
     }
 
+    unread = unread_counts(db, user, list(approved))
     rows = []
     for ecu, company in db.execute(
         select(Ecu, Company)
@@ -85,6 +87,7 @@ def get_matrix(_user: OemUser, db: Db) -> MatrixView:
                 vehicle_model=ecu.vehicle_model,
                 version=a.version if a else None,
                 review_status=a.review_status if a else None,
+                unread_count=unread.get(ecu.id, 0),
                 cells=[
                     MatrixCell(item_id=m.id, status=statuses.get((a.id, m.id)) if a else None)
                     for m in items
@@ -163,7 +166,7 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
         db.add(
             AuditLog(
                 user_id=user.id,
-                action="add_comment",
+                action="comment_change_request",
                 target=f"comment:{comment.id}",
                 ip=client_ip(request),
             )
