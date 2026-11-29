@@ -187,12 +187,19 @@ def test_other_company_looks_the_same_as_missing(api: Api, route: Route) -> None
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/ecus", "/api/ecus/{ecu_id}/assessment", "/api/ecus/{ecu_id}/comments"]
+    ("path", "part_no"),
+    [
+        ("/api/ecus", "DMY-A004"),
+        # 下書きだけの ECU と、承認済みの版がある ECU
+        ("/api/ecus/{ecu_id}/assessment", "DMY-A004"),
+        ("/api/ecus/{ecu_id}/assessment", "DMY-A002"),
+        # 承認済みの版とコメントがある ECU（空の応答どうしの比べで通らない）
+        ("/api/ecus/{ecu_id}/comments", "DMY-A002"),
+    ],
 )
-def test_query_parameters_do_not_widen_scope(api: Api, path: str) -> None:
+def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) -> None:
     b = company_named_like(api.session, SUPPLIER, "b")
-    # 承認済みの版とコメントがある ECU（空の応答どうしの比べで通らない）
-    url = path.format(ecu_id=ecu_by_part_no(api.session, "DMY-A002").id)
+    url = path.format(ecu_id=ecu_by_part_no(api.session, part_no).id)
     plain = api.get(url, A_USERS[0])
     assert plain.status_code == 200
     if path == "/api/ecus":

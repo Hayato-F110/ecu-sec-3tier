@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, latest_approved
 from app.deps import Db, MemberUser, VisibleEcu, commenter_of_ecu
-from app.models import AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
+from app.models import Assessment, AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
 from app.schemas import (
     AnswerIn,
     CommentOut,
@@ -117,6 +117,21 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
             )
         ).one_or_none()
         if parent is None:
+            # 同じ ECU の前の版の質問なら、版が変わったことを伝える（同じ ECU の中だけを調べるので、
+            # 他社・ほかの ECU のコメントは、存在しない番号と同じ 422 のまま）
+            old = db.scalar(
+                select(Comment.id)
+                .join(Assessment, Assessment.id == Comment.assessment_id)
+                .where(
+                    Comment.id == body.parent_id,
+                    Comment.kind == "question",
+                    Assessment.ecu_id == ecu.id,
+                )
+            )
+            if old is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, detail="新しい版が承認されました。見直してください"
+                )
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, detail="回答する質問がありません"
             )

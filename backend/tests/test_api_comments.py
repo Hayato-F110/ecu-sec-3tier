@@ -289,10 +289,6 @@ def bad_parent(api: Api, case: str) -> tuple[Ecu, int]:
         return rejected, seeded(s, pending, "question").id
     if case == "他社の ECU の質問":
         return pending, seeded(s, api.ecu("DMY-B002"), "question").id
-    if case == "前の版の質問":
-        parent = seeded(s, pending, "question").id
-        assert approve(api, pending).status_code == 200  # v2 が承認され、v1 は前の版になる
-        return pending, parent
     assert case == "存在しない番号"
     return pending, (s.scalar(select(func.max(Comment.id))) or 0) + 1000
 
@@ -302,7 +298,6 @@ BAD_PARENTS = [
     "修正依頼",
     "同じ会社の別の ECU の質問",
     "他社の ECU の質問",
-    "前の版の質問",
     "存在しない番号",
 ]
 
@@ -313,6 +308,20 @@ def test_answer_needs_question_of_same_version(api: Api, case: str) -> None:
     before = snapshot(api.session)
     res = answer(api, ecu, parent)
     assert res.status_code == 422, res.text
+    assert snapshot(api.session) == before
+
+
+def test_answer_to_question_of_old_version_is_409(api: Api) -> None:
+    """回答を書いている間に新しい版が承認されたら、質問のときと同じ理由を返す"""
+    ecu = api.ecu(PENDING)
+    parent = seeded(api.session, ecu, "question").id
+    assert approve(api, ecu).status_code == 200  # v2 が承認され、v1 は前の版になる
+    before = snapshot(api.session)
+    res = answer(api, ecu, parent)
+    assert (res.status_code, res.json()["detail"]) == (
+        409,
+        "新しい版が承認されました。見直してください",
+    )
     assert snapshot(api.session) == before
 
 
@@ -378,6 +387,12 @@ def test_other_company_cannot_reach_comments(api: Api, email: str, part_no: str)
 def test_bad_body_from_other_company_is_404_not_422(api: Api) -> None:
     res = ask(api, api.ecu(PENDING), B_APPROVER, body="")
     assert (res.status_code, res.json()) == (404, NOT_FOUND)
+
+
+@pytest.mark.parametrize("email", [A_EDITOR, A_ADMIN, OEM_ADMIN])
+def test_wrong_role_with_bad_body_is_403_before_422(api: Api, email: str) -> None:
+    """質問も回答もできない役割には、本文の形を調べる前に 403"""
+    assert ask(api, api.ecu(APPROVED_ONLY), email, body="").status_code == 403
 
 
 def test_missing_ecu_is_404_for_oem(api: Api) -> None:
