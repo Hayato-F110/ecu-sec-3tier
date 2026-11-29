@@ -4,15 +4,36 @@
 - 呼べるのはメーカーの会社のシステム管理者・確認者だけ（app/deps.py の oem_user）
 - 承認済みの版だけを見せる。新しい版が承認されるまで、前の承認済みの版を見せる（決まり4）
 - 下書き・承認待ち・差し戻しの版の中身は、どの形でも返さない
-- 読むだけなので監査ログは書かない
+- 一覧は読むだけなので監査ログは書かない。確認完了・修正依頼は監査ログに残す
 """
 
-from fastapi import APIRouter
-from sqlalchemy import and_, func, select
+from typing import Annotated
 
-from app.deps import Db, OemUser
-from app.models import Assessment, AssessmentEntry, Company, Ecu, MeasureItem
-from app.schemas import MatrixCell, MatrixItem, MatrixRow, MatrixView
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from sqlalchemy import and_, func, select
+from sqlalchemy.exc import IntegrityError
+
+from app.api.ecus import client_ip, commit_with_log
+from app.deps import Db, OemUser, reviewer_of_ecu
+from app.models import (
+    Assessment,
+    AssessmentEntry,
+    AuditLog,
+    Comment,
+    Company,
+    Ecu,
+    MeasureItem,
+    User,
+)
+from app.schemas import (
+    ChangeRequestIn,
+    ConfirmIn,
+    MatrixCell,
+    MatrixItem,
+    MatrixRow,
+    MatrixView,
+    ReviewOut,
+)
 
 router = APIRouter(prefix="/api/matrix", tags=["matrix"])
 
@@ -73,3 +94,82 @@ def get_matrix(_user: OemUser, db: Db) -> MatrixView:
     return MatrixView(
         items=[MatrixItem(id=m.id, code=m.code, title=m.title) for m in items], rows=rows
     )
+
+
+# ---- 確認完了・修正依頼（docs/test-plans/SC3-15.md の #1〜#3） ----
+# 調べる順番：401 → メーカーの会社か（403）→ ECU があるか（404）→ 確認者か（403）
+# → 本文の形（422）→ 状態（409）
+
+Reviewer = Annotated[tuple[Ecu, User], Depends(reviewer_of_ecu)]
+# 「result」の値で形を選ぶ（修正依頼のときだけ理由が必須。確認完了に理由を送ると 422）
+ReviewIn = Annotated[ConfirmIn | ChangeRequestIn, Body(discriminator="result")]
+
+
+@router.post("/ecus/{ecu_id}/review", response_model=ReviewOut)
+def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> ReviewOut:
+    """最新の承認済みの版に、確認完了か修正依頼を記録する（1つの版に1回だけ）。
+    修正依頼の理由は、種類「修正依頼」のコメントとして残す（監査ログには入れない）。
+    修正依頼のあと、サプライヤが保存すると新しい版の下書きができる（app/api/ecus.py の new_version）
+    """
+    ecu, user = target
+    # ECU の行と版をロックしてから状態を確かめる（同時の確認を1つずつにする）
+    db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    current = db.scalars(
+        select(Assessment)
+        .where(Assessment.ecu_id == ecu.id, Assessment.status == "approved")
+        .order_by(Assessment.version.desc())
+        .limit(1)
+        .with_for_update()
+    ).one_or_none()
+    if current is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="承認済みの版がありません")
+    if body.version > current.version:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="その版はまだ承認されていません")
+    if body.version < current.version:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="新しい版が承認されました。見直してください"
+        )
+    if current.review_status != "unreviewed":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="この版はすでに確認済みです")
+
+    # DB の時計（トランザクションの開始の時刻）。ほかのコメント・監査ログの日時（server_default
+    # の now()）と同じ時計にし、アプリと DB の時計のずれで並びが前後しないようにする。
+    # 欄を書き換える前に読む（この問い合わせの前に、書きかけの行が自動で DB に送られ、
+    # 「確認者があれば日時も必須」の制約に当たるため）
+    now = db.scalar(select(func.now()))
+    current.review_status = body.result
+    current.reviewed_by = user.id
+    current.reviewed_at = now
+    if isinstance(body, ChangeRequestIn):
+        # コメントの日時は確認の日時にそろえる（同じ1回の操作なので、並べたとき前後しない）
+        comment = Comment(
+            assessment_id=current.id,
+            author_id=user.id,
+            kind="change_request",
+            body=body.reason,
+            created_at=current.reviewed_at,
+        )
+        db.add(comment)
+        # コメントの番号を得るために DB へ送る。ここで制約に当たっても 500 にせず、
+        # 確定のときと同じく 409 にし、何も残さない
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
+            ) from exc
+        # コメントも監査ログでたどれるように、コメントの番号の行を足す（本文は入れない。決まり5）
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                action="add_comment",
+                target=f"comment:{comment.id}",
+                ip=client_ip(request),
+            )
+        )
+        action = "request_change"
+    else:
+        action = "confirm"
+    commit_with_log(db, user, action, current, request)
+    return ReviewOut(ecu_id=ecu.id, version=current.version, review_status=current.review_status)
