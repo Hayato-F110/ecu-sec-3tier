@@ -6,10 +6,10 @@
 
 - ブランチ `feature/SC3-30-api-fixtures`（リモートにもある。赤の版 `eb81b42`）、作業場所 `.claude/worktrees/api-fixtures`。設計は (b)：API のテストが実際の応答を `frontend/src/fixtures/` に書き出し、画面のテストの見本に使う（11/29 にオーナーが決めた）
 - `/code-review` は1回済み（上限。テストと見本だけの変更）。指摘10件のうち9件を直し、1件（見本の種類）は一部だけ直す。ログインと書き込みの応答の見本は残るリスクに書く
-- 作業場所 `.claude/worktrees/handoff` は、`/end-day` の PR をマージしたら `git worktree remove` で消してよい。手元の main は `git pull --ff-only` で最新にする
 - 完了条件は `789c22d` で確かめた（`tmp/done30.log`）：版のない ECU の entries を空にすると API 1件、見本を書き直すと画面1件が落ちる。戻すと API 733件・画面107件
+- レビューの前の版 `7edd478` で API 744件・ruff が通過（`tmp/final30.log`）。レビューの直しのあとの版では、まだ流していない（下の3）
 - 次にやること：
-  1. `tmp/export30.log` を読む（止める前に裏で流した。赤 → 見本の書き出し → 作業場所へ写す → 元の場所を戻す）。最後に「元の場所の変更 なし」と「見本」が出ていること、元の場所が main で変更なしのことを確かめる。出ていなければログを全部読み、`node tmp/export30.mjs eb81b42` を流し直す（元の場所に変更が残っていたら、先に中身を見る）
+  1. 済み：赤の版 `eb81b42` で見本のテストを流すと12件が落ち、書き出したあとは19件通過（`tmp/export30.log`）。元の場所は変更なしで main に戻った。**書き出した見本11個は、作業場所 `.claude/worktrees/api-fixtures` の `frontend/src/fixtures/` にあり、まだコミットしていない**（画面の検査の前のため。消さない）
   2. 作業場所の `frontend` で `npm test`・`npm run lint`・`npm run build`。通ったらコミット（`&&` でつなぎ、落ちたらコミットしない）
   3. `bash tmp/final30.sh <版>` で API の全部のテスト。レビューの指摘の変え方（API の欄の名前を変える、欄を消す、`UPDATE_FIXTURES` の条件を外す、見出しの並びを変える）で落ちることを1つずつ確かめる
   4. PR を出す（説明は PR #55 の形。NG の版：`f3fcbeb`・`9d80b21`・`eb81b42`。直しの証拠の表）。最後のレビューのあとに直したので、**マージはオーナーが決める**
