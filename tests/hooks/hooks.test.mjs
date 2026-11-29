@@ -475,7 +475,7 @@ describe("no-idle-stop（SC3-60）", () => {
     assert.equal(stop("次：③", { session_crons: [{ id: "c" }] }), null);
   });
   test("終わった処理は数えない", () => {
-    for (const status of ["completed", "failed", "killed", "stopped"])
+    for (const status of ["completed", "failed", "killed", "stopped", "cancelled"])
       assert.notEqual(stop("次：③", { background_tasks: [{ id: "a", status }] }), null, status);
   });
   test("課題ごとの理由がある「なし」は通す", () => {
@@ -483,8 +483,11 @@ describe("no-idle-stop（SC3-60）", () => {
     assert.equal(stop("**進められる作業：なし（SC3-15：答え待ち）**"), null);
   });
   test("オーナーが止めた・使用量の上限も通す", () => {
-    assert.equal(stop("進められる作業：なし（オーナーが止めた）"), null);
-    assert.equal(stop("進められる作業：なし（使用量の上限）"), null);
+    for (const why of ["オーナーが止めた", "使用量の上限", "1日の終わり", "確認だけの依頼", "残りの課題なし"])
+      assert.equal(stop(`進められる作業：なし（${why}）`), null, why);
+    // 決めた言葉を含むだけの文は通さない
+    assert.notEqual(stop("進められる作業：なし（1日の終わりではないが様子を見る）"), null);
+    assert.notEqual(stop("進められる作業：なし（オーナーが止めたわけではない）"), null);
   });
   test("理由のない「なし」、課題のない理由、コードの中の行は止める", () => {
     assert.notEqual(stop("進められる作業：なし"), null);
@@ -494,13 +497,33 @@ describe("no-idle-stop（SC3-60）", () => {
     assert.notEqual(stop("```\n進められる作業：なし（SC3-15：答え待ち）\n```"), null);
     assert.notEqual(stop("「進められる作業：なし（SC3-15：答え待ち）」と書けば通る"), null);
   });
+  test("かっこの外の文を、理由と数えない", () => {
+    assert.notEqual(stop("進められる作業：なし（）。次は SC3-30：実装（③）"), null);
+    assert.notEqual(stop("進められる作業：なし（答え待ち）。SC3-30：明日（予定）"), null);
+  });
+  test("理由のない課題が1つでもあれば止める。URL は理由と数えない", () => {
+    assert.notEqual(stop("進められる作業：なし（SC3-15：答え待ち、SC3-30、SC3-31）"), null);
+    assert.notEqual(stop("進められる作業：なし（SC3-15 https://github.com/x/pull/53）"), null);
+    assert.notEqual(stop("進められる作業：なし（SC3-15：https://github.com/x/pull/53）"), null);
+    assert.notEqual(stop("進められる作業：なし（様子見、SC3-15：答え待ち）"), null);
+  });
+  test("ふつうの書き方の違いでは止めない", () => {
+    for (const line of [
+      "**進められる作業**：なし（SC3-15：答え待ち）",
+      "**進められる作業：なし**（SC3-15：答え待ち）",
+      "## 進められる作業：なし（SC3-15：答え待ち）",
+      "進められる作業：なし（\n- SC3-15：答え待ち（PR #53）\n- SC3-30：SC3-15 のあと\n）",
+      "待つ間に進める課題：なし（SC3-15：承認待ち）",
+    ])
+      assert.equal(stop(line), null, line);
+  });
   test("止めたあとの再実行でも、条件を満たすまで止める", () => {
     assert.notEqual(stop("次：③", { stop_hook_active: true }), null);
     assert.equal(stop("進められる作業：なし（SC3-15：答え待ち）", { stop_hook_active: true }), null);
   });
-  test("欄がない入力でも落ちない", () => {
-    assert.notEqual(idleStopReason({ last_assistant_message: "次：③" }), null);
-    assert.notEqual(idleStopReason({}), null);
+  test("裏の処理が分からない（欄がない）ときは止めない", () => {
+    assert.equal(idleStopReason({ last_assistant_message: "次：③" }), null);
+    assert.equal(idleStopReason({}), null);
   });
   test("settings.json の Stop に登録されている", () => {
     const s = JSON.parse(readFileSync(new URL("../../.claude/settings.json", import.meta.url), "utf8"));
