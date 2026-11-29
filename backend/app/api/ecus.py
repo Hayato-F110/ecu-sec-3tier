@@ -37,6 +37,7 @@ from app.schemas import (
     RejectIn,
     has_visible,
 )
+from app.unread import unread_counts
 
 router = APIRouter(prefix="/api/ecus", tags=["ecus"])
 
@@ -163,6 +164,26 @@ def list_ecus(user: SupplierUser, db: Db) -> list[EcuSummary]:
             )
         )
     }
+    newest_approved = (
+        select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
+        .where(Assessment.ecu_id.in_([e.id for e in ecus]), Assessment.status == "approved")
+        .group_by(Assessment.ecu_id)
+        .subquery()
+    )
+    review_statuses = dict(
+        db.execute(
+            select(Assessment.ecu_id, Assessment.review_status).join(
+                newest_approved,
+                and_(
+                    Assessment.ecu_id == newest_approved.c.ecu_id,
+                    Assessment.version == newest_approved.c.version,
+                ),
+            )
+        )
+        .tuples()
+        .all()
+    )
+    unread = unread_counts(db, user, [e.id for e in ecus])
     return [
         EcuSummary(
             id=e.id,
@@ -171,6 +192,8 @@ def list_ecus(user: SupplierUser, db: Db) -> list[EcuSummary]:
             vehicle_model=e.vehicle_model,
             latest_version=latest[e.id].version if e.id in latest else None,
             latest_status=latest[e.id].status if e.id in latest else None,
+            review_status=review_statuses.get(e.id),
+            unread_count=unread.get(e.id, 0),
         )
         for e in ecus
     ]

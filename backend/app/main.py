@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import security
-from app.api import auth, ecus, matrix
+from app.api import auth, comments, ecus, matrix
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 
@@ -26,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = make_session_factory(make_engine(settings.database_url()))
     app.include_router(auth.router)
     app.include_router(ecus.router)
+    app.include_router(comments.router)
     app.include_router(matrix.router)
     app.add_exception_handler(RequestValidationError, validation_error)
     return app

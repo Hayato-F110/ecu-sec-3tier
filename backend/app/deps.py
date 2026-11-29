@@ -105,6 +105,44 @@ OemUser = Annotated[User, Depends(oem_user)]
 EcuId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
 
 
+def member_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
+    """サプライヤとメーカーの両方が呼ぶ API（コメント）。役割と会社の種類が合う利用者だけ。"""
+    company = db.get(Company, user.company_id)
+    kind = company.type if company is not None else None
+    if (user.role in SUPPLIER_ROLES and kind == "supplier") or (
+        user.role in OEM_ROLES and kind == "oem"
+    ):
+        return user
+    raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
+
+
+MemberUser = Annotated[User, Depends(member_user)]
+
+
+def visible_ecu(ecu_id: EcuId, user: MemberUser, db: Db) -> Ecu:
+    """サプライヤは自社の ECU だけ、メーカーは全社の ECU。
+    他社の ECU も、存在しない番号も、同じ 404（守りの決まり2・7）"""
+    query = select(Ecu).where(Ecu.id == ecu_id)
+    # 全社を見せるのは、メーカーの役割だと分かったときだけ（分からなければ自社に絞る）
+    if user.role not in OEM_ROLES:
+        query = query.where(Ecu.supplier_id == user.company_id)
+    ecu = db.scalars(query).one_or_none()
+    if ecu is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
+    return ecu
+
+
+VisibleEcu = Annotated[Ecu, Depends(visible_ecu)]
+
+
+def commenter_of_ecu(ecu: VisibleEcu, user: MemberUser) -> tuple[Ecu, User]:
+    """質問できるのは確認者、回答できるのは承認者だけ（どちらの種類かは API の中で調べる）。
+    404 → 403 の順"""
+    if user.role not in ("reviewer", "approver"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
+    return ecu, user
+
+
 def own_ecu(ecu_id: EcuId, user: SupplierUser, db: Db) -> Ecu:
     """ログインした人の会社の ECU だけを返す。他社の ECU も、存在しない番号も、同じ 404。"""
     ecu = db.scalars(

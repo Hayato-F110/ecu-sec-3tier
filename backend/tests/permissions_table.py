@@ -21,6 +21,7 @@ from app.models import Company, Ecu, MeasureItem
 
 SUPPLIER = "supplier"
 OEM = "oem"
+BOTH = "both"
 SUPPLIER_ROLES = ("editor", "approver", "supplier_admin")
 OEM_ROLES = ("sys_admin", "reviewer")
 
@@ -116,6 +117,14 @@ def change_request_body(_s: Session) -> dict:
     return {"result": "change_requested", "reason": "権限のテスト", "version": 1}
 
 
+def question_body(_s: Session) -> dict:
+    return {"kind": "question", "body": "権限のテスト", "version": 1}
+
+
+def read_body(_s: Session) -> dict:
+    return {"up_to_id": 1}
+
+
 def draft_body(s: Session) -> dict:
     first_item = s.scalars(select(MeasureItem.id).order_by(MeasureItem.sort_order)).first()
     return {"entries": [{"item_id": first_item, "status": "done", "evidence": "権限のテスト"}]}
@@ -129,7 +138,7 @@ def no_params(_s: Session) -> Params:
 class Route:
     method: str
     path: str  # 登録されたとおりのパス（例 /api/ecus/{ecu_id}/assessment）
-    kind: str  # SUPPLIER（サプライヤの会社だけ）か OEM（メーカーの会社だけ）
+    kind: str  # SUPPLIER（サプライヤの会社だけ）・OEM（メーカーの会社だけ）・BOTH（両方）
     # 自社のデータに対する、役割ごとの期待の状態の番号（会社の種類が合う利用者）
     allowed: dict[str, int]
     own: Callable[[Session], Params] = no_params
@@ -226,6 +235,40 @@ ROUTES: tuple[Route, ...] = (
         missing=ecu_missing,
         probes=ecu_probes,
         body=change_request_body,
+    ),
+    # コメント：サプライヤ（自社の ECU だけ）とメーカー（全社）の両方が呼ぶ。他社には 404
+    Route(
+        "GET",
+        "/api/ecus/{ecu_id}/comments",
+        BOTH,
+        dict.fromkeys(SUPPLIER_ROLES + OEM_ROLES, 200),
+        own=ecu_pending,
+        foreign=ecu_foreign,
+        missing=ecu_missing,
+        probes=ecu_probes,
+    ),
+    # 質問の行。回答（承認者だけ）は tests/test_api_comments.py で確かめる
+    Route(
+        "POST",
+        "/api/ecus/{ecu_id}/comments",
+        BOTH,
+        {"reviewer": 200, "sys_admin": 403} | dict.fromkeys(SUPPLIER_ROLES, 403),
+        own=ecu_unreviewed,
+        foreign=ecu_foreign,
+        missing=ecu_missing,
+        probes=ecu_probes,
+        body=question_body,
+    ),
+    Route(
+        "POST",
+        "/api/ecus/{ecu_id}/comments/read",
+        BOTH,
+        dict.fromkeys(SUPPLIER_ROLES + OEM_ROLES, 200),
+        own=ecu_pending,
+        foreign=ecu_foreign,
+        missing=ecu_missing,
+        probes=ecu_probes,
+        body=read_body,
     ),
 )
 

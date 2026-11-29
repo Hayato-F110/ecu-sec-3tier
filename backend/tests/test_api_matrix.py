@@ -42,6 +42,7 @@ ROW_KEYS = {
     "vehicle_model",
     "version",
     "review_status",
+    "unread_count",
     "cells",
 }
 CELL_KEYS = {"item_id", "status"}
