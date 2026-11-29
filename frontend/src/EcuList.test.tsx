@@ -2,7 +2,12 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
+import type { EcuSummary } from "./api";
 import { EcuList } from "./EcuList";
+import ecusJson from "./fixtures/ecus.json";
+
+// 応答の形は、API の実際の応答（SC3-30）から取る
+const real = ecusJson[0] as EcuSummary;
 
 const stubFetch = (status: number, body: unknown) => {
   const fetchMock = vi.fn<typeof fetch>(
@@ -23,6 +28,7 @@ describe("自社 ECU 一覧", () => {
   it("ECU の名前・品番・車種・最新の版と状態が表に出て、入力画面へのリンクがある", async () => {
     stubFetch(200, [
       {
+        ...real,
         id: 3,
         name: "ゲートウェイ ECU",
         part_no: "DMY-A001",
@@ -52,6 +58,7 @@ describe("自社 ECU 一覧", () => {
   it("版がない ECU は「未入力」と出る", async () => {
     stubFetch(200, [
       {
+        ...real,
         id: 4,
         name: "ボディ ECU",
         part_no: "DMY-A002",

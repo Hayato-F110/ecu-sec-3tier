@@ -3,12 +3,17 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MatrixView } from "./api";
+import matrixJson from "./fixtures/matrix.json";
 import { Matrix } from "./Matrix";
 
 // docs/test-plans/SC3-15.md の項目1・2・7（画面）：マトリクスの確認完了・修正依頼・未読・コメントへのリンク
+// 応答の形は、API の実際の応答（SC3-30）から取る
+const real = matrixJson as MatrixView;
 const VIEW: MatrixView = {
+  ...real,
   items: [],
   rows: (["unreviewed", "confirmed", null] as const).map((status, i) => ({
+    ...real.rows[0]!,
     ecu_id: i + 1,
     supplier_id: 100,
     supplier_name: "架空電装 A 社",

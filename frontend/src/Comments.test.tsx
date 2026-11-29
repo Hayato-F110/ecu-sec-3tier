@@ -5,9 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CommentsView } from "./api";
 import { Comments } from "./Comments";
+import commentsJson from "./fixtures/comments.json";
 
-// docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は backend/app/schemas.py の CommentsView
+// docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答（SC3-30）から取る
+const real = commentsJson as CommentsView;
+const realThread = real.threads[0]!;
+const realAnswer = realThread.answers[0]!;
 const VIEW: CommentsView = {
+  ...real,
   ecu_name: "ゲートウェイ ECU",
   part_no: "DMY-A001",
   version: 2,
@@ -17,6 +22,7 @@ const VIEW: CommentsView = {
   ],
   threads: [
     {
+      ...realThread,
       id: 10,
       kind: "question",
       item_id: 11,
@@ -26,6 +32,7 @@ const VIEW: CommentsView = {
       unread: true,
       answers: [
         {
+          ...realAnswer,
           id: 12,
           kind: "answer",
           item_id: 11,
@@ -37,6 +44,7 @@ const VIEW: CommentsView = {
       ],
     },
     {
+      ...realThread,
       id: 11,
       kind: "change_request",
       item_id: null,

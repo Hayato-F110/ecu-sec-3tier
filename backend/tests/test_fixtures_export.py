@@ -22,6 +22,14 @@ UPDATE = "UPDATE_FIXTURES"
 # 欄の名前 → 番号の種類。同じ種類の同じ番号は、同じ番号に置きかえる
 ID_KINDS = {"item_id": "item", "ecu_id": "ecu", "supplier_id": "supplier"}
 
+# 親の欄の名前 → その中の「id」の種類
+PARENT_KINDS = {
+    "items": "item",
+    "assessment": "version",
+    "threads": "comment",
+    "answers": "comment",
+}
+
 
 def stable_ids(value: object, seen: dict[tuple[str, int], int], kind: str = "") -> object:
     """番号を、種類ごとに出てきた順（1、2、…）に置きかえる。kind は「id」の欄の種類"""
@@ -36,7 +44,7 @@ def stable_ids(value: object, seen: dict[tuple[str, int], int], kind: str = "") 
             same = [n for (k, _), n in seen.items() if k == id_kind]
             out[key] = seen.setdefault((id_kind, v), len(same) + 1)
         else:
-            out[key] = stable_ids(v, seen, {"items": "item", "assessment": "version"}.get(key, key))
+            out[key] = stable_ids(v, seen, PARENT_KINDS.get(key, key))
     return out
 
 
@@ -67,7 +75,9 @@ def response_of(api: Api, name: str) -> object:
     if name == "assessment-pending":
         return assessment(api, api.ecu(PENDING), A_APPROVER)
     new_ecu(api)
-    if name == "ecus":
+    if name == "comments":
+        res = api.get(f"/api/ecus/{api.ecu(PENDING).id}/comments", A_EDITOR)
+    elif name == "ecus":
         res = api.get("/api/ecus", A_EDITOR)
     else:
         res = api.get("/api/matrix", OEM_REVIEWER)
@@ -82,6 +92,7 @@ NAMES = [
     "assessment-pending",
     "ecus",
     "matrix",
+    "comments",
 ]
 
 

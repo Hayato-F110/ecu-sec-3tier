@@ -3,14 +3,19 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App, AssessmentPage, OemCommentsPage } from "./App";
+import type { MatrixView } from "./api";
 import { AssessmentForm } from "./AssessmentForm";
+import matrixJson from "./fixtures/matrix.json";
 
 // docs/test-plans/SC3-11.md の #17、SC3-12.md の #14・#16・#17・#18
 
-const MATRIX = {
+// 応答の形は、API の実際の応答（SC3-30）から取る
+const realMatrix = matrixJson as MatrixView;
+const MATRIX: MatrixView = {
   items: [{ id: 1, code: "SB", title: "セキュアブート" }],
   rows: [
     {
+      ...realMatrix.rows[0]!,
       ecu_id: 1,
       supplier_id: 100,
       supplier_name: "架空電装 A 社",

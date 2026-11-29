@@ -4,17 +4,20 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   type AssessmentView,
+  type CommentsView,
   type EcuSummary,
   type MatrixView,
   STATUS_LABELS,
   versionLabel,
 } from "./api";
 import { AssessmentForm } from "./AssessmentForm";
+import { Comments } from "./Comments";
 import { EcuList } from "./EcuList";
 import assessmentDraft from "./fixtures/assessment-draft.json";
 import assessmentNone from "./fixtures/assessment-none.json";
 import assessmentPending from "./fixtures/assessment-pending.json";
 import assessmentRejected from "./fixtures/assessment-rejected.json";
+import commentsJson from "./fixtures/comments.json";
 import ecusJson from "./fixtures/ecus.json";
 import matrixJson from "./fixtures/matrix.json";
 import { Matrix } from "./Matrix";
@@ -27,6 +30,7 @@ const pending = assessmentPending as AssessmentView;
 const rejected = assessmentRejected as AssessmentView;
 const ecus = ecusJson as EcuSummary[];
 const matrix = matrixJson as MatrixView;
+const comments = commentsJson as CommentsView;
 
 const stubFetch = (body: unknown) => {
   const fetchMock = vi.fn<typeof fetch>(
@@ -154,5 +158,32 @@ describe("API の実際の応答で：一覧とマトリクス", () => {
     }
     expect(matrix.rows.some((r) => r.version === null)).toBe(true);
     expect(matrix.rows.some((r) => r.version !== null)).toBe(true);
+  });
+});
+
+describe("API の実際の応答で：コメント", () => {
+  it("質問と回答が、対象の対策項目・会社の名前・未読の印と一緒に出て、承認者は回答できる", async () => {
+    const fetchMock = stubFetch(comments);
+    render(<Comments token="t" ecuId={3} role="approver" />);
+    expect(
+      await screen.findByText(`${comments.ecu_name}（${comments.part_no}）`),
+    ).toBeTruthy();
+    const question = comments.threads.find((t) => t.kind === "question")!;
+    const answer = question.answers[0]!;
+    for (const c of [question, answer]) {
+      expect(screen.getByText(c.body)).toBeTruthy();
+      expect(
+        screen.getAllByText(c.company_name, { exact: false }).length,
+      ).toBeGreaterThan(0);
+    }
+    const item = comments.items.find((i) => i.id === question.item_id);
+    expect(screen.getByText(`対象：${item?.title ?? "ECU 全体"}`)).toBeTruthy();
+    expect(screen.getAllByText("未読")).toHaveLength(2);
+    expect(screen.getByLabelText("回答")).toBeTruthy();
+    // 見えている一番大きい番号までを既読にする
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({
+      up_to_id: answer.id,
+    });
   });
 });
