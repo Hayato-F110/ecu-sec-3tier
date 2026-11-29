@@ -1,7 +1,8 @@
 """画面のテストの見本（frontend/src/fixtures/）が、API の実際の応答と同じことを確かめる（SC3-30）。
 
 見本を手で書くと、API と食い違ったままテストが不具合を隠す（スプリント1のふりかえり）。
-API を変えて落ちたら、`UPDATE_FIXTURES=1` を付けて流して書き直し、画面のテスト（npm test）も流す。
+API を変えて落ちたら、`UPDATE_FIXTURES=1` を付けて流して書き直し、画面のテスト（npm test）と
+型の検査（npm run build）も流す。
 番号（id）は流すたびに変わるので、出てきた順の番号に置きかえて比べる。
 """
 
@@ -10,18 +11,26 @@ import os
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
 
 from app.models import Ecu
 from tests.api_helpers import Api
-from tests.test_api_ecus import A_APPROVER, A_EDITOR, DRAFT, OEM_REVIEWER, PENDING, REJECTED
+from tests.test_api_ecus import (
+    A_APPROVER,
+    A_EDITOR,
+    APPROVED_ONLY,
+    DRAFT,
+    OEM_REVIEWER,
+    PENDING,
+    REJECTED,
+)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "fixtures"
 UPDATE = "UPDATE_FIXTURES"
 
-# 欄の名前 → 番号の種類。同じ種類の同じ番号は、同じ番号に置きかえる
+# 番号の種類 → 最初の番号。種類ごとに離し、別の種類の番号と取り違えたら分かるようにする
+FIRST = {"item": 101, "ecu": 201, "supplier": 301, "version": 401, "comment": 501}
+# 欄の名前 → 番号の種類
 ID_KINDS = {"item_id": "item", "ecu_id": "ecu", "supplier_id": "supplier"}
-
 # 親の欄の名前 → その中の「id」の種類
 PARENT_KINDS = {
     "items": "item",
@@ -32,19 +41,24 @@ PARENT_KINDS = {
 
 
 def stable_ids(value: object, seen: dict[tuple[str, int], int], kind: str = "") -> object:
-    """番号を、種類ごとに出てきた順（1、2、…）に置きかえる。kind は「id」の欄の種類"""
+    """番号を、種類ごとに出てきた順に置きかえる。kind は「id」の欄の種類"""
     if isinstance(value, list):
         return [stable_ids(v, seen, kind) for v in value]
     if not isinstance(value, dict):
         return value
     out: dict[str, object] = {}
     for key, v in value.items():
-        id_kind = ID_KINDS.get(key) or (kind if key == "id" else None)
-        if id_kind is not None and isinstance(v, int):
-            same = [n for (k, _), n in seen.items() if k == id_kind]
-            out[key] = seen.setdefault((id_kind, v), len(same) + 1)
-        else:
-            out[key] = stable_ids(v, seen, PARENT_KINDS.get(key, key))
+        if key != "id" and not key.endswith("_id"):
+            out[key] = stable_ids(v, seen, PARENT_KINDS.get(key, ""))
+            continue
+        id_kind = kind if key == "id" else ID_KINDS.get(key, "")
+        if id_kind not in FIRST:
+            raise ValueError(f"番号の種類が分からない欄：{key}")
+        if v is None:
+            out[key] = None
+            continue
+        same = sum(1 for k, _ in seen if k == id_kind)
+        out[key] = seen.setdefault((id_kind, v), FIRST[id_kind] + same)
     return out
 
 
@@ -59,84 +73,88 @@ def new_ecu(api: Api) -> Ecu:
     return ecu
 
 
-def assessment(api: Api, ecu: Ecu, email: str) -> object:
-    res = api.get(f"/api/ecus/{ecu.id}/assessment", email)
-    assert res.status_code == 200, res.text
-    return res.json()
+# 見本の名前 → （ECU の品番（None は版がまだない ECU）、API の末尾、だれの応答か）
+BY_ECU: dict[str, tuple[str | None, str, str]] = {
+    "assessment-none": (None, "assessment", A_EDITOR),
+    "assessment-draft": (DRAFT, "assessment", A_EDITOR),
+    "assessment-rejected": (REJECTED, "assessment", A_EDITOR),
+    "assessment-approved": (APPROVED_ONLY, "assessment", A_EDITOR),
+    "assessment-pending": (PENDING, "assessment", A_APPROVER),
+    "comments-none": (DRAFT, "comments", A_EDITOR),
+    "comments-editor": (PENDING, "comments", A_EDITOR),
+    "comments-approver": (PENDING, "comments", A_APPROVER),
+    "comments-change-request": (REJECTED, "comments", A_APPROVER),
+}
+# 見本の名前 → （API、だれの応答か）
+LISTS = {"ecus": ("/api/ecus", A_EDITOR), "matrix": ("/api/matrix", OEM_REVIEWER)}
+NAMES = [*BY_ECU, *LISTS]
 
 
 def response_of(api: Api, name: str) -> object:
-    if name == "assessment-none":
-        return assessment(api, new_ecu(api), A_EDITOR)
-    if name == "assessment-draft":
-        return assessment(api, api.ecu(DRAFT), A_EDITOR)
-    if name == "assessment-rejected":
-        return assessment(api, api.ecu(REJECTED), A_EDITOR)
-    if name == "assessment-pending":
-        return assessment(api, api.ecu(PENDING), A_APPROVER)
-    new_ecu(api)
-    if name == "comments":
-        res = api.get(f"/api/ecus/{api.ecu(PENDING).id}/comments", A_EDITOR)
-    elif name == "ecus":
-        res = api.get("/api/ecus", A_EDITOR)
+    ecu = new_ecu(api)
+    if name in BY_ECU:
+        part_no, tail, email = BY_ECU[name]
+        target = ecu if part_no is None else api.ecu(part_no)
+        res = api.get(f"/api/ecus/{target.id}/{tail}", email)
     else:
-        res = api.get("/api/matrix", OEM_REVIEWER)
+        path, email = LISTS[name]
+        res = api.get(path, email)
     assert res.status_code == 200, res.text
-    return res.json()
+    return stable_ids(res.json(), {}, "ecu" if name == "ecus" else "")
 
 
-NAMES = [
-    "assessment-none",
-    "assessment-draft",
-    "assessment-rejected",
-    "assessment-pending",
-    "ecus",
-    "matrix",
-    "comments",
-]
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_fixture_is_the_real_response(api: Api, name: str) -> None:
-    kind = "ecu" if name == "ecus" else ""
-    real = stable_ids(response_of(api, name), {}, kind)
-    path = FIXTURES / f"{name}.json"
-    if os.environ.get(UPDATE) == "1":
+def check(path: Path, real: object, update: str | None) -> None:
+    """見本のファイルと実際の応答を比べる。update が "1" のときだけ、先に書き直す"""
+    if update == "1":
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(real, ensure_ascii=False, indent=2) + "\n"
         path.write_text(text, encoding="utf-8", newline="\n")
     assert path.is_file(), f"見本がない：{path.name}（{UPDATE}=1 を付けて流すと書き出す）"
     kept = json.loads(path.read_text(encoding="utf-8"))
-    assert kept == real, (
-        f"見本が API の応答と違う：{path.name}（{UPDATE}=1 を付けて流すと書き直す）"
-    )
+    assert kept == real, f"見本が API の応答と違う：{path.name}（{UPDATE}=1 で書き直す）"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_fixture_is_the_real_response(api: Api, name: str) -> None:
+    check(FIXTURES / f"{name}.json", response_of(api, name), os.environ.get(UPDATE))
 
 
 def test_no_leftover_fixtures() -> None:
     """API と比べていない見本を置かない（手で書いた見本を紛れ込ませない）"""
-    assert {p.stem for p in FIXTURES.glob("*")} == set(NAMES)
+    found = {p.relative_to(FIXTURES).as_posix() for p in FIXTURES.rglob("*")}
+    assert found == {f"{n}.json" for n in NAMES}
 
 
-def test_update_is_off_by_default() -> None:
-    """書き直しは、付けて流したときだけ（いつも書き直すと、ずれを見つけられない）"""
-    if os.environ.get(UPDATE) == "1":
-        pytest.skip("見本を書き直している")
-    assert os.environ.get(UPDATE) is None
+@pytest.mark.parametrize("update", [None, "", "0"])
+def test_difference_fails_and_keeps_file_without_update(tmp_path: Path, update: str | None) -> None:
+    """ずれは落とし、付けて流したときのほかは書き直さない（いつも書き直すと、ずれを見つけられない）"""
+    path = tmp_path / "a.json"
+    path.write_text('{"a": 1}\n', encoding="utf-8")
+    with pytest.raises(AssertionError, match="見本が API の応答と違う"):
+        check(path, {"a": 2}, update)
+    assert path.read_text(encoding="utf-8") == '{"a": 1}\n'
+
+
+def test_update_rewrites_file(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    path.write_text('{"a": 1}\n', encoding="utf-8")
+    check(path, {"a": 2}, "1")
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 2}
 
 
 def test_ids_are_replaced_per_kind() -> None:
-    seen: dict[tuple[str, int], int] = {}
-    body = {"items": [{"id": 70}, {"id": 71}], "rows": [{"ecu_id": 70, "cells": [{"item_id": 71}]}]}
-    assert stable_ids(body, seen) == {
-        "items": [{"id": 1}, {"id": 2}],
-        "rows": [{"ecu_id": 1, "cells": [{"item_id": 2}]}],
+    body = {
+        "items": [{"id": 70}, {"id": 71}],
+        "rows": [{"ecu_id": 70, "cells": [{"item_id": 71}, {"item_id": None}]}],
+    }
+    assert stable_ids(body, {}) == {
+        "items": [{"id": 101}, {"id": 102}],
+        "rows": [{"ecu_id": 201, "cells": [{"item_id": 102}, {"item_id": None}]}],
     }
 
 
-def test_new_ecu_has_no_version(api: Api) -> None:
-    """前提：足した ECU には版がない"""
-    ecu = new_ecu(api)
-    assert api.session.scalars(select(Ecu.id).where(Ecu.part_no == "DMY-A999")).one() == ecu.id
-    body = assessment(api, ecu, A_EDITOR)
-    assert isinstance(body, dict)
-    assert body["assessment"] is None
+@pytest.mark.parametrize("body", [{"parent_id": 3}, {"rows": [{"id": 3}]}])
+def test_unknown_id_fails(body: dict) -> None:
+    """知らない番号の欄は、流すたびに変わる番号のまま見本に残さない"""
+    with pytest.raises(ValueError, match="番号の種類が分からない"):
+        stable_ids(body, {})

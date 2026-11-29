@@ -5,20 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 import { AssessmentForm } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
 import assessmentDraft from "./fixtures/assessment-draft.json";
+import { like } from "./like";
 
 // 応答の形は、API の実際の応答（SC3-30）から取る。このテストで見る値だけを上書きする
 const real = assessmentDraft as AssessmentView;
 const entry = (
   index: number,
   overrides: Partial<AssessmentView["entries"][number]>,
-): AssessmentView["entries"][number] => ({
-  ...real.entries[index]!,
-  ...overrides,
-});
+): AssessmentView["entries"][number] => like(real.entries[index]!, overrides);
 
-const view = (overrides: Partial<AssessmentView> = {}): AssessmentView => ({
+const base: AssessmentView = {
   ...real,
-  assessment: { ...real.assessment!, id: 7, version: 2 },
+  assessment: like(real.assessment!, { id: 7, version: 2 }),
   entries: [
     entry(0, {
       status: "done",
@@ -37,8 +35,9 @@ const view = (overrides: Partial<AssessmentView> = {}): AssessmentView => ({
       planned_date: "2027-01-10",
     }),
   ],
-  ...overrides,
-});
+};
+const view = (overrides: Partial<AssessmentView> = {}): AssessmentView =>
+  like(base, overrides);
 
 type Reply = { status: number; body: unknown };
 /** 呼ばれた順に応答を返す fetch（1回目は取得、2回目は保存） */

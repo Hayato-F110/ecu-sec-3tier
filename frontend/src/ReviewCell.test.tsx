@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MatrixView } from "./api";
 import matrixJson from "./fixtures/matrix.json";
+import { like } from "./like";
 import { Matrix } from "./Matrix";
 
 // docs/test-plans/SC3-15.md の項目1・2・7（画面）：マトリクスの確認完了・修正依頼・未読・コメントへのリンク
@@ -12,19 +13,20 @@ const real = matrixJson as MatrixView;
 const VIEW: MatrixView = {
   ...real,
   items: [],
-  rows: (["unreviewed", "confirmed", null] as const).map((status, i) => ({
-    ...real.rows[0]!,
-    ecu_id: i + 1,
-    supplier_id: 100,
-    supplier_name: "架空電装 A 社",
-    ecu_name: `ECU${i + 1}`,
-    part_no: `DMY-A00${i + 1}`,
-    vehicle_model: "架空セダン",
-    version: status === null ? null : 3,
-    review_status: status,
-    unread_count: i === 0 ? 2 : 0,
-    cells: [],
-  })),
+  rows: (["unreviewed", "confirmed", null] as const).map((status, i) =>
+    like(real.rows[0]!, {
+      ecu_id: i + 1,
+      supplier_id: 100,
+      supplier_name: "架空電装 A 社",
+      ecu_name: `ECU${i + 1}`,
+      part_no: `DMY-A00${i + 1}`,
+      vehicle_model: "架空セダン",
+      version: status === null ? null : 3,
+      review_status: status,
+      unread_count: i === 0 ? 2 : 0,
+      cells: [],
+    }),
+  ),
 };
 
 type Call = { url: string; method: string; body: unknown };

@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CommentsView } from "./api";
 import { Comments } from "./Comments";
-import commentsJson from "./fixtures/comments.json";
+import changeRequestJson from "./fixtures/comments-change-request.json";
+import commentsJson from "./fixtures/comments-editor.json";
+import { like } from "./like";
 
 // docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答（SC3-30）から取る
 const real = commentsJson as CommentsView;
 const realThread = real.threads[0]!;
 const realAnswer = realThread.answers[0]!;
-const VIEW: CommentsView = {
-  ...real,
+const realChangeRequest = (changeRequestJson as CommentsView).threads[0]!;
+const VIEW: CommentsView = like(real, {
   ecu_name: "ゲートウェイ ECU",
   part_no: "DMY-A001",
   version: 2,
@@ -21,8 +23,7 @@ const VIEW: CommentsView = {
     { id: 12, code: "SECOC", title: "メッセージ認証" },
   ],
   threads: [
-    {
-      ...realThread,
+    like(realThread, {
       id: 10,
       kind: "question",
       item_id: 11,
@@ -31,8 +32,7 @@ const VIEW: CommentsView = {
       created_at: "2026-11-29T08:00:00Z",
       unread: true,
       answers: [
-        {
-          ...realAnswer,
+        like(realAnswer, {
           id: 12,
           kind: "answer",
           item_id: 11,
@@ -40,11 +40,10 @@ const VIEW: CommentsView = {
           company_name: "架空電装 A 社",
           created_at: "2026-11-29T09:00:00Z",
           unread: false,
-        },
+        }),
       ],
-    },
-    {
-      ...realThread,
+    }),
+    like(realChangeRequest, {
       id: 11,
       kind: "change_request",
       item_id: null,
@@ -53,9 +52,9 @@ const VIEW: CommentsView = {
       created_at: "2026-11-29T08:30:00Z",
       unread: false,
       answers: [],
-    },
+    }),
   ],
-};
+});
 
 type Call = { url: string; method: string; body: unknown };
 
