@@ -1,4 +1,4 @@
-"""画面のテストの見本（frontend/src/fixtures/*.json）が、API の実際の応答と同じことを確かめる（SC3-30）。
+"""画面のテストの見本（frontend/src/fixtures/）が、API の実際の応答と同じことを確かめる（SC3-30）。
 
 見本を手で書くと、API と食い違ったままテストが不具合を隠す（スプリント1のふりかえり）。
 API を変えて落ちたら、`UPDATE_FIXTURES=1` を付けて流して書き直し、画面のテスト（npm test）も流す。

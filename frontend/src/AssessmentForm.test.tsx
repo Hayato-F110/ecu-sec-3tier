@@ -4,34 +4,38 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AssessmentForm } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
+import assessmentDraft from "./fixtures/assessment-draft.json";
+
+// 応答の形は、API の実際の応答（SC3-30）から取る。このテストで見る値だけを上書きする
+const real = assessmentDraft as AssessmentView;
+const entry = (
+  index: number,
+  overrides: Partial<AssessmentView["entries"][number]>,
+): AssessmentView["entries"][number] => ({
+  ...real.entries[index]!,
+  ...overrides,
+});
 
 const view = (overrides: Partial<AssessmentView> = {}): AssessmentView => ({
-  assessment: { id: 7, version: 2, status: "draft" },
+  ...real,
+  assessment: { ...real.assessment!, id: 7, version: 2 },
   entries: [
-    {
-      item_id: 1,
-      code: "SB",
-      title: "セキュアブート",
+    entry(0, {
       status: "done",
       evidence: "ROM の公開鍵で署名を検証",
       planned_date: null,
-    },
-    {
-      item_id: 2,
-      code: "SECOC",
+    }),
+    entry(1, {
       title: "メッセージ認証",
       status: null,
       evidence: null,
       planned_date: null,
-    },
-    {
-      item_id: 3,
-      code: "DBG",
-      title: "デバッグポートの無効化",
+    }),
+    entry(2, {
       status: "in_progress",
       evidence: "量産で無効化",
       planned_date: "2027-01-10",
-    },
+    }),
   ],
   ...overrides,
 });

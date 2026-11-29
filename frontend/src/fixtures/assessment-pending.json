@@ -1,0 +1,91 @@
+{
+  "assessment": {
+    "id": 1,
+    "version": 2,
+    "status": "pending",
+    "reject_reason": null
+  },
+  "entries": [
+    {
+      "item_id": 1,
+      "code": "SECURE_BOOT",
+      "title": "セキュアブート",
+      "status": "done",
+      "evidence": "（ダミー）セキュアブートの対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 2,
+      "code": "SECOC",
+      "title": "メッセージ認証（SecOC）",
+      "status": "done",
+      "evidence": "（ダミー）メッセージ認証（SecOC）の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 3,
+      "code": "DEBUG_PORT",
+      "title": "デバッグポートの無効化",
+      "status": "in_progress",
+      "evidence": "（ダミー）デバッグポートの無効化の対応状況の説明",
+      "planned_date": "2027-03-06"
+    },
+    {
+      "item_id": 4,
+      "code": "KEY_MGMT",
+      "title": "鍵管理",
+      "status": "done",
+      "evidence": "（ダミー）鍵管理の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 5,
+      "code": "UPDATE_SIG",
+      "title": "更新ソフトの署名検証",
+      "status": "done",
+      "evidence": "（ダミー）更新ソフトの署名検証の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 6,
+      "code": "VULN_MON",
+      "title": "脆弱性の監視",
+      "status": "in_progress",
+      "evidence": "（ダミー）脆弱性の監視の対応状況の説明",
+      "planned_date": "2027-05-12"
+    },
+    {
+      "item_id": 7,
+      "code": "DIAG_AUTH",
+      "title": "診断アクセスの認証",
+      "status": "not_applicable",
+      "evidence": "（ダミー）診断アクセスの認証の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 8,
+      "code": "IDS",
+      "title": "侵入検知",
+      "status": "done",
+      "evidence": "（ダミー）侵入検知の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 9,
+      "code": "SEC_LOG",
+      "title": "セキュリティログ",
+      "status": "not_applicable",
+      "evidence": "（ダミー）セキュリティログの対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 10,
+      "code": "CRYPTO",
+      "title": "暗号の実装",
+      "status": "done",
+      "evidence": "（ダミー）暗号の実装の対応状況の説明",
+      "planned_date": null
+    }
+  ],
+  "can_review": true
+}

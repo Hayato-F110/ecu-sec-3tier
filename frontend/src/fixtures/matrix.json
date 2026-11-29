@@ -1,0 +1,1699 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "code": "SECURE_BOOT",
+      "title": "セキュアブート"
+    },
+    {
+      "id": 2,
+      "code": "SECOC",
+      "title": "メッセージ認証（SecOC）"
+    },
+    {
+      "id": 3,
+      "code": "DEBUG_PORT",
+      "title": "デバッグポートの無効化"
+    },
+    {
+      "id": 4,
+      "code": "KEY_MGMT",
+      "title": "鍵管理"
+    },
+    {
+      "id": 5,
+      "code": "UPDATE_SIG",
+      "title": "更新ソフトの署名検証"
+    },
+    {
+      "id": 6,
+      "code": "VULN_MON",
+      "title": "脆弱性の監視"
+    },
+    {
+      "id": 7,
+      "code": "DIAG_AUTH",
+      "title": "診断アクセスの認証"
+    },
+    {
+      "id": 8,
+      "code": "IDS",
+      "title": "侵入検知"
+    },
+    {
+      "id": 9,
+      "code": "SEC_LOG",
+      "title": "セキュリティログ"
+    },
+    {
+      "id": 10,
+      "code": "CRYPTO",
+      "title": "暗号の実装"
+    }
+  ],
+  "rows": [
+    {
+      "ecu_id": 1,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "ゲートウェイ",
+      "part_no": "DMY-A001",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "not_done"
+        },
+        {
+          "item_id": 4,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "not_done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_applicable"
+        }
+      ]
+    },
+    {
+      "ecu_id": 2,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "ボディ制御",
+      "part_no": "DMY-A002",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 2,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "not_done"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 10,
+          "status": "in_progress"
+        }
+      ]
+    },
+    {
+      "ecu_id": 3,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "パワートレイン制御",
+      "part_no": "DMY-A003",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 9,
+          "status": "not_done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 4,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "ブレーキ制御",
+      "part_no": "DMY-A004",
+      "vehicle_model": "架空車 Alpha",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 5,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "ステアリング制御",
+      "part_no": "DMY-A005",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 3,
+          "status": "not_done"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "in_progress"
+        }
+      ]
+    },
+    {
+      "ecu_id": 6,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "メーター",
+      "part_no": "DMY-A006",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_done"
+        },
+        {
+          "item_id": 3,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "not_done"
+        },
+        {
+          "item_id": 6,
+          "status": "not_done"
+        },
+        {
+          "item_id": 7,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 7,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "車載情報機器",
+      "part_no": "DMY-A007",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 2,
+          "status": "not_done"
+        },
+        {
+          "item_id": 3,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 4,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "not_applicable"
+        }
+      ]
+    },
+    {
+      "ecu_id": 8,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "テレマティクス",
+      "part_no": "DMY-A008",
+      "vehicle_model": "架空車 Beta",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 9,
+      "supplier_id": 1,
+      "supplier_name": "架空電装 A 社",
+      "ecu_name": "新しい ECU",
+      "part_no": "DMY-A999",
+      "vehicle_model": "架空セダン",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 10,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "ゲートウェイ",
+      "part_no": "DMY-B001",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 3,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 9,
+          "status": "not_done"
+        },
+        {
+          "item_id": 10,
+          "status": "in_progress"
+        }
+      ]
+    },
+    {
+      "ecu_id": 11,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "ボディ制御",
+      "part_no": "DMY-B002",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "not_done"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "not_done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_done"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 12,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "パワートレイン制御",
+      "part_no": "DMY-B003",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "not_done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 13,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "ブレーキ制御",
+      "part_no": "DMY-B004",
+      "vehicle_model": "架空車 Alpha",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 14,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "ステアリング制御",
+      "part_no": "DMY-B005",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_done"
+        },
+        {
+          "item_id": 2,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "not_done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 15,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "メーター",
+      "part_no": "DMY-B006",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 16,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "車載情報機器",
+      "part_no": "DMY-B007",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 17,
+      "supplier_id": 2,
+      "supplier_name": "架空電装 B 社",
+      "ecu_name": "テレマティクス",
+      "part_no": "DMY-B008",
+      "vehicle_model": "架空車 Beta",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 18,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "ゲートウェイ",
+      "part_no": "DMY-C001",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 6,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 19,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "ボディ制御",
+      "part_no": "DMY-C002",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 20,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "パワートレイン制御",
+      "part_no": "DMY-C003",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 2,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 3,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 4,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 5,
+          "status": "not_done"
+        },
+        {
+          "item_id": 6,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 7,
+          "status": "not_done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 21,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "ブレーキ制御",
+      "part_no": "DMY-C004",
+      "vehicle_model": "架空車 Alpha",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 22,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "ステアリング制御",
+      "part_no": "DMY-C005",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_done"
+        },
+        {
+          "item_id": 3,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "not_done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 23,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "メーター",
+      "part_no": "DMY-C006",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "in_progress"
+        }
+      ]
+    },
+    {
+      "ecu_id": 24,
+      "supplier_id": 3,
+      "supplier_name": "架空電装 C 社",
+      "ecu_name": "車載情報機器",
+      "part_no": "DMY-C007",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "not_done"
+        },
+        {
+          "item_id": 6,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 25,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "ゲートウェイ",
+      "part_no": "DMY-D001",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 6,
+          "status": "not_done"
+        },
+        {
+          "item_id": 7,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 26,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "ボディ制御",
+      "part_no": "DMY-D002",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 7,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 27,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "パワートレイン制御",
+      "part_no": "DMY-D003",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 5,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 6,
+          "status": "done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 28,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "ブレーキ制御",
+      "part_no": "DMY-D004",
+      "vehicle_model": "架空車 Alpha",
+      "version": null,
+      "review_status": null,
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": null
+        },
+        {
+          "item_id": 2,
+          "status": null
+        },
+        {
+          "item_id": 3,
+          "status": null
+        },
+        {
+          "item_id": 4,
+          "status": null
+        },
+        {
+          "item_id": 5,
+          "status": null
+        },
+        {
+          "item_id": 6,
+          "status": null
+        },
+        {
+          "item_id": 7,
+          "status": null
+        },
+        {
+          "item_id": 8,
+          "status": null
+        },
+        {
+          "item_id": 9,
+          "status": null
+        },
+        {
+          "item_id": 10,
+          "status": null
+        }
+      ]
+    },
+    {
+      "ecu_id": 29,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "ステアリング制御",
+      "part_no": "DMY-D005",
+      "vehicle_model": "架空車 Beta",
+      "version": 1,
+      "review_status": "unreviewed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 5,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 6,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "not_done"
+        },
+        {
+          "item_id": 9,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 10,
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 30,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "メーター",
+      "part_no": "DMY-D006",
+      "vehicle_model": "架空車 Gamma",
+      "version": 1,
+      "review_status": "confirmed",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "not_done"
+        },
+        {
+          "item_id": 2,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 3,
+          "status": "not_done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "done"
+        },
+        {
+          "item_id": 6,
+          "status": "not_done"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "done"
+        },
+        {
+          "item_id": 9,
+          "status": "done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_done"
+        }
+      ]
+    },
+    {
+      "ecu_id": 31,
+      "supplier_id": 4,
+      "supplier_name": "架空電装 D 社",
+      "ecu_name": "車載情報機器",
+      "part_no": "DMY-D007",
+      "vehicle_model": "架空車 Alpha",
+      "version": 1,
+      "review_status": "change_requested",
+      "unread_count": 0,
+      "cells": [
+        {
+          "item_id": 1,
+          "status": "done"
+        },
+        {
+          "item_id": 2,
+          "status": "done"
+        },
+        {
+          "item_id": 3,
+          "status": "done"
+        },
+        {
+          "item_id": 4,
+          "status": "done"
+        },
+        {
+          "item_id": 5,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 6,
+          "status": "not_applicable"
+        },
+        {
+          "item_id": 7,
+          "status": "done"
+        },
+        {
+          "item_id": 8,
+          "status": "in_progress"
+        },
+        {
+          "item_id": 9,
+          "status": "not_done"
+        },
+        {
+          "item_id": 10,
+          "status": "not_applicable"
+        }
+      ]
+    }
+  ]
+}

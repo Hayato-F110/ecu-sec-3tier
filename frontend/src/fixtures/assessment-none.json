@@ -1,0 +1,86 @@
+{
+  "assessment": null,
+  "entries": [
+    {
+      "item_id": 1,
+      "code": "SECURE_BOOT",
+      "title": "セキュアブート",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 2,
+      "code": "SECOC",
+      "title": "メッセージ認証（SecOC）",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 3,
+      "code": "DEBUG_PORT",
+      "title": "デバッグポートの無効化",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 4,
+      "code": "KEY_MGMT",
+      "title": "鍵管理",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 5,
+      "code": "UPDATE_SIG",
+      "title": "更新ソフトの署名検証",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 6,
+      "code": "VULN_MON",
+      "title": "脆弱性の監視",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 7,
+      "code": "DIAG_AUTH",
+      "title": "診断アクセスの認証",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 8,
+      "code": "IDS",
+      "title": "侵入検知",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 9,
+      "code": "SEC_LOG",
+      "title": "セキュリティログ",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    },
+    {
+      "item_id": 10,
+      "code": "CRYPTO",
+      "title": "暗号の実装",
+      "status": null,
+      "evidence": null,
+      "planned_date": null
+    }
+  ],
+  "can_review": false
+}
