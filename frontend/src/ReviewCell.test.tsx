@@ -153,6 +153,24 @@ describe("マトリクスの確認", () => {
     expect(button.disabled).toBe(true);
   });
 
+  it("修正依頼の理由を書いたら、確認完了は押せない。理由を消すと押せる", async () => {
+    const calls = stubApi();
+    show("reviewer");
+    const button = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "確認完了",
+    });
+    const reason = screen.getByLabelText("DMY-A001 の修正依頼の理由");
+    fireEvent.change(reason, { target: { value: "根拠が足りません" } });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(posts(calls)).toEqual([]);
+    expect(
+      screen.getByText("確認完了にするときは、理由を消してください"),
+    ).toBeTruthy();
+    fireEvent.change(reason, { target: { value: "" } });
+    expect(button.disabled).toBe(false);
+  });
+
   it("断られたら、また押せる", async () => {
     stubApi(409);
     show("reviewer");

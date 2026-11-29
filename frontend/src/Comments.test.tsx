@@ -8,6 +8,8 @@ import { Comments } from "./Comments";
 
 // docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は backend/app/schemas.py の CommentsView
 const VIEW: CommentsView = {
+  ecu_name: "ゲートウェイ ECU",
+  part_no: "DMY-A001",
   version: 2,
   items: [
     { id: 11, code: "SB", title: "セキュアブート" },
@@ -288,6 +290,17 @@ describe("コメント（レビュー1回目の直し）", () => {
     ],
   };
 
+  it.each([2, null])(
+    "どの ECU のコメントかを出す（版 %s）",
+    async (version) => {
+      stubApi({ ...VIEW, version, threads: [] });
+      show("reviewer");
+      expect(
+        await screen.findByText("ゲートウェイ ECU（DMY-A001）"),
+      ).toBeTruthy();
+    },
+  );
+
   it("質問の対象を出す（対策項目の名前か、ECU 全体）。修正依頼には出さない", async () => {
     stubApi({
       ...VIEW,
@@ -385,7 +398,7 @@ describe("コメント（レビュー1回目の直し）", () => {
 
   it("承認済みの版がないときも、読み直せて、失敗したら理由を出す", async () => {
     stubGets([
-      ok({ version: null, items: [], threads: [] }),
+      ok({ ...TWO, version: null, items: [], threads: [] }),
       fail(502),
       ok(TWO),
     ]);

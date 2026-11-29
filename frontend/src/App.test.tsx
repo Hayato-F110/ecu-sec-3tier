@@ -855,6 +855,32 @@ describe("コメントの欄の作り直し（SC3-15）", () => {
   );
 });
 
+describe("メーカーがサプライヤ用の入力の画面を開いたとき（SC3-15 のレビュー2回目）", () => {
+  it.each(["reviewer", "sys_admin"])(
+    "%s にはコメントを出さず、読みも既読もしない",
+    async (role) => {
+      const fetchMock = vi.fn<typeof fetch>(async () => json({}, 403));
+      vi.stubGlobal("fetch", fetchMock);
+      render(
+        <MemoryRouter initialEntries={["/ecus/1"]}>
+          <Routes>
+            <Route
+              path="/ecus/:ecuId"
+              element={<AssessmentPage token="t" role={role} />}
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(
+        await screen.findByText("この操作の権限がありません"),
+      ).toBeTruthy();
+      expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
+        "/api/ecus/1/assessment",
+      ]);
+    },
+  );
+});
+
 describe("承認したとき（SC3-15 のレビュー1回目）", () => {
   it("入力の画面で承認したら、コメントの欄も新しい版になる", async () => {
     let approved = false;

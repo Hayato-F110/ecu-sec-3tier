@@ -38,6 +38,10 @@ describe("自社 ECU 一覧", () => {
     expect(screen.getByText("DMY-A001")).toBeTruthy();
     expect(screen.getByText("架空セダン")).toBeTruthy();
     expect(screen.getByText("版 2：承認待ち")).toBeTruthy();
+    // 最新の版ではなく、承認済みの版の確認状況だと分かるようにする
+    expect(
+      screen.getByRole("columnheader", { name: "承認済みの版の確認" }),
+    ).toBeTruthy();
     // メーカーの確認状況と、自分の未読の件数（SC3-15）
     expect(screen.getByText("修正依頼中")).toBeTruthy();
     expect(screen.getByText("2 件")).toBeTruthy();

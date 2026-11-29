@@ -442,9 +442,25 @@ def test_comments_do_not_expose_personal_data(api: Api) -> None:
 
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
-    res = api.get(comments_url(api.ecu(DRAFT)), email)
+    ecu = api.ecu(DRAFT)
+    res = api.get(comments_url(ecu), email)
     assert res.status_code == 200
-    assert res.json() == {"version": None, "items": [], "threads": []}
+    assert res.json() == {
+        "ecu_name": ecu.name,
+        "part_no": ecu.part_no,
+        "version": None,
+        "items": [],
+        "threads": [],
+    }
+
+
+@pytest.mark.parametrize("email", A_AND_OEM)
+def test_comments_tell_which_ecu(api: Api, email: str) -> None:
+    """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ（会社の番号などは返さない）"""
+    ecu = api.ecu(APPROVED_ONLY)
+    body = api.get(comments_url(ecu), email).json()
+    assert set(body) == {"ecu_name", "part_no", "version", "items", "threads"}
+    assert (body["ecu_name"], body["part_no"]) == (ecu.name, ecu.part_no)
 
 
 @pytest.mark.parametrize("email", A_AND_OEM)
