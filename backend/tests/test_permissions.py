@@ -20,6 +20,7 @@ from tests.permissions_table import (
     A_SHAPES,
     A_USERS,
     B_USERS,
+    BOTH,
     OEM,
     OEM_ROLES,
     OEM_USERS,
@@ -185,10 +186,13 @@ def test_other_company_looks_the_same_as_missing(api: Api, route: Route) -> None
 # ---- #6 問い合わせの値を書き換える攻撃 ----
 
 
-@pytest.mark.parametrize("path", ["/api/ecus", "/api/ecus/{ecu_id}/assessment"])
+@pytest.mark.parametrize(
+    "path", ["/api/ecus", "/api/ecus/{ecu_id}/assessment", "/api/ecus/{ecu_id}/comments"]
+)
 def test_query_parameters_do_not_widen_scope(api: Api, path: str) -> None:
     b = company_named_like(api.session, SUPPLIER, "b")
-    url = path.format(ecu_id=ecu_by_part_no(api.session, "DMY-A004").id)
+    # 承認済みの版とコメントがある ECU（空の応答どうしの比べで通らない）
+    url = path.format(ecu_id=ecu_by_part_no(api.session, "DMY-A002").id)
     plain = api.get(url, A_USERS[0])
     assert plain.status_code == 200
     if path == "/api/ecus":
@@ -209,9 +213,13 @@ def test_query_parameters_do_not_widen_scope(api: Api, path: str) -> None:
 # ---- #7 ヘッダーを書き換える攻撃（見張り。実装が読まないので赤にはならない） ----
 
 
-@pytest.mark.parametrize("route", [r for r in ROUTES if not r.writes], ids=lambda r: r.path)
-def test_extra_headers_do_not_change_anything(api: Api, route: Route) -> None:
-    email = A_USERS[0] if route.kind == SUPPLIER else OEM_USERS[1]
+@pytest.mark.parametrize(
+    ("route", "email"),
+    [(r, A_USERS[0]) for r in ROUTES if not r.writes and r.kind in (SUPPLIER, BOTH)]
+    + [(r, OEM_USERS[1]) for r in ROUTES if not r.writes and r.kind in (OEM, BOTH)],
+    ids=lambda v: v.path if isinstance(v, Route) else v,
+)
+def test_extra_headers_do_not_change_anything(api: Api, route: Route, email: str) -> None:
     b = company_named_like(api.session, SUPPLIER, "b")
     oem_admin = api.user(OEM_USERS[0])
     params = route.own(api.session)

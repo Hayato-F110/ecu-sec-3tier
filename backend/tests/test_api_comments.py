@@ -80,6 +80,17 @@ def seeded(s: Session, ecu: Ecu, kind: str) -> Comment:
     ).one()
 
 
+def seeded_questions(s: Session, ecu: Ecu) -> list[int]:
+    return list(
+        s.scalars(
+            select(Comment.id)
+            .join(Assessment)
+            .where(Assessment.ecu_id == ecu.id, Comment.kind == "question")
+            .order_by(Comment.id)
+        )
+    )
+
+
 def approved_id(s: Session, ecu: Ecu) -> int:
     found = s.scalars(
         select(Assessment.id)
@@ -314,6 +325,33 @@ def test_foreign_parent_looks_the_same_as_missing(api: Api) -> None:
     assert other.content == none.content
 
 
+@pytest.mark.parametrize(
+    "field", ["item_id", "author_id", "assessment_id", "version", "company_id"]
+)
+def test_extra_field_in_answer_is_422(api: Api, field: str) -> None:
+    """回答の書く人・版・対策項目は、本文では決められない"""
+    ecu = api.ecu(PENDING)
+    parent = seeded(api.session, ecu, "question").id
+    before = snapshot(api.session)
+    assert answer(api, ecu, parent, **{field: 1}).status_code == 422
+    assert snapshot(api.session) == before
+
+
+@pytest.mark.parametrize("path", ["comments", "review"])
+def test_unknown_kind_is_not_echoed(api: Api, path: str) -> None:
+    """送られた種類の値を、422 の応答に返さない"""
+    ecu = api.ecu(APPROVED_ONLY)
+    marker = "evil<script>"
+    if path == "comments":
+        res = ask(api, ecu, kind=marker)
+    else:
+        res = api.post(
+            f"/api/matrix/ecus/{ecu.id}/review", {"result": marker, "version": 1}, OEM_REVIEWER
+        )
+    assert res.status_code == 422
+    assert "evil" not in res.text
+
+
 # ---- 項目6 他社のコメントは読めない ----
 
 
@@ -321,7 +359,9 @@ def test_foreign_parent_looks_the_same_as_missing(api: Api) -> None:
 @pytest.mark.parametrize("part_no", [APPROVED_ONLY, PENDING, REJECTED, DRAFT])
 def test_other_company_cannot_reach_comments(api: Api, email: str, part_no: str) -> None:
     ecu = api.ecu(part_no)
-    ask(api, ecu, body="A社だけの質問")  # 下書きだけの ECU では 409（何も作られない）
+    # 前提：承認済みの版がある ECU では本当に質問ができている（下書きだけの ECU では 409）
+    asked = ask(api, ecu, body="A社だけの質問")
+    assert asked.status_code == (409 if part_no == DRAFT else 200)
     before = snapshot(api.session)
     for target in (ecu.id, NO_SUCH_ECU):
         for res in (
@@ -404,6 +444,59 @@ def test_comments_stay_with_their_version(api: Api) -> None:
 # ---- 項目7 未読 ----
 
 
+def test_unread_counts_only_latest_approved_version(api: Api) -> None:
+    """前の版のコメントは、読めないので未読にも数えない（読めないまま件数だけ残らない）"""
+    ecu = api.ecu(PENDING)
+    assert ask(api, ecu).status_code == 200
+    assert unread_in_list(api, ecu, A_EDITOR) >= 1
+    question = seeded_questions(api.session, ecu)[0]
+    assert answer(api, ecu, question).status_code == 200
+    assert matrix_row(api, ecu)["unread_count"] == 1
+    assert approve(api, ecu).status_code == 200  # 最新の承認済みは v2（コメントなし）
+    assert unread_in_list(api, ecu, A_EDITOR) == 0
+    assert matrix_row(api, ecu)["unread_count"] == 0
+    assert mark_read(api, ecu, A_EDITOR).json() == {"unread_count": 0}
+
+
+def test_mark_read_is_one_statement_for_many_comments(api: Api) -> None:
+    """件数に比例して大きくなる文を作らない（1文の値の上限に当たって 500 にならない）"""
+    from sqlalchemy import event
+
+    ecu = api.ecu(APPROVED_ONLY)
+    for _ in range(30):
+        assert ask(api, ecu).status_code == 200
+    sizes: list[int] = []
+
+    def record(_conn, _cursor, statement, parameters, _context, many):  # noqa: ANN001, ANN202
+        if "INSERT INTO comment_reads" in statement:
+            sizes.append(len(parameters) * (len(parameters[0]) if many else 1))
+
+    connection = api.session.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        res = mark_read(api, ecu, A_EDITOR)
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+    assert res.json() == {"unread_count": 0}
+    assert len(sizes) == 1 and sizes[0] < 10
+
+
+@pytest.mark.parametrize("where", ["kind", "field_name", "body"])
+def test_lone_surrogate_is_422_not_500(api: Api, where: str) -> None:
+    """UTF-8 にできない文字が、値・欄の名前のどこにあっても 500 にならない"""
+    raw = {
+        "kind": '{"kind":"\\ud800","body":"x","version":1}',
+        "field_name": '{"kind":"question","body":"x","version":1,"\\ud800":1}',
+        "body": '{"kind":"question","body":"a\\ud800","version":1}',
+    }[where]
+    res = api.client.post(
+        comments_url(api.ecu(APPROVED_ONLY)),
+        content=raw,
+        headers=api.headers(OEM_REVIEWER) | {"Content-Type": "application/json"},
+    )
+    assert res.status_code == 422, res.text
+
+
 def test_own_comment_is_read_and_others_is_unread(api: Api) -> None:
     ecu = api.ecu(APPROVED_ONLY)
     assert ask(api, ecu).status_code == 200
@@ -412,6 +505,15 @@ def test_own_comment_is_read_and_others_is_unread(api: Api) -> None:
         assert [t["unread"] for t in threads(api, ecu, email)] == [True]
         assert unread_in_list(api, ecu, email) == 1
     assert matrix_row(api, ecu)["unread_count"] == 0
+
+
+def test_colleague_comment_is_unread_too(api: Api) -> None:
+    """未読は「自分以外が書いたもの」。同じ会社の承認者の回答も、入力者には未読で届く"""
+    ecu = api.ecu(PENDING)
+    before = unread_in_list(api, ecu, A_EDITOR)
+    assert answer(api, ecu, seeded(api.session, ecu, "question").id).status_code == 200
+    assert unread_in_list(api, ecu, A_EDITOR) == before + 1
+    assert unread_in_list(api, ecu, A_APPROVER) == 0
 
 
 def test_read_is_per_person(api: Api) -> None:

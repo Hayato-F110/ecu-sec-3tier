@@ -40,5 +40,13 @@ async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
     """
     if not isinstance(exc, RequestValidationError):  # 登録した型でしか呼ばれない
         raise exc
-    errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
+    errors = [
+        {
+            "type": e["type"],
+            "loc": e["loc"],
+            # 種類（kind・result）の値の誤りは、msg に送られた値が入るので、決まった文にする
+            "msg": "種類の値が正しくありません" if e["type"] == "union_tag_invalid" else e["msg"],
+        }
+        for e in exc.errors()
+    ]
     return JSONResponse(status_code=422, content={"detail": errors})

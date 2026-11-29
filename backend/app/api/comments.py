@@ -15,7 +15,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -158,17 +158,21 @@ def mark_read(body: ReadIn, ecu: VisibleEcu, user: MemberUser, db: Db) -> Unread
     見たあとに届いたコメントは未読のまま残る。何度呼んでも同じ（すでに既読なら何もしない）"""
     current = latest_approved(db, ecu.id)
     if current is not None:
-        seen = select(Comment.id).where(
-            Comment.assessment_id == current.id,
-            Comment.id <= body.up_to_id,
-            Comment.author_id != user.id,
-        )
-        ids = db.scalars(seen).all()
-        if ids:
-            db.execute(
-                insert(CommentRead)
-                .values([{"user_id": user.id, "comment_id": i} for i in ids])
-                .on_conflict_do_nothing()
+        # DB の中で1文で書く（件数に比例して大きな文にしない）。番号の順に書き、同じ人の2つの画面が
+        # 同時に呼んでも、行のロックの取り合いにしない
+        seen = (
+            select(literal(user.id), Comment.id)
+            .where(
+                Comment.assessment_id == current.id,
+                Comment.id <= body.up_to_id,
+                Comment.author_id != user.id,
             )
-            db.commit()
+            .order_by(Comment.id)
+        )
+        db.execute(
+            insert(CommentRead)
+            .from_select(["user_id", "comment_id"], seen)
+            .on_conflict_do_nothing()
+        )
+        db.commit()
     return UnreadOut(unread_count=unread_counts(db, user, [ecu.id]).get(ecu.id, 0))
