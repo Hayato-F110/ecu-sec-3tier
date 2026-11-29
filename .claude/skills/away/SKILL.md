@@ -11,7 +11,7 @@ disable-model-invocation: true
 `CLAUDE.md`「必ず止まってオーナーの承認をもらう」に当たらない作業は、止まらずに進める。
 
 - 承認済みの設計案とテストの一覧に沿った実装・テスト・コミット・PR の作成
-- CI の監視（バックグラウンド）。緑になった PR のマージと、マージ済みのブランチの削除（`git branch -d`・`git push origin --delete`）
+- CI の監視（バックグラウンド）。緑になった PR のうち、CLAUDE.md「だれがマージを決めるか」で Claude が決める PR のマージ（オーナーが決める PR は残しておく）と、マージ済みのブランチの削除（`git branch -d`・`git push origin --delete`）
 - Jira の状態の更新（始めたら「進行中」と開始日、マージして完了条件を確かめたら「完了」）
 - 落ちた CI のログを全部読んで直す
 - AI のレビュー（`security-reviewer`・`aws-cost-reviewer`・`/code-review`）の指摘を、理由をつけて「直す／直さない」に仕分けて直す
