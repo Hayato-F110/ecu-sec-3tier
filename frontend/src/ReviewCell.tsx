@@ -41,7 +41,8 @@ export const ReviewCell = ({
     <div>
       <button
         type="button"
-        disabled={sending}
+        // 理由を書いたあとの押し間違いを防ぐ（確認は1つの版に1回だけで、取り消せない）
+        disabled={sending || reason.trim() !== ""}
         onClick={() => void send({ result: "confirmed", version })}
       >
         確認完了
@@ -64,6 +65,9 @@ export const ReviewCell = ({
       >
         修正依頼
       </button>
+      {reason.trim() !== "" && (
+        <p>確認完了にするときは、理由を消してください</p>
+      )}
       {error !== null && <ErrorMessage error={error} />}
     </div>
   );

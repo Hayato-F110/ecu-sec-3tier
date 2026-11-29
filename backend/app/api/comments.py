@@ -48,7 +48,9 @@ def get_comments(ecu: VisibleEcu, user: MemberUser, db: Db) -> CommentsView:
     """最新の承認済みの版のコメント。読むだけで、既読にはしない。"""
     current = latest_approved(db, ecu.id)
     if current is None:
-        return CommentsView(version=None, items=[], threads=[])
+        return CommentsView(
+            ecu_name=ecu.name, part_no=ecu.part_no, version=None, items=[], threads=[]
+        )
     threads: dict[int, ThreadOut] = {}
     # 番号の順（ECU の行のロックで1件ずつ作るので、書いた順と同じ）。質問は回答より必ず先に来る
     for comment, company_name, read_by in db.execute(
@@ -71,6 +73,8 @@ def get_comments(ecu: VisibleEcu, user: MemberUser, db: Db) -> CommentsView:
     # 全社共通のマスタ（会社のデータは含まない）。マトリクスと同じ並び順
     items = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id))
     return CommentsView(
+        ecu_name=ecu.name,
+        part_no=ecu.part_no,
         version=current.version,
         items=[MatrixItem(id=m.id, code=m.code, title=m.title) for m in items],
         threads=list(threads.values()),

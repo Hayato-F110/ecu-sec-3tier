@@ -9,7 +9,7 @@ import {
   useParams,
 } from "react-router";
 
-import { homeOf, type Session, setUnauthorizedHandler } from "./api";
+import { homeOf, OEM_ROLES, type Session, setUnauthorizedHandler } from "./api";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
 import { Comments } from "./Comments";
 import { EcuList } from "./EcuList";
@@ -102,13 +102,16 @@ export const AssessmentPage = ({
             }
           />
           {/* 入力の部品の外に置く（コメントを送っても、保存していない入力は変わらない） */}
-          <Comments
-            key={`comments:${token}:${id}`}
-            token={token}
-            ecuId={id}
-            role={role}
-            refresh={approvals}
-          />
+          {/* メーカーの人には出さない（入力の画面は 403。コメントは /matrix/ecus/番号 で読む） */}
+          {!OEM_ROLES.has(role) && (
+            <Comments
+              key={`comments:${token}:${id}`}
+              token={token}
+              ecuId={id}
+              role={role}
+              refresh={approvals}
+            />
+          )}
         </>
       ) : (
         <p role="alert">見つかりません</p>

@@ -83,6 +83,8 @@ export type CommentOut = {
 };
 
 export type CommentsView = {
+  ecu_name: string;
+  part_no: string;
   /** 最新の承認済みの版の番号。なければ null */
   version: number | null;
   /** 質問の対象に選べる対策項目（承認済みの版がなければ空） */

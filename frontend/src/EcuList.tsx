@@ -40,7 +40,7 @@ export const EcuList = ({ token }: { token: string }) => {
           <th>品番</th>
           <th>車種</th>
           <th>最新の版</th>
-          <th>メーカーの確認</th>
+          <th>承認済みの版の確認</th>
           <th>未読</th>
         </tr>
       </thead>

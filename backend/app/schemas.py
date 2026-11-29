@@ -184,6 +184,9 @@ class MatrixItem(BaseModel):
 
 
 class CommentsView(BaseModel):
+    # どの ECU のコメントか（別の ECU を開いたまま質問しないように）
+    ecu_name: str
+    part_no: str
     version: int | None
     # 質問の対象に選べる対策項目（全社共通のマスタ）。承認済みの版がなければ空
     items: list[MatrixItem]

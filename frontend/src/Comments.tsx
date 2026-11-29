@@ -167,9 +167,12 @@ export const Comments = ({
   );
   if (view === null && error !== null) return retry;
   if (view === null) return <p>コメントを読み込み中…</p>;
+  // どの ECU のコメントか（マトリクスの行を間違えて開いても気づけるように）
+  const ecu = <p>{`${view.ecu_name}（${view.part_no}）`}</p>;
   if (view.version === null)
     return (
       <section>
+        {ecu}
         <p>承認済みの版がないため、コメントはありません</p>
         {retry}
       </section>
@@ -189,6 +192,7 @@ export const Comments = ({
   return (
     <section>
       <h3>{`版 ${version} のコメント`}</h3>
+      {ecu}
       {retry}
       {view.threads.length === 0 && <p>コメントはありません</p>}
       <ul>
