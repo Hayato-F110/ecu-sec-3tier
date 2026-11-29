@@ -443,7 +443,19 @@ def test_comments_do_not_expose_personal_data(api: Api) -> None:
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
     res = api.get(comments_url(api.ecu(DRAFT)), email)
-    assert (res.status_code, res.json()) == (200, {"version": None, "threads": []})
+    assert res.status_code == 200
+    assert res.json() == {"version": None, "items": [], "threads": []}
+
+
+@pytest.mark.parametrize("email", A_AND_OEM)
+def test_comments_come_with_items_in_order(api: Api, email: str) -> None:
+    """質問の対象を選び、名前を出すための対策項目。番号・コード・名前だけを、並び順で返す"""
+    res = api.get(comments_url(api.ecu(APPROVED_ONLY)), email)
+    items = api.session.scalars(
+        select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)
+    ).all()
+    assert len(items) > 1
+    assert res.json()["items"] == [{"id": m.id, "code": m.code, "title": m.title} for m in items]
 
 
 def test_comments_stay_with_their_version(api: Api) -> None:
@@ -452,7 +464,7 @@ def test_comments_stay_with_their_version(api: Api) -> None:
     old = seeded(api.session, ecu, "question").id
     assert approve(api, ecu).status_code == 200
     res = api.get(comments_url(ecu), OEM_REVIEWER)
-    assert res.json() == {"version": 2, "threads": []}
+    assert (res.json()["version"], res.json()["threads"]) == (2, [])
     assert api.session.get(Comment, old) is not None
 
 

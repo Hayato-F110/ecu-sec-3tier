@@ -46,7 +46,8 @@ const stubApi = (
       });
     }
     // 入力の画面が一緒に読むコメント（このファイルのテストでは、コメントなしにする）
-    if (url.endsWith("/comments")) return json({ version: null, threads: [] });
+    if (url.endsWith("/comments"))
+      return json({ version: null, items: [], threads: [] });
     return route(url, init);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -827,6 +828,7 @@ describe("コメントの欄の作り直し（SC3-15）", () => {
           if (auth !== "Bearer tok-A") return new Promise<Response>(() => {});
           return json({
             version: 1,
+            items: [],
             threads: [
               {
                 id: 10,
@@ -851,6 +853,43 @@ describe("コメントの欄の作り直し（SC3-15）", () => {
       expect(asked).toEqual(["Bearer tok-A", "Bearer tok-B"]);
     },
   );
+});
+
+describe("承認したとき（SC3-15 のレビュー1回目）", () => {
+  it("入力の画面で承認したら、コメントの欄も新しい版になる", async () => {
+    let approved = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/approve")) approved = true;
+        if (url.endsWith("/comments"))
+          return json({ version: approved ? 2 : 1, items: [], threads: [] });
+        return json({
+          assessment: {
+            id: 7,
+            version: 2,
+            status: approved ? "approved" : "pending",
+          },
+          entries: [],
+          can_review: !approved,
+        });
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/ecus/1"]}>
+        <Routes>
+          <Route
+            path="/ecus/:ecuId"
+            element={<AssessmentPage token="t" role="approver" />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("版 1 のコメント")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "承認" }));
+    expect(await screen.findByText("版 2 のコメント")).toBeTruthy();
+  });
 });
 
 describe("承認フローのボタン（SC3-14 #12）", () => {

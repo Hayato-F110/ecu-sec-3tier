@@ -73,7 +73,9 @@ describe("マトリクスの確認", () => {
     stubApi();
     show("sys_admin");
     await screen.findByText("DMY-A001");
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "確認完了" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "修正依頼" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("確認完了は、見ている版の番号を送り、読み直す", async () => {
@@ -127,15 +129,112 @@ describe("マトリクスの確認", () => {
     expect(screen.getByText("DMY-A002")).toBeTruthy();
   });
 
-  it("送っている間は、2回押せない", async () => {
-    stubApi();
+  it("送り始めたら押せず、成功したあとも読み直しが終わるまで押せない", async () => {
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if (init?.method === "POST") return new Response("{}");
+        gets += 1;
+        // 2回目の読み込み（確認のあとの読み直し）は返事が来ないままにする
+        if (gets === 2) return new Promise<Response>(() => {});
+        return new Response(JSON.stringify(VIEW));
+      }),
+    );
     show("reviewer");
     const button = await screen.findByRole<HTMLButtonElement>("button", {
       name: "確認完了",
     });
     fireEvent.click(button);
     expect(button.disabled).toBe(true);
-    await waitFor(() => expect(button.disabled).toBe(false));
+    await waitFor(() => expect(gets).toBe(2));
+    // 送る処理の後始末が終わるまで待ってから確かめる
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(button.disabled).toBe(true);
+  });
+
+  it("断られたら、また押せる", async () => {
+    stubApi(409);
+    show("reviewer");
+    const button = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "確認完了",
+    });
+    fireEvent.click(button);
+    await screen.findByRole("alert");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("確認のあとの読み直しに失敗しても、表とほかの行の理由を消さず、読み直せる", async () => {
+    const rows = [1, 2].map((id) => ({
+      ...VIEW.rows[0]!,
+      ecu_id: id,
+      part_no: `DMY-A00${id}`,
+    }));
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if (init?.method === "POST") return new Response("{}");
+        gets += 1;
+        return gets === 2
+          ? new Response("{}", { status: 502 })
+          : new Response(JSON.stringify({ items: [], rows }));
+      }),
+    );
+    show("reviewer");
+    fireEvent.change(
+      await screen.findByLabelText("DMY-A002 の修正依頼の理由"),
+      { target: { value: "書きかけの理由" } },
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "確認完了" })[0]!);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByDisplayValue("書きかけの理由")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByDisplayValue("書きかけの理由")).toBeTruthy();
+  });
+
+  it("断られたあと最新の表を表示すると新しい版になり、前の版に書いた理由は残さない", async () => {
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if (init?.method === "POST")
+          return new Response(JSON.stringify({ detail: "x" }), { status: 409 });
+        gets += 1;
+        const rows = [{ ...VIEW.rows[0], version: gets === 1 ? 3 : 4 }];
+        return new Response(JSON.stringify({ items: [], rows }));
+      }),
+    );
+    show("reviewer");
+    fireEvent.change(
+      await screen.findByLabelText("DMY-A001 の修正依頼の理由"),
+      { target: { value: "版3についての理由" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "修正依頼" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
+    expect(await screen.findByText("版 4")).toBeTruthy();
+    expect(screen.queryByDisplayValue("版3についての理由")).toBeNull();
+  });
+
+  it("読み直しが 403 なら、前の表を残さない", async () => {
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => {
+        gets += 1;
+        return gets === 1
+          ? new Response(JSON.stringify(VIEW))
+          : new Response("{}", { status: 403 });
+      }),
+    );
+    show("reviewer");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "最新の表を表示" }),
+    );
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("DMY-A001")).toBeNull();
   });
 
   it("未読の件数とコメントへのリンクを、承認済みの版がある行に出す", async () => {
