@@ -218,6 +218,24 @@ describe("マトリクスの確認", () => {
     expect(screen.queryByDisplayValue("版3についての理由")).toBeNull();
   });
 
+  it("最初の読み込みに失敗しても、読み直せる", async () => {
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => {
+        gets += 1;
+        return gets === 1
+          ? new Response("{}", { status: 502 })
+          : new Response(JSON.stringify(VIEW));
+      }),
+    );
+    show("reviewer");
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
+    expect(await screen.findByText("DMY-A001")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("読み直しが 403 なら、前の表を残さない", async () => {
     let gets = 0;
     vi.stubGlobal(

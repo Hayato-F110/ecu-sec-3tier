@@ -374,6 +374,29 @@ describe("コメント（レビュー1回目の直し）", () => {
     expect(await screen.findByText("版 3 のコメント")).toBeTruthy();
   });
 
+  it("最初の読み込みに失敗しても、読み直せる", async () => {
+    stubGets([fail(502), ok(TWO)]);
+    show("editor");
+    await screen.findByRole("alert");
+    fireEvent.click(await reloadButton());
+    expect(await screen.findByText("2つ目の質問")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("承認済みの版がないときも、読み直せて、失敗したら理由を出す", async () => {
+    stubGets([
+      ok({ version: null, items: [], threads: [] }),
+      fail(502),
+      ok(TWO),
+    ]);
+    show("editor");
+    await screen.findByText("承認済みの版がないため、コメントはありません");
+    fireEvent.click(await reloadButton());
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(await reloadButton());
+    expect(await screen.findByText("2つ目の質問")).toBeTruthy();
+  });
+
   it("本文の改行をそのまま出す見た目の決まりがある", async () => {
     stubApi();
     show("editor");
