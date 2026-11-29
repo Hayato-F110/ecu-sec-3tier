@@ -3,8 +3,7 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -483,7 +482,7 @@ describe("no-idle-stop（SC3-60）", () => {
     assert.equal(stop("**進められる作業：なし（SC3-15：答え待ち）**"), null);
   });
   test("オーナーが止めた・使用量の上限も通す", () => {
-    for (const why of ["オーナーが止めた", "使用量の上限", "1日の終わり", "確認だけの依頼", "残りの課題なし"])
+    for (const why of ["オーナーが止めた", "使用量の上限", "1日の終わり", "確認だけの依頼", "残りの課題なし", "承認が要る問題で止めた"])
       assert.equal(stop(`進められる作業：なし（${why}）`), null, why);
     // 決めた言葉を含むだけの文は通さない
     assert.notEqual(stop("進められる作業：なし（1日の終わりではないが様子を見る）"), null);
@@ -506,6 +505,11 @@ describe("no-idle-stop（SC3-60）", () => {
     assert.notEqual(stop("進められる作業：なし（SC3-15 https://github.com/x/pull/53）"), null);
     assert.notEqual(stop("進められる作業：なし（SC3-15：https://github.com/x/pull/53）"), null);
     assert.notEqual(stop("進められる作業：なし（様子見、SC3-15：答え待ち）"), null);
+    // URL のあとの、理由のない課題を見落とさない
+    assert.notEqual(stop("進められる作業：なし（SC3-15：PR https://github.com/x/pull/53、SC3-30、SC3-31）"), null);
+    // 中身のない理由
+    for (const empty of ["…", "（）", "「」", "、"])
+      assert.notEqual(stop(`進められる作業：なし（SC3-15：${empty}）`), null, empty);
   });
   test("ふつうの書き方の違いでは止めない", () => {
     for (const line of [
@@ -514,6 +518,13 @@ describe("no-idle-stop（SC3-60）", () => {
       "## 進められる作業：なし（SC3-15：答え待ち）",
       "進められる作業：なし（\n- SC3-15：答え待ち（PR #53）\n- SC3-30：SC3-15 のあと\n）",
       "待つ間に進める課題：なし（SC3-15：承認待ち）",
+      "進められる作業：なし（SC3-15：答え待ち、SC3-16 のあと）",
+      "進められる作業：なし（SC3-15・SC3-30：答え待ち）",
+      "進められる作業：なし（[SC3-15](https://example.com/browse/SC3-15)：答え待ち）",
+      "進められる作業：なし（\n1. SC3-15：答え待ち\n2. SC3-30：SC3-15 のあと\n）",
+      "進められる作業：なし（SC3-15：https://github.com/x/pull/53 の答え待ち、SC3-30：答え待ち）",
+      // 先に条件を満たさない行があっても、あとの行で通す
+      "待つ間に進める課題：なし（レビュー待ち）\n進められる作業：なし（SC3-15：答え待ち）",
     ])
       assert.equal(stop(line), null, line);
   });
@@ -524,6 +535,8 @@ describe("no-idle-stop（SC3-60）", () => {
   test("裏の処理が分からない（欄がない）ときは止めない", () => {
     assert.equal(idleStopReason({ last_assistant_message: "次：③" }), null);
     assert.equal(idleStopReason({}), null);
+    assert.equal(idleStopReason({ last_assistant_message: "次：③", session_crons: [] }), null);
+    assert.equal(idleStopReason({ last_assistant_message: "次：③", background_tasks: [] }), null);
   });
   test("settings.json の Stop に登録されている", () => {
     const s = JSON.parse(readFileSync(new URL("../../.claude/settings.json", import.meta.url), "utf8"));
@@ -535,10 +548,10 @@ describe("no-idle-stop（SC3-60）", () => {
         input: JSON.stringify(input),
         encoding: "utf8",
       });
-    const blocked = run({ last_assistant_message: "次：③", background_tasks: [] });
+    const blocked = run({ last_assistant_message: "次：③", background_tasks: [], session_crons: [] });
     assert.equal(blocked.status, 2);
     assert.match(blocked.stderr, /止めました/);
-    assert.equal(run({ last_assistant_message: "次", background_tasks: [{ status: "running" }] }).status, 0);
+    assert.equal(run({ last_assistant_message: "次", background_tasks: [{ status: "running" }], session_crons: [] }).status, 0);
   });
 });
 
