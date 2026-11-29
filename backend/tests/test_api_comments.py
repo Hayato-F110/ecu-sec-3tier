@@ -442,8 +442,36 @@ def test_comments_do_not_expose_personal_data(api: Api) -> None:
 
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
-    res = api.get(comments_url(api.ecu(DRAFT)), email)
-    assert (res.status_code, res.json()) == (200, {"version": None, "threads": []})
+    ecu = api.ecu(DRAFT)
+    res = api.get(comments_url(ecu), email)
+    assert res.status_code == 200
+    assert res.json() == {
+        "ecu_name": ecu.name,
+        "part_no": ecu.part_no,
+        "version": None,
+        "items": [],
+        "threads": [],
+    }
+
+
+@pytest.mark.parametrize("email", A_AND_OEM)
+def test_comments_tell_which_ecu(api: Api, email: str) -> None:
+    """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ"""
+    ecu = api.ecu(APPROVED_ONLY)
+    body = api.get(comments_url(ecu), email).json()
+    assert set(body) == {"ecu_name", "part_no", "version", "items", "threads"}
+    assert (body["ecu_name"], body["part_no"]) == (ecu.name, ecu.part_no)
+
+
+@pytest.mark.parametrize("email", A_AND_OEM)
+def test_comments_come_with_items_in_order(api: Api, email: str) -> None:
+    """質問の対象を選び、名前を出すための対策項目。番号・コード・名前だけを、並び順で返す"""
+    res = api.get(comments_url(api.ecu(APPROVED_ONLY)), email)
+    items = api.session.scalars(
+        select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)
+    ).all()
+    assert len(items) > 1
+    assert res.json()["items"] == [{"id": m.id, "code": m.code, "title": m.title} for m in items]
 
 
 def test_comments_stay_with_their_version(api: Api) -> None:
@@ -452,7 +480,7 @@ def test_comments_stay_with_their_version(api: Api) -> None:
     old = seeded(api.session, ecu, "question").id
     assert approve(api, ecu).status_code == 200
     res = api.get(comments_url(ecu), OEM_REVIEWER)
-    assert res.json() == {"version": 2, "threads": []}
+    assert (res.json()["version"], res.json()["threads"]) == (2, [])
     assert api.session.get(Comment, old) is not None
 
 

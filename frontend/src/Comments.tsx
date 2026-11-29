@@ -1,0 +1,240 @@
+import { useEffect, useState } from "react";
+
+import {
+  addComment,
+  COMMENT_LABELS,
+  type CommentIn,
+  type CommentOut,
+  type CommentsView,
+  getComments,
+  isHidden,
+  markRead,
+} from "./api";
+import { ErrorMessage } from "./ErrorMessage";
+
+/** API と同じ上限（backend/app/schemas.py の EVIDENCE_MAX）。最後の判断は API */
+const BODY_MAX = 2000;
+
+const allOf = (view: CommentsView): CommentOut[] =>
+  view.threads.flatMap((t) => [t, ...t.answers]);
+
+/** 1件のコメント。本文は文字のまま出す（HTML として読まない）。target は質問の対象 */
+const Item = ({
+  comment,
+  target,
+}: {
+  comment: CommentOut;
+  target?: string;
+}) => (
+  <div>
+    <p>
+      {COMMENT_LABELS[comment.kind] ?? comment.kind}（{comment.company_name}、
+      {new Date(comment.created_at).toLocaleString("ja-JP")}）
+      {comment.unread && <strong>未読</strong>}
+    </p>
+    {target !== undefined && <p>{`対象：${target}`}</p>}
+    <p className="comment-body">{comment.body}</p>
+  </div>
+);
+
+const WHOLE_ECU = "ECU 全体";
+
+/** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す。items があれば、質問の対象を選べる */
+const Writer = ({
+  label,
+  button,
+  items,
+  onSend,
+}: {
+  label: string;
+  button: string;
+  items?: CommentsView["items"];
+  onSend: (body: string, itemId: number | null) => Promise<void>;
+}) => {
+  const [body, setBody] = useState("");
+  const [item, setItem] = useState(""); // "" は ECU 全体
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const send = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      await onSend(body, item === "" ? null : Number(item));
+      setBody("");
+      setItem("");
+    } catch (e: unknown) {
+      setError(e);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div>
+      {items !== undefined && (
+        <select
+          aria-label={`${label}の対象`}
+          value={item}
+          disabled={sending}
+          onChange={(e) => setItem(e.target.value)}
+        >
+          <option value="">{WHOLE_ECU}</option>
+          {items.map((i) => (
+            <option key={i.id} value={String(i.id)}>
+              {i.title}
+            </option>
+          ))}
+        </select>
+      )}
+      <label>
+        {label}
+        <textarea
+          value={body}
+          maxLength={BODY_MAX}
+          rows={2}
+          disabled={sending}
+          onChange={(e) => setBody(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={sending || body.trim() === ""}
+        onClick={() => void send()}
+      >
+        {button}
+      </button>
+      {error !== null && <ErrorMessage error={error} />}
+    </div>
+  );
+};
+
+/** ECU のコメント（質問・回答・修正依頼）。サプライヤとメーカーの両方が使う。
+ *  どの ECU を見せるか・だれが書けるかは API が決める。画面は欄を出し分けるだけ。
+ *  人・ECU が変わったら、呼ぶ側が key を変えて作り直す（前のコメントを残さない） */
+export const Comments = ({
+  token,
+  ecuId,
+  role,
+  refresh = 0,
+}: {
+  token: string;
+  ecuId: number;
+  role: string;
+  /** 上の部品が増やすと読み直す（同じ画面で版を承認したときなど） */
+  refresh?: number;
+}) => {
+  const [view, setView] = useState<CommentsView | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  // 増えるたびに読み直す
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let active = true; // 人・ECU が変わったとき、前の応答で上書きしない
+    getComments(token, ecuId).then(
+      (result) => {
+        if (!active) return;
+        setView(result);
+        setError(null);
+        const all = allOf(result);
+        // 画面に出した一番大きい番号までを既読にする（見たあとに届いたものは未読のまま）。
+        // 失敗しても、読むことの妨げにしない（未読の印が残るだけ）
+        if (all.some((c) => c.unread))
+          markRead(token, ecuId, Math.max(...all.map((c) => c.id))).catch(
+            () => undefined,
+          );
+      },
+      (e: unknown) => {
+        if (!active) return;
+        // 一時的な失敗では、前に読んだ内容と書きかけを残す
+        if (isHidden(e)) setView(null);
+        setError(e);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [token, ecuId, reload, refresh]);
+
+  // どの場合も、失敗の理由と読み直すボタンを出す（ブラウザの再読み込みはログアウトになるため）
+  const retry = (
+    <>
+      <button type="button" onClick={() => setReload((n) => n + 1)}>
+        最新のコメントを表示
+      </button>
+      {error !== null && <ErrorMessage error={error} />}
+    </>
+  );
+  if (view === null && error !== null) return retry;
+  if (view === null) return <p>コメントを読み込み中…</p>;
+  // どの ECU のコメントか（マトリクスの行を間違えて開いても気づけるように）
+  const ecu = <p>{`${view.ecu_name}（${view.part_no}）`}</p>;
+  if (view.version === null)
+    return (
+      <section>
+        {ecu}
+        <p>承認済みの版がないため、コメントはありません</p>
+        {retry}
+      </section>
+    );
+  const { version, items } = view;
+  const targetOf = (c: CommentOut) => {
+    if (c.kind !== "question") return undefined;
+    if (c.item_id === null) return WHOLE_ECU;
+    return items.find((i) => i.id === c.item_id)?.title ?? "不明な対策項目";
+  };
+
+  const send = async (comment: CommentIn) => {
+    await addComment(token, ecuId, comment);
+    setReload((n) => n + 1);
+  };
+
+  return (
+    <section>
+      <h3>{`版 ${version} のコメント`}</h3>
+      {ecu}
+      {retry}
+      {view.threads.length === 0 && <p>コメントはありません</p>}
+      <ul>
+        {view.threads.map((t) => (
+          <li key={t.id}>
+            <Item comment={t} target={targetOf(t)} />
+            <ul>
+              {t.answers.map((a) => (
+                <li key={a.id}>
+                  <Item comment={a} />
+                </li>
+              ))}
+            </ul>
+            {role === "approver" && t.kind === "question" && (
+              <Writer
+                label="回答"
+                button="回答する"
+                onSend={(body) =>
+                  send({ kind: "answer", parent_id: t.id, body })
+                }
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+      {role === "reviewer" && (
+        // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
+        <Writer
+          key={version}
+          label="質問"
+          button="質問する"
+          items={items}
+          onSend={(body, itemId) =>
+            send({
+              kind: "question",
+              version,
+              body,
+              ...(itemId === null ? {} : { item_id: itemId }),
+            })
+          }
+        />
+      )}
+    </section>
+  );
+};

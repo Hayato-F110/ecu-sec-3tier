@@ -9,8 +9,9 @@ import {
   useParams,
 } from "react-router";
 
-import { homeOf, type Session, setUnauthorizedHandler } from "./api";
+import { homeOf, OEM_ROLES, type Session, setUnauthorizedHandler } from "./api";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
+import { Comments } from "./Comments";
 import { EcuList } from "./EcuList";
 import { Login } from "./Login";
 import { Matrix } from "./Matrix";
@@ -19,6 +20,37 @@ import { Matrix } from "./Matrix";
 type Draft = KeptInput & { email: string; ecuId: number };
 
 const sameEmail = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** URL の番号。数字でなければ NaN */
+const toEcuId = (text: string | undefined) =>
+  /^\d{1,18}$/.test(text ?? "") ? Number(text) : NaN;
+
+const isEcuId = (id: number) => Number.isSafeInteger(id) && id >= 1;
+
+/** メーカー用のコメントの画面（/matrix/ecus/3）。入力の画面の API はサプライヤ用なので、別にする。
+ * export はテストのためだけ（AssessmentPage と同じ） */
+export const OemCommentsPage = ({
+  token,
+  role,
+}: {
+  token: string;
+  role: string;
+}) => {
+  const id = toEcuId(useParams().ecuId);
+  return (
+    <>
+      <p>
+        <Link to="/matrix">← 一括確認マトリクスへ</Link>
+      </p>
+      <h2>コメント</h2>
+      {isEcuId(id) ? (
+        <Comments key={`${token}:${id}`} token={token} ecuId={id} role={role} />
+      ) : (
+        <p role="alert">見つかりません</p>
+      )}
+    </>
+  );
+};
 
 /** URL の ECU の番号（/ecus/3）を読む。数字でなければ API を呼ばずに「見つかりません」。
  * export はテスト（App.test.tsx の部品のテスト）のためだけ。画面からはログインの確かめを通る App の中でだけ使う */
@@ -40,7 +72,9 @@ export const AssessmentPage = ({
   onDraftChange?: (draft: Draft | null) => void;
 }) => {
   const { ecuId } = useParams();
-  const id = /^\d{1,18}$/.test(ecuId ?? "") ? Number(ecuId) : NaN;
+  const id = toEcuId(ecuId);
+  // 承認するたびに増やし、コメントを読み直す
+  const [approvals, setApprovals] = useState(0);
   const restore =
     kept !== null && kept.ecuId === id && sameEmail(kept.email, email)
       ? { base: kept.base, rows: kept.rows }
@@ -51,20 +85,34 @@ export const AssessmentPage = ({
         <Link to="/">← 自社 ECU 一覧へ</Link>
       </p>
       <h2>対策状況の入力</h2>
-      {Number.isSafeInteger(id) && id >= 1 ? (
-        <AssessmentForm
-          key={`${token}:${id}`}
-          token={token}
-          ecuId={id}
-          role={role}
-          restore={restore}
-          onRestored={onRestored}
-          onDraftChange={(input) =>
-            onDraftChange?.(
-              input === null ? null : { ...input, email, ecuId: id },
-            )
-          }
-        />
+      {isEcuId(id) ? (
+        <>
+          <AssessmentForm
+            key={`${token}:${id}`}
+            token={token}
+            ecuId={id}
+            role={role}
+            restore={restore}
+            onRestored={onRestored}
+            onApproved={() => setApprovals((n) => n + 1)}
+            onDraftChange={(input) =>
+              onDraftChange?.(
+                input === null ? null : { ...input, email, ecuId: id },
+              )
+            }
+          />
+          {/* 入力の部品の外に置く（コメントを送っても、保存していない入力は変わらない） */}
+          {/* メーカーの人には出さない（入力の画面は 403。コメントは /matrix/ecus/番号 で読む） */}
+          {!OEM_ROLES.has(role) && (
+            <Comments
+              key={`comments:${token}:${id}`}
+              token={token}
+              ecuId={id}
+              role={role}
+              refresh={approvals}
+            />
+          )}
+        </>
       ) : (
         <p role="alert">見つかりません</p>
       )}
@@ -216,9 +264,13 @@ export const App = () => {
             element={
               <>
                 <h2>一括確認マトリクス</h2>
-                <Matrix key={token} token={token} />
+                <Matrix key={token} token={token} role={session.role} />
               </>
             }
+          />
+          <Route
+            path="/matrix/ecus/:ecuId"
+            element={<OemCommentsPage token={token} role={session.role} />}
           />
           {/* ログイン済みで /login を開いたら、同じ人の 401 の前のページ、なければ役割ごとの最初のページへ */}
           <Route path="/login" element={<Navigate to={afterLogin} replace />} />
