@@ -29,6 +29,8 @@ describe("自社 ECU 一覧", () => {
         vehicle_model: "架空セダン",
         latest_version: 2,
         latest_status: "pending",
+        review_status: "change_requested",
+        unread_count: 2,
       },
     ]);
     renderList();
@@ -36,6 +38,9 @@ describe("自社 ECU 一覧", () => {
     expect(screen.getByText("DMY-A001")).toBeTruthy();
     expect(screen.getByText("架空セダン")).toBeTruthy();
     expect(screen.getByText("版 2：承認待ち")).toBeTruthy();
+    // メーカーの確認状況と、自分の未読の件数（SC3-15）
+    expect(screen.getByText("修正依頼中")).toBeTruthy();
+    expect(screen.getByText("2 件")).toBeTruthy();
     const link = screen.getByRole("link", { name: "ゲートウェイ ECU" });
     expect(link.getAttribute("href")).toBe("/ecus/3");
   });
@@ -49,6 +54,8 @@ describe("自社 ECU 一覧", () => {
         vehicle_model: "架空セダン",
         latest_version: null,
         latest_status: null,
+        review_status: null,
+        unread_count: 0,
       },
     ]);
     renderList();

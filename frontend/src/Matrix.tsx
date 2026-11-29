@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
 
 import {
   getMatrix,
@@ -8,14 +9,24 @@ import {
   STATUS_LABELS,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import { ReviewCell } from "./ReviewCell";
 
 /** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるかは API が決める。
  *  画面は受け取った行を、サプライヤ・確認状況で絞って並べるだけ */
-export const Matrix = ({ token }: { token: string }) => {
+export const Matrix = ({
+  token,
+  role = "",
+}: {
+  token: string;
+  /** ログインした人の役割。確認のボタンを出し分けるだけで、できるかどうかは API が決める */
+  role?: string;
+}) => {
   const [view, setView] = useState<MatrixView | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [supplier, setSupplier] = useState(""); // "" は「すべて」
   const [review, setReview] = useState<"" | ReviewStatus>("");
+  // 増えるたびに読み直す（確認のあと）
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true; // ログインした人が変わったとき、前の応答で上書きしない
@@ -34,7 +45,7 @@ export const Matrix = ({ token }: { token: string }) => {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, reload]);
 
   // 選択肢のサプライヤは、応答の行から作る（重ねない）
   const suppliers = useMemo(() => {
@@ -97,6 +108,7 @@ export const Matrix = ({ token }: { token: string }) => {
               <th>車種</th>
               <th>承認済みの版</th>
               <th>確認状況</th>
+              <th>確認とコメント</th>
               {view.items.map((item) => (
                 <th key={item.id}>{item.title}</th>
               ))}
@@ -110,7 +122,7 @@ export const Matrix = ({ token }: { token: string }) => {
                 <td>{r.ecu_name}</td>
                 <td>{r.vehicle_model}</td>
                 {r.version === null ? (
-                  <td colSpan={2 + r.cells.length}>承認済みの版なし</td>
+                  <td colSpan={3 + r.cells.length}>承認済みの版なし</td>
                 ) : (
                   <>
                     <td>{`版 ${r.version}`}</td>
@@ -118,6 +130,25 @@ export const Matrix = ({ token }: { token: string }) => {
                       {r.review_status === null
                         ? ""
                         : (REVIEW_LABELS[r.review_status] ?? r.review_status)}
+                    </td>
+                    <td>
+                      <Link to={`/matrix/ecus/${r.ecu_id}`}>
+                        {r.unread_count > 0
+                          ? `コメント（未読 ${r.unread_count}）`
+                          : "コメント"}
+                      </Link>
+                      {role === "reviewer" &&
+                        r.review_status === "unreviewed" && (
+                          // 版が変わったら作り直す（前の版に書いた理由を、新しい版に送らない）
+                          <ReviewCell
+                            key={`${r.ecu_id}:${r.version}`}
+                            token={token}
+                            ecuId={r.ecu_id}
+                            partNo={r.part_no}
+                            version={r.version}
+                            onDone={() => setReload((n) => n + 1)}
+                          />
+                        )}
                     </td>
                     {r.cells.map((c) => (
                       <td key={c.item_id}>

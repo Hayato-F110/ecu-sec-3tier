@@ -13,6 +13,9 @@ export type EcuSummary = {
   vehicle_model: string;
   latest_version: number | null;
   latest_status: AssessmentStatus | null;
+  /** 最新の承認済みの版の、メーカーの確認状況 */
+  review_status: ReviewStatus | null;
+  unread_count: number;
 };
 
 /** 保存で送る1項目（schemas.py の EntryIn） */
@@ -61,9 +64,39 @@ export type MatrixView = {
     vehicle_model: string;
     version: number | null;
     review_status: ReviewStatus | null;
+    unread_count: number;
     cells: { item_id: number; status: EntryStatus | null }[];
   }[];
 };
+
+/** コメント（schemas.py の CommentOut・ThreadOut・CommentsView）。書いた人は会社の名前だけ */
+export type CommentKind = "question" | "answer" | "change_request";
+
+export type CommentOut = {
+  id: number;
+  kind: CommentKind;
+  item_id: number | null;
+  body: string;
+  company_name: string;
+  created_at: string;
+  unread: boolean;
+};
+
+export type CommentsView = {
+  /** 最新の承認済みの版の番号。なければ null */
+  version: number | null;
+  threads: (CommentOut & { answers: CommentOut[] })[];
+};
+
+/** メーカーの確認（schemas.py の ConfirmIn・ChangeRequestIn）。version は見ている版の番号 */
+export type ReviewIn =
+  | { result: "confirmed"; version: number }
+  | { result: "change_requested"; version: number; reason: string };
+
+/** 送るコメント（schemas.py の QuestionIn・AnswerIn）。質問には、見ている版の番号が要る */
+export type CommentIn =
+  | { kind: "question"; version: number; body: string; item_id?: number }
+  | { kind: "answer"; parent_id: number; body: string };
 
 /** API の失敗。status は HTTP の状態コード、details は 422 の項目ごとの msg */
 export class ApiError extends Error {
@@ -205,6 +238,30 @@ export const rejectAssessment = (
   reason: string,
 ) => postWorkflow(token, ecuId, "reject", { reason });
 
+const postJson = <T>(token: string, path: string, body: unknown) =>
+  request<T>(token, path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const reviewEcu = (token: string, ecuId: number, review: ReviewIn) =>
+  postJson<unknown>(token, `/api/matrix/ecus/${ecuId}/review`, review);
+
+export const getComments = (token: string, ecuId: number) =>
+  request<CommentsView>(token, `/api/ecus/${ecuId}/comments`);
+
+export const addComment = (token: string, ecuId: number, comment: CommentIn) =>
+  postJson<CommentOut>(token, `/api/ecus/${ecuId}/comments`, comment);
+
+/** 画面で見た番号（upToId）までを、自分だけ既読にする */
+export const markRead = (token: string, ecuId: number, upToId: number) =>
+  postJson<{ unread_count: number }>(
+    token,
+    `/api/ecus/${ecuId}/comments/read`,
+    { up_to_id: upToId },
+  );
+
 /** 失敗をオーナーに見せる文言。画面で隠すのではなく、API の判断をそのまま伝える */
 export const messageOf = (error: unknown): string => {
   if (!(error instanceof ApiError))
@@ -239,6 +296,12 @@ export const ASSESSMENT_LABELS: Record<AssessmentStatus, string> = {
   pending: "承認待ち",
   rejected: "差し戻し",
   approved: "承認済み",
+};
+
+export const COMMENT_LABELS: Record<CommentKind, string> = {
+  question: "質問",
+  answer: "回答",
+  change_request: "修正依頼",
 };
 
 export const REVIEW_LABELS: Record<ReviewStatus, string> = {

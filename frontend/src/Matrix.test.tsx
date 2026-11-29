@@ -22,6 +22,7 @@ const row = (
   vehicle_model: "架空セダン",
   version: 1,
   review_status: "unreviewed",
+  unread_count: 0,
   cells: [
     { item_id: 11, status: "done" },
     { item_id: 12, status: "in_progress" },

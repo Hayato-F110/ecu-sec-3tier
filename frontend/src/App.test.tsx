@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { App, AssessmentPage } from "./App";
+import { App, AssessmentPage, OemCommentsPage } from "./App";
 import { AssessmentForm } from "./AssessmentForm";
 
 // docs/test-plans/SC3-11.md の #17、SC3-12.md の #14・#16・#17・#18
@@ -19,6 +19,7 @@ const MATRIX = {
       vehicle_model: "架空セダン",
       version: 1,
       review_status: "unreviewed",
+      unread_count: 0,
       cells: [{ item_id: 1, status: "done" }],
     },
   ],
@@ -44,6 +45,8 @@ const stubApi = (
         role: email.startsWith("oem-") ? "reviewer" : "editor",
       });
     }
+    // 入力の画面が一緒に読むコメント（このファイルのテストでは、コメントなしにする）
+    if (url.endsWith("/comments")) return json({ version: null, threads: [] });
     return route(url, init);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -104,6 +107,55 @@ describe("未ログイン（#14）", () => {
       await screen.findByRole("heading", { name: "ログイン" }),
     ).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("コメントの画面（SC3-15）", () => {
+  it("サプライヤの入力の画面に、その ECU のコメントを出す", async () => {
+    const fetchMock = stubApi((url) =>
+      json(
+        url === "/api/ecus"
+          ? [
+              {
+                id: 3,
+                name: "ゲートウェイ ECU",
+                part_no: "DMY-A001",
+                vehicle_model: "架空セダン",
+                latest_version: 1,
+                latest_status: "draft",
+                review_status: null,
+                unread_count: 0,
+              },
+            ]
+          : { assessment: null, entries: [] },
+      ),
+    );
+    renderAt("/");
+    await logIn();
+    fireEvent.click(
+      await screen.findByRole("link", { name: "ゲートウェイ ECU" }),
+    );
+    expect(
+      await screen.findByText("承認済みの版がないため、コメントはありません"),
+    ).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.filter((u) => u.endsWith("/comments"))).toEqual([
+      "/api/ecus/3/comments",
+    ]);
+  });
+
+  it("メーカーはマトリクスからコメントの画面を開き、そのECU のコメントだけを読む", async () => {
+    const fetchMock = okApi();
+    renderAt("/matrix");
+    await logIn("oem-reviewer@example.com");
+    fireEvent.click(await screen.findByRole("link", { name: "コメント" }));
+    expect(
+      await screen.findByText("承認済みの版がないため、コメントはありません"),
+    ).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls).toContain("/api/ecus/1/comments");
+    // 入力の画面の API（サプライヤ用）は呼ばない
+    expect(urls.some((u) => u.endsWith("/assessment"))).toBe(false);
   });
 });
 
@@ -740,6 +792,65 @@ describe("入力のページの部品（SC3-12.md #18・SC3-35）", () => {
     );
     expect(bAsked).toHaveLength(1);
   });
+});
+
+describe("コメントの欄の作り直し（SC3-15）", () => {
+  const page = (kind: string, token: string) => (
+    <MemoryRouter initialEntries={["/ecus/1"]}>
+      <Routes>
+        <Route
+          path="/ecus/:ecuId"
+          element={
+            kind === "入力の画面" ? (
+              <AssessmentPage token={token} />
+            ) : (
+              <OemCommentsPage token={token} role="reviewer" />
+            )
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  );
+
+  it.each(["入力の画面", "メーカーの画面"])(
+    "%s：トークンが替わったら、新しい応答が来るまで前の人のコメントを出さない",
+    async (kind) => {
+      const asked: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (input, init) => {
+          if (!String(input).endsWith("/comments"))
+            return json({ assessment: null, entries: [] });
+          const auth = new Headers(init?.headers).get("Authorization") ?? "";
+          asked.push(auth);
+          // tok-A にはコメントを返し、tok-B の取得は返事が来ないままにする
+          if (auth !== "Bearer tok-A") return new Promise<Response>(() => {});
+          return json({
+            version: 1,
+            threads: [
+              {
+                id: 10,
+                kind: "question",
+                item_id: 11,
+                body: "A 社だけに見せる質問",
+                company_name: "架空自動車 株式会社",
+                created_at: "2026-11-29T08:00:00Z",
+                unread: false,
+                answers: [],
+              },
+            ],
+          });
+        }),
+      );
+      const { rerender } = render(page(kind, "tok-A"));
+      expect(await screen.findByText("A 社だけに見せる質問")).toBeTruthy();
+
+      rerender(page(kind, "tok-B"));
+      expect(await screen.findByText("コメントを読み込み中…")).toBeTruthy();
+      expect(screen.queryByText("A 社だけに見せる質問")).toBeNull();
+      expect(asked).toEqual(["Bearer tok-A", "Bearer tok-B"]);
+    },
+  );
 });
 
 describe("承認フローのボタン（SC3-14 #12）", () => {
