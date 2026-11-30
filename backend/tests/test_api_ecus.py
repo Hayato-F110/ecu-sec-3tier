@@ -14,12 +14,14 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Assessment,
+    AssessmentEditor,
     AssessmentEntry,
     AuditLog,
     Comment,
     CommentRead,
     Ecu,
     MeasureItem,
+    User,
 )
 from tests.api_helpers import Api
 
@@ -92,7 +94,15 @@ def snapshot(s: Session) -> tuple:
         for c in s.scalars(select(Comment).order_by(Comment.id))
     ]
     reads = sorted(s.execute(select(CommentRead.user_id, CommentRead.comment_id)).tuples())
-    return vs, es, logs, cs, reads
+    # 利用者と、版を保存した人も比べる（断られたユーザー管理で、何も変わらないこと。SC3-16）
+    us = [
+        (u.id, u.company_id, u.email, u.password_hash, u.role, u.is_active)
+        for u in s.scalars(select(User).order_by(User.id))
+    ]
+    editors = sorted(
+        s.execute(select(AssessmentEditor.assessment_id, AssessmentEditor.user_id)).tuples()
+    )
+    return vs, es, logs, cs, reads, us, editors
 
 
 def item_ids(s: Session) -> list[int]:

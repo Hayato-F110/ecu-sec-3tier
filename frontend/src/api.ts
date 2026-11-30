@@ -102,6 +102,40 @@ export type CommentIn =
   | { kind: "question"; version: number; body: string; item_id?: number }
   | { kind: "answer"; parent_id: number; body: string };
 
+/** ユーザー管理（schemas.py の UserOut・UsersView。SC3-16） */
+export type Role =
+  "sys_admin" | "reviewer" | "supplier_admin" | "editor" | "approver";
+
+export type UserRow = {
+  id: number;
+  company_id: number;
+  company_name: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  is_me: boolean;
+};
+
+export type UsersView = {
+  users: UserRow[];
+  /** 追加のときに選べる会社（サプライヤ管理者には自社だけ） */
+  companies: { id: number; name: string; type: "oem" | "supplier" }[];
+};
+
+export const ROLE_LABELS: Record<Role, string> = {
+  sys_admin: "システム管理者",
+  reviewer: "確認者",
+  supplier_admin: "サプライヤ管理者",
+  editor: "入力者",
+  approver: "承認者",
+};
+
+/** 会社の種類ごとに付けられる役割（決めるのは API。画面は選べるものだけを出す） */
+export const ROLES_OF: Record<"oem" | "supplier", Role[]> = {
+  oem: ["sys_admin", "reviewer"],
+  supplier: ["supplier_admin", "editor", "approver"],
+};
+
 /** API の失敗。status は HTTP の状態コード、details は 422 の項目ごとの msg */
 export class ApiError extends Error {
   readonly status: number;
@@ -183,6 +217,9 @@ export type Session = { token: string; email: string; role: string };
 
 /** メーカーの役割。ログインのあとはマトリクスへ（自社 ECU 一覧はサプライヤ用で、メーカーには 403） */
 export const OEM_ROLES = new Set(["sys_admin", "reviewer"]);
+
+/** ユーザー管理の画面を出す役割（API は毎回 DB の役割で判断する） */
+export const ADMIN_ROLES = new Set(["sys_admin", "supplier_admin"]);
 
 export const homeOf = (role: string) => (OEM_ROLES.has(role) ? "/matrix" : "/");
 
@@ -269,6 +306,43 @@ export const markRead = (token: string, ecuId: number, upToId: number) =>
     `/api/ecus/${ecuId}/comments/read`,
     { up_to_id: upToId },
   );
+
+const sendJson = <T>(
+  token: string,
+  method: "PATCH" | "PUT",
+  path: string,
+  body: unknown,
+) =>
+  request<T>(token, path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const listUsers = (token: string) =>
+  request<UsersView>(token, "/api/users");
+
+/** company_id はシステム管理者だけが送る（サプライヤ管理者は自社に決まる） */
+export const createUser = (
+  token: string,
+  user: { email: string; password: string; role: Role; company_id?: number },
+) => postJson<UserRow>(token, "/api/users", user);
+
+export const patchUser = (
+  token: string,
+  userId: number,
+  change: { role: Role } | { is_active: boolean },
+) => sendJson<UserRow>(token, "PATCH", `/api/users/${userId}`, change);
+
+export const changePassword = (
+  token: string,
+  current_password: string,
+  new_password: string,
+) =>
+  sendJson<{ changed: boolean }>(token, "PUT", "/api/me/password", {
+    current_password,
+    new_password,
+  });
 
 /** 失敗をオーナーに見せる文言。画面で隠すのではなく、API の判断をそのまま伝える */
 export const messageOf = (error: unknown): string => {

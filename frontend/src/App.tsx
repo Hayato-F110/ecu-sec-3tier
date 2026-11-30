@@ -9,12 +9,20 @@ import {
   useParams,
 } from "react-router";
 
-import { homeOf, OEM_ROLES, type Session, setUnauthorizedHandler } from "./api";
+import {
+  ADMIN_ROLES,
+  homeOf,
+  OEM_ROLES,
+  type Session,
+  setUnauthorizedHandler,
+} from "./api";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
 import { Comments } from "./Comments";
 import { EcuList } from "./EcuList";
 import { Login } from "./Login";
 import { Matrix } from "./Matrix";
+import { PasswordForm } from "./PasswordForm";
+import { Users } from "./Users";
 
 /** 保存していない入力（変えた行と、そのときの版）と、誰の・どの ECU の入力か（SC3-38） */
 type Draft = KeptInput & { email: string; ecuId: number };
@@ -227,6 +235,14 @@ export const App = () => {
           {" ｜ "}
           <Link to="/matrix">一括確認マトリクス</Link>
           {" ｜ "}
+          {ADMIN_ROLES.has(session.role) && (
+            <>
+              <Link to="/users">ユーザー管理</Link>
+              {" ｜ "}
+            </>
+          )}
+          <Link to="/password">パスワードの変更</Link>
+          {" ｜ "}
           <button type="button" onClick={logout}>
             ログアウト
           </button>
@@ -271,6 +287,25 @@ export const App = () => {
           <Route
             path="/matrix/ecus/:ecuId"
             element={<OemCommentsPage token={token} role={session.role} />}
+          />
+          <Route
+            path="/users"
+            element={
+              <>
+                <h2>ユーザー管理</h2>
+                {/* 管理者でない人が直接開いても、API が 403 を返し、中身は出ない */}
+                <Users key={token} token={token} />
+              </>
+            }
+          />
+          <Route
+            path="/password"
+            element={
+              <>
+                <h2>パスワードの変更</h2>
+                <PasswordForm key={token} token={token} />
+              </>
+            }
           />
           {/* ログイン済みで /login を開いたら、同じ人の 401 の前のページ、なければ役割ごとの最初のページへ */}
           <Route path="/login" element={<Navigate to={afterLogin} replace />} />

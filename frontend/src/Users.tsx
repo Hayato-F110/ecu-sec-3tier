@@ -1,0 +1,254 @@
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+
+import {
+  createUser,
+  isHidden,
+  listUsers,
+  patchUser,
+  type Role,
+  ROLE_LABELS,
+  ROLES_OF,
+  type UserRow,
+  type UsersView,
+} from "./api";
+import { ErrorMessage } from "./ErrorMessage";
+
+/** 利用者の追加。どの会社に作れるかは API が決める（サプライヤ管理者の会社は1つだけなので選ばせない） */
+const AddUser = ({
+  token,
+  companies,
+  onDone,
+  onError,
+}: {
+  token: string;
+  companies: UsersView["companies"];
+  onDone: () => Promise<void>;
+  onError: (error: unknown) => void;
+}) => {
+  const [companyId, setCompanyId] = useState(companies[0]?.id);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<Role | null>(null);
+  const [busy, setBusy] = useState(false);
+  // システム管理者の一覧には、メーカーの会社が入っている
+  const chooses = companies.some((c) => c.type === "oem");
+  const company = companies.find((c) => c.id === companyId);
+  const roles = company === undefined ? [] : ROLES_OF[company.type];
+  // 会社を変えて選べなくなった役割は、その会社の最初の役割にする
+  const selected = role !== null && roles.includes(role) ? role : roles[0];
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (selected === undefined || companyId === undefined || busy) return;
+    setBusy(true);
+    onError(null);
+    try {
+      await createUser(token, {
+        email,
+        password,
+        role: selected,
+        ...(chooses ? { company_id: companyId } : {}),
+      });
+      setEmail("");
+      await onDone();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setPassword(""); // 成功でも失敗でも、パスワードを画面に残さない
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <h3>利用者の追加</h3>
+      {chooses && (
+        <p>
+          <label>
+            会社
+            <select
+              value={companyId}
+              onChange={(e) => setCompanyId(Number(e.target.value))}
+            >
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </p>
+      )}
+      <p>
+        <label>
+          メールアドレス
+          <input
+            type="text"
+            inputMode="email"
+            autoComplete="off"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+      </p>
+      <p>
+        <label>
+          初めのパスワード
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <small>15文字以上。本人に伝え、ログインのあとに変えてもらう</small>
+      </p>
+      <p>
+        <label>
+          役割
+          <select
+            value={selected}
+            onChange={(e) => setRole(e.target.value as Role)}
+          >
+            {roles.map((r) => (
+              <option key={r} value={r}>
+                {ROLE_LABELS[r]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </p>
+      <button type="submit" disabled={busy}>
+        追加
+      </button>
+    </form>
+  );
+};
+
+/** ユーザー管理。どの利用者が見えるか・操作できるかは API が決める（画面では絞らない） */
+export const Users = ({ token }: { token: string }) => {
+  const [view, setView] = useState<UsersView | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  // 見る権限がなくなったら、前に読んだ一覧を残さない
+  const fail = useCallback((e: unknown) => {
+    if (isHidden(e)) setView(null);
+    setError(e);
+  }, []);
+
+  useEffect(() => {
+    let active = true; // ログインした人が変わったとき、前の応答で上書きしない
+    listUsers(token).then(
+      (v) => active && setView(v),
+      (e: unknown) => active && fail(e),
+    );
+    return () => {
+      active = false;
+    };
+  }, [token, fail]);
+
+  const reload = async () => setView(await listUsers(token));
+
+  const change = async (
+    user: UserRow,
+    body: Parameters<typeof patchUser>[2],
+    what: string,
+  ) => {
+    if (busy || !window.confirm(`${user.email} を${what}。よいですか`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await patchUser(token, user.id, body);
+      await reload();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (view === null)
+    return error === null ? <p>読み込み中…</p> : <ErrorMessage error={error} />;
+
+  const typeOf = new Map(view.companies.map((c) => [c.id, c.type]));
+  return (
+    <>
+      {error !== null && <ErrorMessage error={error} />}
+      <table>
+        <thead>
+          <tr>
+            <th>会社</th>
+            <th>メールアドレス</th>
+            <th>役割</th>
+            <th>状態</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.users.map((u) => (
+            <tr key={u.id}>
+              <td>{u.company_name}</td>
+              <td>{u.email}</td>
+              <td>
+                {u.is_me ? (
+                  ROLE_LABELS[u.role]
+                ) : (
+                  <select
+                    aria-label={`${u.email} の役割`}
+                    value={u.role}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const role = e.target.value as Role;
+                      void change(
+                        u,
+                        { role },
+                        `${ROLE_LABELS[role]}に変えます`,
+                      );
+                    }}
+                  >
+                    {ROLES_OF[typeOf.get(u.company_id) ?? "supplier"].map(
+                      (r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABELS[r]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                )}
+              </td>
+              <td>{u.is_active ? "有効" : "無効"}</td>
+              <td>
+                {u.is_me ? (
+                  "（自分）"
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void change(
+                        u,
+                        { is_active: !u.is_active },
+                        u.is_active ? "無効にします" : "有効にします",
+                      )
+                    }
+                  >
+                    {u.is_active ? "無効にする" : "有効にする"}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <AddUser
+        token={token}
+        companies={view.companies}
+        onDone={reload}
+        onError={(e) => (e === null ? setError(null) : fail(e))}
+      />
+    </>
+  );
+};

@@ -1,0 +1,38 @@
+{
+  "users": [
+    {
+      "id": 601,
+      "company_id": 301,
+      "company_name": "架空電装 A 社",
+      "email": "a-supplier_admin@example.com",
+      "role": "supplier_admin",
+      "is_active": true,
+      "is_me": true
+    },
+    {
+      "id": 602,
+      "company_id": 301,
+      "company_name": "架空電装 A 社",
+      "email": "a-editor@example.com",
+      "role": "editor",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 603,
+      "company_id": 301,
+      "company_name": "架空電装 A 社",
+      "email": "a-approver@example.com",
+      "role": "approver",
+      "is_active": true,
+      "is_me": false
+    }
+  ],
+  "companies": [
+    {
+      "id": 301,
+      "name": "架空電装 A 社",
+      "type": "supplier"
+    }
+  ]
+}

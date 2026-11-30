@@ -21,6 +21,7 @@ from app.deps import Db, OwnEcu, SupplierUser, approver_of_own_ecu, editor_of_ow
 from app.models import (
     OPEN_STATUSES,
     Assessment,
+    AssessmentEditor,
     AssessmentEntry,
     AuditLog,
     Ecu,
@@ -64,14 +65,21 @@ def latest_approved(db: Session, ecu_id: int) -> Assessment | None:
     ).one_or_none()
 
 
-def can_review(assessment: Assessment | None, user: User | None) -> bool:
-    """承認者で、申請者本人でなく、承認待ちのときだけ承認・差し戻しできる（画面のボタンの出し分け）"""
+def saved_by(db: Session, assessment: Assessment, user: User) -> bool:
+    """この版を1回でも保存した人か（役割が承認者に変わっても、自分の書いた中身は承認できない）"""
+    return db.get(AssessmentEditor, (assessment.id, user.id)) is not None
+
+
+def can_review(db: Session, assessment: Assessment | None, user: User | None) -> bool:
+    """承認者で、申請者本人でも保存した人でもなく、承認待ちのときだけ承認・差し戻しできる
+    （画面のボタンの出し分け）"""
     return (
         assessment is not None
         and user is not None
         and user.role == "approver"
         and assessment.status == "pending"
         and assessment.submitted_by != user.id
+        and not saved_by(db, assessment, user)
     )
 
 
@@ -109,7 +117,7 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
         ),
         # 全項目が入力済みでないと承認は 409 になるので、ボタンも出さない（差し戻しで直してもらう）
         can_review=assessment is not None
-        and can_review(assessment, user)
+        and can_review(db, assessment, user)
         and is_complete(db, assessment),
         entries=[
             EntryOut(
@@ -274,6 +282,9 @@ def write_draft(
         row.evidence = entry.evidence
         row.planned_date = entry.planned_date
 
+    # 保存した人を残す（ECU の行をロックしているので、同じ人の二重の追加は起きない）
+    if not saved_by(db, draft, user):
+        db.add(AssessmentEditor(assessment_id=draft.id, user_id=user.id))
     db.add(AuditLog(user_id=user.id, action=action, target=f"assessment:{draft.id}", ip=ip))
     return draft
 
@@ -338,11 +349,15 @@ def is_complete(db: Session, assessment: Assessment) -> bool:
     return True
 
 
-def not_own_submission(assessment: Assessment, user: User) -> None:
-    """職務分離：申請者本人は承認も差し戻しもできない（決めたこと1）"""
+def not_own_work(db: Session, assessment: Assessment, user: User) -> None:
+    """職務分離：申請者本人と、その版を保存した人は、承認も差し戻しもできない（SC3-14・SC3-16）"""
     if assessment.submitted_by == user.id:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, detail="申請者本人は承認・差し戻しできません"
+        )
+    if saved_by(db, assessment, user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="この版を保存した人は承認・差し戻しできません"
         )
 
 
@@ -390,7 +405,7 @@ def approve(
     """承認。メーカーの確認状況は「未確認」から始める"""
     ecu, user = target
     current = locked_open_version(db, ecu, "pending", "承認待ちの版がありません")
-    not_own_submission(current, user)
+    not_own_work(db, current, user)
     # 承認待ちのあいだに対策項目が増えることがあるので、承認でも確かめ直す
     # （空のセルのまま承認しない）。職務分離（403）のあと
     if not is_complete(db, current):
@@ -408,7 +423,7 @@ def reject(body: RejectIn, target: Approver, db: Db, request: Request) -> Assess
     """差し戻し。理由は最後のものだけを残す（決めたこと4）。理由は監査ログに入れない"""
     ecu, user = target
     current = locked_open_version(db, ecu, "pending", "承認待ちの版がありません")
-    not_own_submission(current, user)
+    not_own_work(db, current, user)
     current.status = "rejected"
     current.reject_reason = body.reason
     commit_with_log(db, user, "reject", current, request)

@@ -6,6 +6,7 @@
 
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from unicodedata import normalize as unicode_normalize
 
 import jwt
 from pwdlib import PasswordHash
@@ -23,8 +24,15 @@ LOCKED = "!"
 _hasher = PasswordHash((BcryptHasher(),))
 
 
+def normalize(password: str) -> str:
+    """同じに見える文字を、同じ符号にそろえる（NFC。NIST SP 800-63B-4 3.1.1.2）。
+    登録とログインで端末が違う形を送っても、同じパスワードになるように"""
+    return unicode_normalize("NFC", password)
+
+
 def hash_password(password: str) -> str:
-    """bcrypt のハッシュ（塩は毎回ちがう）。72バイトを超えると ValueError。"""
+    """bcrypt のハッシュ（塩は毎回ちがう）。NFC にしたあと 72バイトを超えると ValueError。"""
+    password = normalize(password)
     if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValueError(f"パスワードは {MAX_PASSWORD_BYTES} バイトまで")
     return _hasher.hash(password)
@@ -56,7 +64,11 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     照合を飛ばすと、応答の速さで「そのメールアドレスの利用者がいるか」が分かってしまう
     （C 言語でいう、memcmp の早期 return で比較時間から一致した長さが漏れるのと同じ）。
     """
-    fits = len(password.encode("utf-8")) <= MAX_PASSWORD_BYTES
+    password = normalize(password)
+    # UTF-8 にできない値（片割れのサロゲート）は合わない。例外にせず、照合の回数もそろえる
+    fits = len(password.encode("utf-8", "replace")) <= MAX_PASSWORD_BYTES
+    if not password.isascii() and any(0xD800 <= ord(c) <= 0xDFFF for c in password):
+        fits = False
     # bcrypt の形でない値（"!"・空・壊れた値）は、照合を飛ばさずダミーと照合する
     # （pwdlib は知らない形だと計算せずに例外を出すので、時間で利用者の有無が分かってしまう）
     usable = password_hash is not None and BcryptHasher.identify(password_hash)

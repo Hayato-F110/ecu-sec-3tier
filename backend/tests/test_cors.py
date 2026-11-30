@@ -34,9 +34,10 @@ def cors_headers(res) -> list[str]:
 
 
 def url_for(api: Api, path: str) -> str:
-    """登録されたパスの {ecu} を、自社の ECU の番号に置きかえる。
+    """登録されたパスの {ecu_id}・{user_id} を、自社の番号に置きかえる。
     ほかの場所の値が残ると、存在しない URL として 404 になり処理まで届かないので落とす"""
-    url = path.replace("{ecu}", str(api.ecu(OWN_ECU).id))
+    url = path.replace("{ecu_id}", str(api.ecu(OWN_ECU).id))
+    url = url.replace("{user_id}", str(api.user("a-editor@example.com").id))
     assert "{" not in url, f"置きかえていない場所の値がある：{path}"
     return url
 
@@ -85,10 +86,10 @@ def test_api_does_not_allow_other_sites(api: Api) -> None:
 
 
 def test_url_with_unknown_path_parameter_fails(api: Api) -> None:
-    """{ecu} 以外の場所の値（例：{comment_id}）が残ると、存在しない URL として 404 になり、
-    処理まで届かないまま通ってしまう。置きかえ残しは落とす"""
+    """{ecu_id}・{user_id} 以外の場所の値（例：{comment_id}）が残ると、存在しない URL として
+    404 になり、処理まで届かないまま通ってしまう。置きかえ残しは落とす"""
     with pytest.raises(AssertionError, match="comment_id"):
-        url_for(api, "/api/ecus/{ecu}/comments/{comment_id}")
+        url_for(api, "/api/ecus/{ecu_id}/comments/{comment_id}")
 
 
 # ---- #3 上の確かめが、緩い設定を本当に見つけられること ----

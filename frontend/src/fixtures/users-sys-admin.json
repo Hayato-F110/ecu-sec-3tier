@@ -1,0 +1,157 @@
+{
+  "users": [
+    {
+      "id": 601,
+      "company_id": 301,
+      "company_name": "架空自動車 株式会社",
+      "email": "oem-sys_admin@example.com",
+      "role": "sys_admin",
+      "is_active": true,
+      "is_me": true
+    },
+    {
+      "id": 602,
+      "company_id": 301,
+      "company_name": "架空自動車 株式会社",
+      "email": "oem-reviewer@example.com",
+      "role": "reviewer",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 603,
+      "company_id": 302,
+      "company_name": "架空電装 A 社",
+      "email": "a-supplier_admin@example.com",
+      "role": "supplier_admin",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 604,
+      "company_id": 302,
+      "company_name": "架空電装 A 社",
+      "email": "a-editor@example.com",
+      "role": "editor",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 605,
+      "company_id": 302,
+      "company_name": "架空電装 A 社",
+      "email": "a-approver@example.com",
+      "role": "approver",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 606,
+      "company_id": 303,
+      "company_name": "架空電装 B 社",
+      "email": "b-supplier_admin@example.com",
+      "role": "supplier_admin",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 607,
+      "company_id": 303,
+      "company_name": "架空電装 B 社",
+      "email": "b-editor@example.com",
+      "role": "editor",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 608,
+      "company_id": 303,
+      "company_name": "架空電装 B 社",
+      "email": "b-approver@example.com",
+      "role": "approver",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 609,
+      "company_id": 304,
+      "company_name": "架空電装 C 社",
+      "email": "c-supplier_admin@example.com",
+      "role": "supplier_admin",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 610,
+      "company_id": 304,
+      "company_name": "架空電装 C 社",
+      "email": "c-editor@example.com",
+      "role": "editor",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 611,
+      "company_id": 304,
+      "company_name": "架空電装 C 社",
+      "email": "c-approver@example.com",
+      "role": "approver",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 612,
+      "company_id": 305,
+      "company_name": "架空電装 D 社",
+      "email": "d-supplier_admin@example.com",
+      "role": "supplier_admin",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 613,
+      "company_id": 305,
+      "company_name": "架空電装 D 社",
+      "email": "d-editor@example.com",
+      "role": "editor",
+      "is_active": true,
+      "is_me": false
+    },
+    {
+      "id": 614,
+      "company_id": 305,
+      "company_name": "架空電装 D 社",
+      "email": "d-approver@example.com",
+      "role": "approver",
+      "is_active": true,
+      "is_me": false
+    }
+  ],
+  "companies": [
+    {
+      "id": 301,
+      "name": "架空自動車 株式会社",
+      "type": "oem"
+    },
+    {
+      "id": 302,
+      "name": "架空電装 A 社",
+      "type": "supplier"
+    },
+    {
+      "id": 303,
+      "name": "架空電装 B 社",
+      "type": "supplier"
+    },
+    {
+      "id": 304,
+      "name": "架空電装 C 社",
+      "type": "supplier"
+    },
+    {
+      "id": 305,
+      "name": "架空電装 D 社",
+      "type": "supplier"
+    }
+  ]
+}

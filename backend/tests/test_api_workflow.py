@@ -289,7 +289,11 @@ def test_resubmit_rewrites_submitter(api: Api) -> None:
     res = approve(api, ecu, y)
     assert res.status_code == 403
     assert res.json()["detail"] == SELF_REVIEW
-    assert approve(api, ecu, x).status_code == 200
+    # 前の申請者 x も、この版を保存した人なので承認できない（2026-11-30 にオーナーが決めた。SC3-16）
+    res = approve(api, ecu, x)
+    assert res.status_code == 403
+    assert res.json()["detail"] == "この版を保存した人は承認・差し戻しできません"
+    assert approve(api, ecu, A_APPROVER).status_code == 200
 
 
 def test_third_approver_can_approve_resubmission(api: Api) -> None:

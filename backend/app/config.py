@@ -53,6 +53,10 @@ class Settings(DbSettings):
     # 上限は1日：取り消しの仕組みがないので長くしない（大きすぎる値は日時の計算で 500 にもなる）
     access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
 
+    # パスワードの最小の文字数（NIST SP 800-63B-4：パスワードだけの本人確認では 15 以上）。
+    # 15 より小さい値にすると起動しない
+    password_min_length: int = Field(default=15, ge=15, le=64)
+
     @field_validator("jwt_secret_key")
     @classmethod
     def key_is_long_enough(cls, value: SecretStr) -> SecretStr:
