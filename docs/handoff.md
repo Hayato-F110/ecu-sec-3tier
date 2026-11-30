@@ -45,5 +45,5 @@
 - FastAPI 0.165 の API の一覧は `tests/test_auth.py` の `api_routes` でたどる
 - 作業時間：前回の `/end-day` のコミットの時刻から `node tmp/worktime-since.mjs <時刻> < /dev/null`
 - Starlette の公式サイトが引けないときは `backend/.venv/Lib/site-packages/starlette/` のソースで確かめる
-- 前の会話で `/code-review` を済ませた PR は、Hook `review-before-pr` が止める（SC3-48）。レビューした会話の中で PR まで出す。出せなければ、オーナーに `gh pr create` を頼む（PR #33・#59）
+- 前の会話で `/code-review` を済ませた PR も、Hook `review-before-pr` が数える（SC3-48。同じ場所・同じブランチ・最後のコミットのあと）
 - 判断を外す確かめ（`tmp/mut-sprint3.mjs`）のように元の場所のコードを書き換える処理の間は、元の場所で git の切り替えをしない
