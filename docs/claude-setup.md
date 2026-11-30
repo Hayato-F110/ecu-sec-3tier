@@ -25,7 +25,7 @@ nori-adventure（2026-11）の設定を、このプロジェクト向けに引�
 
 引き継がなかったもの：`approval-jira`・`harvest-before-done`（ゲームのルールとテストの一覧の「刈り取り」の表を読む。このプロジェクトにはその表がない）。harvest-before-done が防いでいた失敗（完了条件を読み直さずに完了にする）は、新しい `guard-done-evidence` で防ぐ。
 
-2026-11-30（SC3-46）に外したもの：Hook `guard-cite-sources`（最後の直しのあとの10回のうち、正しく止めたのは1回）・`japanese-reminder`（差し込んでも英語の行が減らなかった。`japanese-reply` の回数が増えたら戻す）、スキル `/commit`（`/story` へ）・`/review`・`/explain`・`/qcd`。理由は `docs/retro/rule-review-2026-11-30.md`。
+2026-11-30（SC3-46）に外したもの：Hook `guard-cite-sources`（最後の直しのあとの10回のうち、正しく止めたのは1回）・`japanese-reminder`（差し込んでいても `japanese-reply` は 11/22〜11/30 に17回止まった。差し込む前との比較はしていない。スプリント4のふりかえり（12/3）で数え、1日あたりの回数が 17回÷9日より増えていたら戻す）、スキル `/commit`（`/story` へ）・`/review`・`/explain`・`/qcd`。理由は `docs/retro/rule-review-2026-11-30.md`。
 
 テスト：`node --test tests/hooks/`（Node の標準のテスト機能。追加の依存なし）
 

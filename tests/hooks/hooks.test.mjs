@@ -449,7 +449,11 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
   });
   test("wait-needs-next は、裏の処理があるときだけ見る（SC3-46）", () => {
     const text = "オーナーの答えを待っています。";
-    const input = (background_tasks, last_assistant_message = text) => ({ background_tasks, last_assistant_message });
+    const input = (background_tasks, last_assistant_message = text, session_crons = []) => ({
+      background_tasks,
+      session_crons,
+      last_assistant_message,
+    });
     // 裏の処理が動いている間に、進める課題を書かずに待つ
     assert.notEqual(waitStopReason(input([{ status: "running" }])), null);
     assert.notEqual(waitStopReason(input([{ status: "completed" }, { status: "running" }])), null);
@@ -457,8 +461,21 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     // 裏の処理がないときは、no-idle-stop に任せる
     assert.equal(waitStopReason(input([])), null);
     assert.equal(waitStopReason(input([{ status: "completed" }])), null);
+    // no-idle-stop が通すとき（予約がある・予約の欄がない）は、任せずにここで見る（SC3-46 のレビュー1回目）
+    assert.notEqual(waitStopReason(input([], text, [{ id: "c1" }])), null);
+    assert.notEqual(waitStopReason({ background_tasks: [], last_assistant_message: text }), null);
     // 一覧がない入力は分からないので、今までどおり文で見る
     assert.notEqual(waitStopReason(input(undefined)), null);
+  });
+  test("wait-needs-next を動かすと、終了コード 2 で止まる（SC3-46 のレビュー1回目）", () => {
+    const run = (input) =>
+      spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/wait-needs-next.mjs", import.meta.url))], {
+        input: JSON.stringify({ last_assistant_message: "CI の緑を待っています。", session_crons: [], ...input }),
+        encoding: "utf8",
+      }).status;
+    assert.equal(run({ background_tasks: [{ status: "running" }] }), 2);
+    assert.equal(run({ background_tasks: [] }), 0);
+    assert.equal(run({ background_tasks: [{ status: "running" }], stop_hook_active: true }), 0);
   });
   test("コードの場所を見分ける", () => {
     assert.equal(isCodeFile("backend/app/main.py"), true);
@@ -477,6 +494,31 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
   const files = readdirSync(hooksDir).filter((name) => name.endsWith(".mjs"));
   test("つないだ Hook と、Hook のファイルが1対1で合う", () => {
     assert.deepEqual([...wired].sort(), files.sort());
+  });
+  test("どの事象・どの対象に、どの Hook をつなぐか", () => {
+    const actual = Object.entries(settings.hooks).flatMap(([event, list]) =>
+      list.flatMap((e) => e.hooks.map((h) => `${event} ${e.matcher ?? ""} ${h.args[0].split("/").pop()}`)),
+    );
+    assert.deepEqual(actual.sort(), [
+      "PostToolUse Edit|Write|MultiEdit format-and-lint.mjs",
+      "PostToolUse SubagentHandback save-agent-report.mjs",
+      "PreToolUse * japanese-reply.mjs",
+      "PreToolUse Bash|PowerShell guard-delete.mjs",
+      "PreToolUse Bash|PowerShell guard-inline-backslash.mjs",
+      "PreToolUse Bash|PowerShell guard-long-foreground.mjs",
+      "PreToolUse Bash|PowerShell guard-no-verify.mjs",
+      "PreToolUse Bash|PowerShell review-before-pr.mjs",
+      "PreToolUse Edit|Write|MultiEdit|Bash|PowerShell guard-aws-cost.mjs",
+      "PreToolUse Read|Edit|Write|MultiEdit|Grep|Glob|Bash|PowerShell protect-secrets.mjs",
+      "PreToolUse mcp__.*__(createJiraIssue|editJiraIssue|executeWrite|transitionJiraIssue) guard-jira-fields.mjs",
+      "PreToolUse mcp__.*__(transitionJiraIssue|executeWrite|editJiraIssue) guard-done-evidence.mjs",
+      "Stop  answer-in-final.mjs",
+      "Stop  japanese-reply.mjs",
+      "Stop  no-idle-stop.mjs",
+      "Stop  plain-terms.mjs",
+      "Stop  wait-needs-next.mjs",
+      "SubagentStop  save-agent-report.mjs",
+    ]);
   });
   test("外すと決めた Hook が残っていない", () => {
     for (const name of ["guard-cite-sources.mjs", "japanese-reminder.mjs"]) {
