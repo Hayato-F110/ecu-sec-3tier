@@ -3,8 +3,8 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { after, describe, test } from "node:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { checkCli, checkTerraform } from "../../.claude/hooks/guard-aws-cost.mjs";
@@ -25,7 +25,6 @@ import {
 import {
   findCheckPipe,
   findLongForeground,
-  findReviewWithoutNotice,
 } from "../../.claude/hooks/guard-long-foreground.mjs";
 import { findSkippedCheck } from "../../.claude/hooks/guard-no-verify.mjs";
 import { findEnglishLines } from "../../.claude/hooks/japanese-reply.mjs";
@@ -38,8 +37,7 @@ import {
   reviewDecision,
 } from "../../.claude/hooks/review-before-pr.mjs";
 import { idleStopReason } from "../../.claude/hooks/no-idle-stop.mjs";
-import { findWaitWithoutNext } from "../../.claude/hooks/wait-needs-next.mjs";
-import { findStepsWithoutSource } from "../../.claude/hooks/guard-cite-sources.mjs";
+import { findWaitWithoutNext, waitStopReason } from "../../.claude/hooks/wait-needs-next.mjs";
 import {
   findMissingAnswerSection,
   HEADING,
@@ -117,125 +115,6 @@ describe("guard-long-foreground", () => {
     assert.notEqual(findCheckPipe("uv run pytest | tail -5"), null);
     assert.equal(findCheckPipe("set -o pipefail; uv run pytest | tail -5"), null);
     assert.equal(findCheckPipe("uv run pytest > tmp/check.txt 2>&1"), null);
-  });
-  // SC3-32：/code-review は終わるまでほかの操作を止めるので、目安と待つ間の課題を先に伝える
-  const NOTICE = "目安は5分ほどです。待つ間に進める課題：SC3-39 の PR の説明";
-  test("見るのはいちばん新しい文だけ。前の文の目安・待つ間の課題では通さない（SC3-32 のレビュー）", () => {
-    // 判定の関数には、この回の文を古い順の配列で渡す
-    const old = "pytest は目安3分です。待つ間に進める課題：SC3-40";
-    assert.notEqual(findReviewWithoutNotice("code-review", [old, "レビューを呼びます。"]), null);
-    assert.equal(findReviewWithoutNotice("code-review", ["待つ間に進める課題：なし", NOTICE]), null);
-  });
-  test("目安には数字か「数」と時間の単位が要る。「なし」のかっこの前の空白は許す（SC3-32 のレビュー）", () => {
-    assert.notEqual(
-      findReviewWithoutNotice("code-review", "目安を伝えます。待つ間に進める課題：SC3-40"),
-      null,
-    );
-    // 「分かりません」の「分」や、課題キーの数字では通さない（2回目のレビュー）
-    assert.notEqual(
-      findReviewWithoutNotice("code-review", "目安は分かりません。待つ間に進める課題：SC3-40"),
-      null,
-    );
-    assert.notEqual(
-      findReviewWithoutNotice("code-review", "目安は未定、待つ間に進める課題：SC3-40"),
-      null,
-    );
-    // 「待つ間に進める課題：」のあとが空なら、次の行を課題と読まない
-    assert.notEqual(findReviewWithoutNotice("code-review", "目安は5分。待つ間に進める課題：\n次の行"), null);
-    // 「特になし」「無し」にも理由が要る
-    assert.notEqual(findReviewWithoutNotice("code-review", "目安は5分。待つ間に進める課題：特になし"), null);
-    assert.notEqual(findReviewWithoutNotice("code-review", "目安は5分。待つ間に進める課題：無し"), null);
-    assert.equal(
-      findReviewWithoutNotice("code-review", "目安は1時間。待つ間に進める課題：特になし（止まるため）"),
-      null,
-    );
-    assert.equal(
-      findReviewWithoutNotice("code-review", "目安は数分。待つ間に進める課題：なし （止まるため）"),
-      null,
-    );
-  });
-  test("先頭の「/」や大文字の名前も code-review と見なす（SC3-32 のレビュー）", () => {
-    assert.notEqual(findReviewWithoutNotice("/code-review", ""), null);
-    assert.notEqual(findReviewWithoutNotice("Code-Review", ""), null);
-  });
-  // Hook を実際に動かす：入力（Skill の tool_input.skill）と会話の記録の読み方まで確かめる
-  const runHook = (input) =>
-    spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/guard-long-foreground.mjs", import.meta.url))], {
-      input: JSON.stringify(input),
-      encoding: "utf8",
-    });
-  const testDir = fileURLToPath(new URL(`../../tmp/hook-tests-${process.pid}/`, import.meta.url));
-  after(() => rmSync(testDir, { recursive: true, force: true }));
-  const said = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  const toolResult = { type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } };
-  /** 会話の記録の見本。文字列なら1つの文、配列なら記録の行を古い順に */
-  const transcriptWith = (entries) => {
-    mkdirSync(testDir, { recursive: true });
-    const path = `${testDir}transcript-${Math.random().toString(36).slice(2)}.jsonl`;
-    const list = Array.isArray(entries) ? entries : [said(entries)];
-    writeFileSync(path, list.map((e) => JSON.stringify(e)).join("\n") + "\n");
-    return path;
-  };
-  test("Hook を動かすと、目安なしの /code-review は終了コード 2、ありは 0（SC3-32 のレビュー）", () => {
-    const skill = { tool_name: "Skill", tool_input: { skill: "code-review", args: "medium" } };
-    const blocked = runHook({ ...skill, transcript_path: transcriptWith("レビューを呼びます。") });
-    assert.equal(blocked.status, 2);
-    assert.match(blocked.stderr, /目安/);
-    assert.equal(runHook({ ...skill, transcript_path: transcriptWith(NOTICE) }).status, 0);
-    // 道具の結果のあとに書いた文があれば、その文で決める。前の道具のために書いた知らせでは通さない（2回目のレビュー）
-    const old = "pytest は目安3分です。待つ間に進める課題：SC3-40";
-    const stale = transcriptWith([said(old), toolResult, said("レビューを呼びます。")]);
-    assert.equal(runHook({ ...skill, transcript_path: stale }).status, 2);
-    const fresh = transcriptWith([said(old), toolResult, said(NOTICE)]);
-    assert.equal(runHook({ ...skill, transcript_path: fresh }).status, 0);
-    // 会話の記録を読めないときは通す（進め方の決まりで、秘密を守るものではないため）
-    assert.equal(runHook({ ...skill, transcript_path: "no/such/file.jsonl" }).status, 0);
-    assert.equal(runHook(skill).status, 0);
-    // code-review 以外の Skill は見ない
-    const other = { tool_name: "Skill", tool_input: { skill: "story" } };
-    assert.equal(runHook({ ...other, transcript_path: transcriptWith("") }).status, 0);
-  });
-  test("道具の結果のあとの文が0件なら通す。本物の記録には呼ぶ前の文が入らないため（SC3-49）", () => {
-    const skill = { tool_name: "Skill", tool_input: { skill: "code-review", args: "medium" } };
-    // 2026-11-27 の本物の記録と同じ形：道具を呼ぶ時点の assistant の行は thinking と tool_use だけ
-    const thinking = { type: "assistant", message: { content: [{ type: "thinking", thinking: "レビューを呼ぶ" }] } };
-    const callTool = {
-      type: "assistant",
-      message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "code-review" } }] },
-    };
-    const real = transcriptWith([said("前の文"), toolResult, thinking, callTool]);
-    assert.equal(runHook({ ...skill, transcript_path: real }).status, 0);
-    // 道具の結果のあとに何もない記録も通す。SC3-32 の2回目のレビューで止めていた形だが、本物の記録と見分けが
-    // つかないので、SC3-49 で意図して通す（オーナーの決定。本当に止める仕組みは SC3-50）
-    assert.equal(runHook({ ...skill, transcript_path: transcriptWith([said("前の文"), toolResult]) }).status, 0);
-    // 関数としても、0件の配列は通し、空の文（1件）は今までどおり止める
-    assert.equal(findReviewWithoutNotice("code-review", []), null);
-    // 文を渡さない（undefined・null）のも0件と同じに扱う（SC3-49 のレビュー1回目）
-    assert.equal(findReviewWithoutNotice("code-review"), null);
-    assert.equal(findReviewWithoutNotice("code-review", null), null);
-    assert.notEqual(findReviewWithoutNotice("code-review", [""]), null);
-  });
-  test("/code-review を、目安と待つ間の課題を書かずに呼ぶと止める（SC3-32）", () => {
-    assert.notEqual(findReviewWithoutNotice("code-review", ""), null);
-    assert.notEqual(findReviewWithoutNotice("code-review", "レビューを呼びます。"), null);
-    assert.notEqual(findReviewWithoutNotice("code-review", "目安は5分ほどです。"), null);
-    assert.notEqual(
-      findReviewWithoutNotice("code-review", "待つ間に進める課題：SC3-39 の PR の説明"),
-      null,
-    );
-    // 「なし」には理由のかっこが要る
-    assert.notEqual(findReviewWithoutNotice("code-review", "目安は5分。待つ間に進める課題：なし"), null);
-  });
-  test("目安と待つ間の課題があれば通す。code-review 以外の Skill は見ない（SC3-32）", () => {
-    assert.equal(findReviewWithoutNotice("code-review", NOTICE), null);
-    assert.equal(findReviewWithoutNotice("plugin:code-review", NOTICE), null);
-    assert.equal(
-      findReviewWithoutNotice("code-review", "目安は5分。待つ間に進める課題：なし（レビューが止めるため）"),
-      null,
-    );
-    assert.notEqual(findReviewWithoutNotice("plugin:code-review", ""), null);
-    assert.equal(findReviewWithoutNotice("anthropic-skills:pptx", ""), null);
-    assert.equal(findReviewWithoutNotice("story", ""), null);
   });
 });
 
@@ -568,6 +447,19 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     assert.notEqual(findWaitWithoutNext("CI を裏で見張ります。"), null);
     assert.equal(findWaitWithoutNext("CI を裏で見張ります。\n待つ間に進める課題：SC3-5"), null);
   });
+  test("wait-needs-next は、裏の処理があるときだけ見る（SC3-46）", () => {
+    const text = "オーナーの答えを待っています。";
+    const input = (background_tasks, last_assistant_message = text) => ({ background_tasks, last_assistant_message });
+    // 裏の処理が動いている間に、進める課題を書かずに待つ
+    assert.notEqual(waitStopReason(input([{ status: "running" }])), null);
+    assert.notEqual(waitStopReason(input([{ status: "completed" }, { status: "running" }])), null);
+    assert.equal(waitStopReason(input([{ status: "running" }], `${text}\n待つ間に進める課題：SC3-5`)), null);
+    // 裏の処理がないときは、no-idle-stop に任せる
+    assert.equal(waitStopReason(input([])), null);
+    assert.equal(waitStopReason(input([{ status: "completed" }])), null);
+    // 一覧がない入力は分からないので、今までどおり文で見る
+    assert.notEqual(waitStopReason(input(undefined)), null);
+  });
   test("コードの場所を見分ける", () => {
     assert.equal(isCodeFile("backend/app/main.py"), true);
     assert.equal(isCodeFile("infra/main.tf"), true);
@@ -575,375 +467,23 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
   });
 });
 
-describe("guard-cite-sources（外部サービスの画面の手順には公式の出典）", () => {
-  const AWS_STEPS =
-    "**手順**\n1. コンソールで「KMS」を開く\n2. 左のメニューの「カスタマー管理型のキー」を押す\n";
-  test("AWS の画面の手順に出典がなければ止める", () => {
-    assert.notEqual(findStepsWithoutSource(AWS_STEPS), null);
+describe("settings.json のつなぎ方（SC3-46）", () => {
+  const hooksDir = new URL("../../.claude/hooks/", import.meta.url);
+  const settings = JSON.parse(readFileSync(new URL("../../.claude/settings.json", import.meta.url), "utf8"));
+  const entries = Object.values(settings.hooks).flat();
+  const wired = new Set(
+    entries.flatMap((e) => e.hooks).map((h) => h.args[0].replace("${CLAUDE_PROJECT_DIR}/.claude/hooks/", "")),
+  );
+  const files = readdirSync(hooksDir).filter((name) => name.endsWith(".mjs"));
+  test("つないだ Hook と、Hook のファイルが1対1で合う", () => {
+    assert.deepEqual([...wired].sort(), files.sort());
   });
-  test("公式の資料の URL があれば通す", () => {
-    const ok = `${AWS_STEPS}出典：https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html\n`;
-    assert.equal(findStepsWithoutSource(ok), null);
-    const pricing = `${AWS_STEPS}出典：https://aws.amazon.com/kms/pricing/\n`;
-    assert.equal(findStepsWithoutSource(pricing), null);
-  });
-  // SC3-39：手順の文にサービスの名前がないのに、AWS の手順と見なして止めた（2026-11-25 に3回、11/26 に1回）。
-  // 返答の別の行に「Jira」があり、手順は PowerShell で鍵を作るもの（.NET の公式の資料の URL つき）
-  const LOCAL_STEPS =
-    "Jira の SC3-12 を進行中にしました。\n\n" +
-    "**オーナーの作業**\n" +
-    "1. スタートメニューから PowerShell を開く\n" +
-    "2. 下のコマンドを貼り付けて Enter キーを押す\n" +
-    "3. 表示された文字列を .env の JWT_SECRET_KEY の行に貼る\n" +
-    "出典：https://learn.microsoft.com/ja-jp/dotnet/api/system.security.cryptography.randomnumbergenerator\n";
-  test("手順の文にサービスの名前がなければ、別の行の Jira があっても止めない（SC3-39）", () => {
-    assert.equal(findStepsWithoutSource(LOCAL_STEPS), null);
-  });
-  test("手順の文に「コンソール」があれば、今までどおり AWS の出典を求める（SC3-39）", () => {
-    const console_ =
-      "Jira の課題も見てください。\n\n1. コンソールの左のメニューから「ユーザー」を開く\n2. 「作成」ボタンを押す\n";
-    // 空行の前の報告の行（Jira）を手がかりにせず、AWS の出典だけを求める（2回目のレビュー）
-    const reason = findStepsWithoutSource(console_) ?? "";
-    assert.match(reason, /aws/);
-    assert.doesNotMatch(reason, /atlassian/);
-  });
-  // SC3-39 の2回目のレビュー：空行の前の報告の行・表の前の報告の行で、新しく誤って止めない
-  test("空行の前の報告の行（Jira を更新しました）は手順の手がかりにしない（SC3-39）", () => {
-    const ghWithSource =
-      "Jira の SC3-12 を進行中にしました。\n\n" +
-      "1. GitHub の「Settings」タブを開く\n2. 「Branches」を選ぶ\n" +
-      "出典：https://docs.github.com/ja/repositories\n";
-    assert.equal(findStepsWithoutSource(ghWithSource), null);
-    const checkTable =
-      "PR を Jira に記録しました。\n\n| 確かめること | 結果 |\n| --- | --- |\n" +
-      "| 1 | 承認ボタンを押す |\n| 2 | 一覧を開く |\n";
-    assert.equal(findStepsWithoutSource(checkTable), null);
-  });
-  test("手順の文の「リージョン」は AWS の手がかりにする（SC3-39）", () => {
-    const region =
-      "AWS の準備です。\n\n### 手順\n\n1. 右上のリージョンを東京に切り替える\n" +
-      "2. 左のメニューから「ユーザー」を開く\n3. 「作成」ボタンを押す\n";
-    assert.match(findStepsWithoutSource(region) ?? "", /aws/);
-  });
-  // SC3-39 の1回目のレビュー：手順の行にサービスの名前がなく、空行の前の段落にだけあるときも止める
-  test("空行の前の段落にサービスの名前がある画面の手順は止める（SC3-39）", () => {
-    const awsIntro =
-      "AWS のコンソールで次の操作をしてください。\n\n" +
-      "1. 右上のメニューから「セキュリティ認証情報」を選ぶ\n2. 「アクセスキーを作成」ボタンを押す\n";
-    assert.match(findStepsWithoutSource(awsIntro) ?? "", /aws/);
-    const awsHeading =
-      "**オーナーの作業（AWS）**\n\n1. 左のメニューから「ユーザー」を開く\n2. 「作成」ボタンを押す\n";
-    assert.match(findStepsWithoutSource(awsHeading) ?? "", /aws/);
-    // GitHub の手順なのに AWS の出典を求める取り違えもしない
-    const gh = "GitHub のリポジトリで：\n\n1. 「Settings」タブを開く\n2. 「Branches」を選ぶ\n";
-    assert.match(findStepsWithoutSource(gh) ?? "", /github/);
-    assert.doesNotMatch(findStepsWithoutSource(gh) ?? "", /aws/);
-    const ghTable =
-      "GitHub のリポジトリの設定で：\n\n| 手順 | 操作 |\n| --- | --- |\n" +
-      "| 1 | 「Settings」タブを開く |\n| 2 | 「Branches」を選ぶ |\n";
-    assert.match(findStepsWithoutSource(ghTable) ?? "", /github/);
-  });
-  test("公式でない URL（ブログ・まとめ）では通さない", () => {
-    const blog = `${AWS_STEPS}出典：https://example.com/aws-kms-howto\n`;
-    assert.notEqual(findStepsWithoutSource(blog), null);
-  });
-  test("GitHub・Atlassian の画面の手順にも公式の出典が要る", () => {
-    const gh = "1. GitHub のリポジトリの Settings を開く\n2. 左のメニューの「Branches」を押す\n";
-    assert.notEqual(findStepsWithoutSource(gh), null);
-    assert.equal(
-      findStepsWithoutSource(`${gh}出典：https://docs.github.com/ja/repositories\n`),
-      null,
-    );
-    const jira = "1. Jira のボードを開く\n2. 「スプリントを作成」を押す\n";
-    assert.notEqual(findStepsWithoutSource(jira), null);
-    assert.equal(
-      findStepsWithoutSource(`${jira}出典：https://support.atlassian.com/jira-software-cloud/\n`),
-      null,
-    );
-  });
-  test("2026-11-22 に記憶で書いた Tag Editor の手順を止める（再発の防止）", () => {
-    const actual =
-      "1. 上の検索欄に「Tag Editor」と入れ、「Resource Groups & Tag Editor」を開く\n" +
-      "2. 左のメニューの「タグエディタ」（Tag Editor）を押す\n" +
-      "3. 検索の条件を次のようにする\n4. 「リソースを検索」を押す\n";
-    assert.notEqual(findStepsWithoutSource(actual), null);
-    const arrows = "「Resource Groups & Tag Editor」→「Tag Editor」で、リージョンに「All regions」";
-    assert.equal(findStepsWithoutSource(arrows), null); // 矢印1つだけなら手順とはみなさない
-    assert.notEqual(findStepsWithoutSource(`「請求とコスト管理」→「請求書」→「サービス別の料金」`), null);
-  });
-  test("（レビュー1回目）「を開いて」「を選んで」の形と、空白のない「・」の箇条書きも手順とみなす", () => {
-    const te = "1. AWS のコンソールを開いて「Billing」に入る\n2. 「請求書」を選んで中身を見る\n";
-    assert.notEqual(findStepsWithoutSource(te), null);
-    const dot = "・AWS のコンソールで「KMS」を開く\n・左のメニューの「キー」を押す\n";
-    assert.notEqual(findStepsWithoutSource(dot), null);
-  });
-  test("（レビュー1回目）Lambda など、AWS と書かないサービスの手順も見る", () => {
-    const lambda = "1. 「Lambda」の画面で「関数」を選び\n2. 「設定」タブに切り替える\n";
-    assert.notEqual(findStepsWithoutSource(lambda), null);
-  });
-  test("（レビュー1回目）状態の流れの矢印と、決めてほしいことの一覧は止めない", () => {
-    const flow = "Jira の SC3-9 で作ります。状態は「下書き」→「申請中」→「承認済み」と進みます。";
-    assert.equal(findStepsWithoutSource(flow), null);
-    const decision = "決めてほしいこと（GitHub の PR #6）\n1. A 案を選ぶ\n2. B 案を選ぶ\nおすすめ：A。";
-    assert.equal(findStepsWithoutSource(decision), null);
-  });
-  test("（レビュー1回目）末尾に「/」のない公式の URL も出典とみなす。コードの中の URL は出典にしない", () => {
-    assert.equal(findStepsWithoutSource(`${AWS_STEPS}出典：https://docs.aws.amazon.com\n`), null);
-    assert.equal(findStepsWithoutSource(`${AWS_STEPS}（https://docs.aws.amazon.com）\n`), null);
-    const inCode = `${AWS_STEPS}\`\`\`\nhttps://docs.aws.amazon.com/kms/\n\`\`\`\n`;
-    assert.notEqual(findStepsWithoutSource(inCode), null);
-  });
-  // ---- レビュー2回目の指摘（直しを戻すと落ちる） ----
-  test("（2回目-1）作業の報告（過去形）と、「」つきの選択肢の一覧は止めない", () => {
-    const report =
-      "完了したこと（GitHub の PR #7）\n- 承認の画面に「承認」ボタンを入れた\n- 「下書き」タブを開くテストを足した\n";
-    assert.equal(findStepsWithoutSource(report), null);
-    const choices = "決めてほしいこと（GitHub の PR #6）\n1. 「A 案」を選ぶ\n2. 「B 案」を選ぶ\n";
-    assert.equal(findStepsWithoutSource(choices), null);
-  });
-  test("（2回目-2）「画面」とあっても、状態の流れの矢印は数えない", () => {
-    const flow = "Jira の SC3-9。画面では「下書き」→「申請中」→「承認済み」と変わります。";
-    assert.equal(findStepsWithoutSource(flow), null);
-  });
-  test("（2回目-3）インラインのコードで書いた手順も止める", () => {
-    const code = "1. AWS で `IAM` → `Users` を開く\n2. `Create user` を押す\n";
-    assert.notEqual(findStepsWithoutSource(code), null);
-  });
-  test("（2回目-4）①②・表の行・「>」の階層の書き方も手順とみなす", () => {
-    assert.notEqual(findStepsWithoutSource("AWS のコンソールで\n① 「KMS」を開く\n② 「キー」を押す\n"), null);
-    assert.notEqual(
-      findStepsWithoutSource("| 1 | AWS のコンソールで「KMS」を開く |\n| 2 | 左のメニューの「キー」を押す |\n"),
-      null,
-    );
-    assert.notEqual(
-      findStepsWithoutSource("AWS コンソールの KMS > カスタマー管理型のキー を開く。次に Billing > 請求書 を開く。"),
-      null,
-    );
-  });
-  test("（2回目-5）手順のサービスに合う公式の URL が要る（AWS の手順に GitHub の URL では通さない）", () => {
-    assert.notEqual(findStepsWithoutSource(`${AWS_STEPS}出典：https://docs.github.com/ja/actions\n`), null);
-  });
-  test("（2回目-6）AWS のブログと repost.aws は公式の出典とみなさない", () => {
-    assert.notEqual(findStepsWithoutSource(`${AWS_STEPS}出典：https://aws.amazon.com/blogs/security/foo\n`), null);
-    assert.notEqual(findStepsWithoutSource(`${AWS_STEPS}出典：https://repost.aws/questions/abc\n`), null);
-  });
-  test("（2回目-7）ホスト名のすぐあとに句読点や「>」が続く公式の URL も出典とみなす", () => {
-    assert.equal(findStepsWithoutSource(`${AWS_STEPS}出典はhttps://docs.aws.amazon.com。\n`), null);
-    assert.equal(findStepsWithoutSource(`${AWS_STEPS}<https://docs.aws.amazon.com>\n`), null);
-  });
-  test("（2回目-8）操作が1つだけの行は、1つと数える", () => {
-    assert.equal(findStepsWithoutSource("1. 「KMS」→「キー」を開く (AWS)"), null);
-  });
-  // ---- 2026-11-23 に実際に誤って止めた文章（会話の記録から取り出した） ----
-  test("（誤止め 2026-11-23-1）「を」のない「開く」「開けます」は操作とみなさない", () => {
-    const actual =
-      "- PowerPoint の形で取り出すときは、ページの「共有 › 書き出し」から .pptx にできます。" +
-      "日本語の書体（Noto Sans JP）は .pptx には入らないため、開く PC の書体に置き換わります\n" +
-      "- このページは今はご本人だけが開けます。ほかの人に見せるときは、ページの共有メニューで共有してください\n" +
-      "（AWS は使っていません）\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-  });
-  test("（誤止め 2026-11-23-2）操作の言葉のない行の矢印（項目の並び）は手順とみなさない", () => {
-    const actual =
-      "## 次にやること\n\n" +
-      "1. **AWS の準備の手順**を、公式の資料で確かめて出典つきでお渡しします" +
-      "（予算 → IAM ユーザー〔AWS の利用者アカウント〕と MFA → アクセスキー → CLI）。" +
-      "お渡ししたあとの画面での操作は、オーナーの作業です\n" +
-      "2. Hook の誤った止め方を直す\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-  });
-  test("（誤止め 2026-11-23・レビュー1回目）操作の言葉のない画面の場所（表・別の行・かっこの外）は止める", () => {
-    const table =
-      "| 作業 | 画面の場所 |\n|---|---|\n| 予算 | Billing → Budgets → Create budget |\n" +
-      "| ユーザー | IAM → Users → Create user |\n";
-    assert.notEqual(findStepsWithoutSource(table), null);
-    const nextLine = "AWS コンソールで次の場所へ：\nBilling → Budgets → Create budget\nそこで「作成」を押す\n";
-    assert.notEqual(findStepsWithoutSource(nextLine), null);
-    assert.notEqual(findStepsWithoutSource("場所：AWS コンソール → IAM → ユーザー\n"), null);
-  });
-  test("（誤止め 2026-11-23・レビュー1回目）「から選ぶ」「から開く」「で押す」も操作とみなす", () => {
-    const steps = "1. AWS コンソールの右上のリージョンのメニューから選ぶ\n2. 一覧から開く\n3. 「作成」ボタンで押す\n";
-    assert.notEqual(findStepsWithoutSource(steps), null);
-  });
-  test("（誤止め 2026-11-23・レビュー1回目）かっこの中の項目の並びは、「手に入れる」「タブ区切り」があっても止めない", () => {
-    assert.equal(
-      findStepsWithoutSource("1. AWS の準備（予算 → IAM ユーザーと MFA を手に入れる → アクセスキー → CLI）を進める\n"),
-      null,
-    );
-    assert.equal(findStepsWithoutSource("- AWS の料金表（タブ区切り。予算 → IAM → CLI の順）を見る\n"), null);
-  });
-  // ---- 2026-11-24 に実際に誤って止めた文章（会話の記録から取り出した。SC3-31） ----
-  test("（誤止め 2026-11-24-1）予定の表と「入力できる」は、画面の手順とみなさない", () => {
-    const actual =
-      "- **日付と Day**：暦の上ではスプリント1の最終日（Jira では今日 23:00 まで）です。作業は先に進めていて、Day 4（SC3-10）の続きです。AWS を使う日ではありません。\n" +
-      "- **今日のゴール**：SC3-10 の完了条件「ブラウザから入力できる」を満たします。あわせて、スプリント1の締めとして設計判断の説明とふりかえりを書きます。\n" +
-      "- **Jira**：引き継ぎのとおりでした。SC3-2 は進行中、SC3-8・9 は完了です。\n\n" +
-      "### 作業の順番（今は 17:56。23:00 までの約5時間）\n\n" +
-      "| # | 課題 | 完了条件 | 目安 |\n|---|---|---|---|\n" +
-      "| 1 | SC3-10 | テスト・静的な検査（lint）・ビルドが通る | 0.3h |\n" +
-      "| 2 | SC3-10 | `docker compose up` で動かし、ブラウザで一覧 → 入力 → 保存 → 開き直す。他社の ECU は「見つかりません」になる | 0.7h |\n" +
-      "| 3 | SC3-10 | `/code-review` 1回と security-reviewer → PR → マージ → 証拠の表を書いて完了にする | 1.0h |\n" +
-      "| 4 | スプリント1 | `/design-decisions` と `/retro`（23:00 まで） | 1.0h |\n" +
-      "| 5 | SC3-2 | AWS の準備が済んでいれば、確認して完了にする | 0.3h |\n" +
-      "| 6 | 残りの時間 | SC3-26（nginx の後ろでも監査ログに本当の接続元を残す。スプリント2）。SC3-10 の nginx とつながるため | 残り |\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-  });
-  test("（誤止め 2026-11-24-2）指摘の仕分けの表（番号 S1〜S3、「〜を開くテスト」）は、画面の手順とみなさない", () => {
-    const actual =
-      "| # | 指摘 | 仕分け |\n|---|---|---|\n" +
-      "| S1 | 他社のユーザーが「版のない ECU」を開くテストがない（今回変えた枝） | **直す**（テストを足す） |\n" +
-      "| S2 | `frontend/.dockerignore` に `.env` がない | **直す**（backend とそろえる） |\n" +
-      "| S3 | nginx がどの Host 名でも受け付ける（DNS の付け替えの攻撃。悪いサイトが自分のドメイン名の行き先を 127.0.0.1 に変え、手元の画面を読む）。推測で、試していない | **この PR では直さず、バックログへ**。理由：条件が「仮の本人確認を有効にしたまま、悪いサイトを開く」に限られ、Day 6 で JWT に変われば、ヘッダーに番号を書くだけではなりすませなくなります。直すには nginx の書き方を資料で確かめ、手で試す必要があり、この PR の範囲を広げてしまいます |\n" +
-      "| 参考 | `/api/` の失敗の応答にも守りのヘッダーが付くかのテストがない | **直す**（1件足す） |\n" +
-      "| 参考 | 監査ログの IP | SC3-26 で扱う（予定どおり） |\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-  });
-  test("（誤止め 2026-11-24-3）手順でない表の Jira は、どのサービスの手順かの材料にしない（AWS の手順に AWS の出典があれば通す）", () => {
-    const actual =
-      "| 手順 | 状態 | 証拠 |\n|---|---|---|\n" +
-      "| 3 AWS の後片付け | 対象外 | AWS を使っていない |\n" +
-      "| 6 Jira | 済み | SC3-10 に作業時間 1.17 時間をコメントした（コメント 10179） |\n" +
-      "| 8 PR | 済み | PR #10 をマージした |\n\n" +
-      "学んだこと3行（devlog に反映済み）：\n\n" +
-      "1. テストの赤は、空の実装を置いて「中身で落ちる」ことまで確かめる\n" +
-      "2. 最新の版を入れる前に、周りの道具が対応している版の範囲を見る\n" +
-      "3. 画面の守りは API 側で行い、画面は API の判断を伝えるだけにする\n\n" +
-      "**① ルートユーザーで：IAM ユーザーに請求の画面を見せる設定**（出典：https://docs.aws.amazon.com/IAM/latest/UserGuide/tutorial_billing.html ）\n" +
-      "1. ルートユーザーでコンソールにサインインする\n" +
-      "2. 上の帯のアカウント名 → **Account**\n" +
-      "3. **IAM User and Role Access to Billing Information** の **Edit**\n" +
-      "4. **Activate IAM Access** にチェックを入れて **Update**\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-    // Jira の画面の手順が本当にあれば、今までどおり Atlassian の出典を求める
-    const jiraSteps = `${actual}\n1. Jira のボードを開く\n2. 「スプリントを作成」を押す\n`;
-    assert.notEqual(findStepsWithoutSource(jiraSteps), null);
-  });
-  // ---- SC3-31 のレビュー1回目の指摘（直しを戻すと落ちる） ----
-  test("（SC3-31 レビュー1-1）サービスの名前が箇条書きの見出しの項目にしかなくても、そのサービスの出典を求める", () => {
-    const gh = "- GitHub の設定で：\n- Settings タブを開く\n- 「Branches」を選ぶ\n";
-    assert.equal(findStepsWithoutSource(`${gh}出典：https://docs.github.com/ja/repositories\n`), null);
-    assert.notEqual(findStepsWithoutSource(`${gh}出典：https://docs.aws.amazon.com/\n`), null);
-  });
-  test("（SC3-31 レビュー1-2）表の見出しの行か、表の直前の行にだけサービスの名前がある手順の表も止める", () => {
-    const header = "| 手順 | GitHub での操作 |\n|---|---|\n| 1 | 「Settings」を開く |\n| 2 | 「Branches」を選ぶ |\n";
-    assert.notEqual(findStepsWithoutSource(header), null);
-    const intro = "GitHub のリポジトリで：\n| 1 | 「Settings」を開く |\n| 2 | 「Branches」を選ぶ |\n";
-    assert.notEqual(findStepsWithoutSource(intro), null);
-  });
-  test("（SC3-31 レビュー1-3）1列目の S3 は、S1・S2 のような番号が並ぶ表のときだけ番号とみなす", () => {
-    const s3 = "| S3 | 「Create bucket」を押す |\n| S3 | 「Permissions」を開く |\n";
-    assert.notEqual(findStepsWithoutSource(s3), null);
-  });
-  test("（SC3-31 レビュー1-4）「入力」は「を・に・へ・と入力」だけ。「出力と入力」は数えない", () => {
-    const noun = "- AWS の画面：出力と入力の欄を確かめる\n- IAM の入力できる欄を見る\n";
-    assert.equal(findStepsWithoutSource(noun), null);
-    const steps = "1. AWS コンソールの「名前」欄へ入力する\n2. 検索欄に「IAM」と入力する\n";
-    assert.notEqual(findStepsWithoutSource(steps), null);
-    // かっこの中の矢印も同じ決まり：「入力できる」では数えない
-    assert.equal(findStepsWithoutSource("1. AWS の準備（予算 → IAM → CLI）で入力できる欄を見る\n"), null);
-  });
-  // ---- SC3-31 のレビュー2回目（最後の回）の指摘（直しを戻すと落ちる） ----
-  test("（SC3-31 レビュー2-R1）1行目にだけ AWS とある手順の表も、「『画面の名前』を開く・押す」の行を数えて止める", () => {
-    const table =
-      "| # | 操作 |\n|---|---|\n| 1 | AWS コンソールで IAM を開く |\n| 2 | 「Users」を開く |\n| 3 | 「Create user」を押す |\n";
-    assert.notEqual(findStepsWithoutSource(table), null);
-  });
-  test("（SC3-31 レビュー2-R2）AWS と GitHub の手順が同じ箇条書きにあれば、両方の出典を求める", () => {
-    const both =
-      "1. AWS コンソールで IAM を開く\n2. GitHub の Settings で\n3. 「Secrets」タブを開く\n4. 「New secret」を押す\n";
-    assert.notEqual(findStepsWithoutSource(`${both}出典：https://docs.aws.amazon.com/IAM/\n`), null);
-    assert.equal(
-      findStepsWithoutSource(
-        `${both}出典：https://docs.aws.amazon.com/IAM/ ・ https://docs.github.com/ja/actions\n`,
-      ),
-      null,
-    );
-  });
-  test("（SC3-31 レビュー2-R3）箇条書きのすぐあとに続く表でも、表の見出しのサービスを見る", () => {
-    const mixed =
-      "- GitHub のリポジトリで：\n| 手順 | GitHub での操作 |\n|---|---|\n| 1 | 「Settings」を開く |\n| 2 | 「Branches」を選ぶ |\n";
-    assert.notEqual(findStepsWithoutSource(mixed), null);
-  });
-  test("（SC3-31 レビュー2-R4）入力する値をコードで書いた「に `IAM` と入力する」も操作とみなす", () => {
-    const steps = "1. AWS コンソールの検索欄に `IAM` と入力する\n2. 「Users」に `dev` と入力する\n";
-    assert.notEqual(findStepsWithoutSource(steps), null);
-  });
-  test("（SC3-31 レビュー2-R5）表の直前の「画面で確かめること：」は、外部サービスの手がかりにしない", () => {
-    const own = "AWS は今日は使いません。\n\n画面で確かめること：\n| 1 | 一覧を開く |\n| 2 | ECU を選ぶ |\n";
-    assert.equal(findStepsWithoutSource(own), null);
-  });
-  test("（SC3-31 レビュー2-R6）「に入力できる」「欄に入力できる値」は操作とみなさない", () => {
-    const can = "- AWS の画面：フォームに入力できる\n- IAM の欄に入力できる値を見る\n";
-    assert.equal(findStepsWithoutSource(can), null);
-  });
-  test("（SC3-31）表の行は、その行にサービスの名前か画面の部品があるときだけ、操作の言葉で手順とみなす", () => {
-    // 行ごとに画面の手がかりがある表は、今までどおり止める
-    const rows =
-      "| 手順 | 操作 |\n|---|---|\n| 1 | IAM の「Users」を開く |\n| 2 | 「Create user」ボタンを押す |\n";
-    assert.notEqual(findStepsWithoutSource(rows), null);
-    // 表のほかの行に AWS とあっても、手がかりのない行の「開く」は数えない
-    const mixed =
-      "| # | やること |\n|---|---|\n| 1 | AWS の予算を確かめる |\n| 2 | 一覧を開く |\n| 3 | 結果を選ぶ |\n";
-    assert.equal(findStepsWithoutSource(mixed), null);
-  });
-  test("（SC3-31）「入力」は「を・に・へ・と入力」のときだけ操作とみなす（「入力できる」「入力画面」は数えない）", () => {
-    const noun = "- AWS の準備：入力画面の説明を読む\n- IAM の入力できる欄を確かめる\n";
-    assert.equal(findStepsWithoutSource(noun), null);
-    const steps = "1. AWS コンソールの検索欄に「IAM」と入力する\n2. 「Users」に名前を入力する\n";
-    assert.notEqual(findStepsWithoutSource(steps), null);
-  });
-  // ---- レビュー2回目の指摘（直しを戻すと落ちる） ----
-  test("（誤止め・2回目-1）かっこの中でも、画面の名前のある場所は止める", () => {
-    const parens =
-      "1. 予算を作る（AWS コンソールの Billing → Budgets → Create budget）\n" +
-      "2. IAM ユーザーを作る（IAM → Users → Create user）\n";
-    assert.notEqual(findStepsWithoutSource(parens), null);
-    assert.notEqual(findStepsWithoutSource("1. 名前を入力する（IAM → Users → Create user）\n"), null);
-  });
-  test("（誤止め・2回目-2）丁寧な形「をお選びください」「をお押しください」も操作とみなす", () => {
-    const polite =
-      "1. AWS コンソールの右上のリージョンのメニューで「東京」をお選びください\n" +
-      "2. 「作成」ボタンをお押しください\n";
-    assert.notEqual(findStepsWithoutSource(polite), null);
-  });
-  test("（誤止め・2回目-3）入れ子のかっこ・半角のかっこの中の項目の並びも止めない", () => {
-    const nested =
-      "1. **AWS の準備の手順**をお渡しします（予算 → IAM ユーザー（AWS の利用者アカウント）と MFA → アクセスキー → CLI）。\n" +
-      "2. Hook を直す\n";
-    assert.equal(findStepsWithoutSource(nested), null);
-    const half = "1. AWS の準備の手順をお渡しします(予算 → IAM ユーザーと MFA → アクセスキー → CLI)。\n2. Hook を直す\n";
-    assert.equal(findStepsWithoutSource(half), null);
-  });
-  test("（誤止め・2回目-3b）かっこの中のサービスの名前（Secrets Manager）は、画面の名前の手がかりにしない", () => {
-    // 2026-11-22 の実際の文章
-    const actual =
-      "AWS の作業（リージョンを東京にする → Secrets Manager の消し残しの確認 → 予算 → IAM ユーザー → MFA → アクセスキー → CLI）が済んだら、教えてください。\n";
-    assert.equal(findStepsWithoutSource(actual), null);
-  });
-  test("（誤止め・2回目-4）「」で囲んだ項目の並びも、かっこの中なら同じ決まり", () => {
-    assert.equal(findStepsWithoutSource("1. AWS の準備を進めます（「予算」→「IAM ユーザー」→「アクセスキー」）\n"), null);
-  });
-  test("（誤止め・2回目-5）「を開けます」「で開けます」（開ける・開けられる）は操作とみなさない", () => {
-    const can = "- このページは AWS コンソールの画面でオーナーだけがこのページを開けます\n- Chrome で開けます\n";
-    assert.equal(findStepsWithoutSource(can), null);
-  });
-  test("（誤止め・2回目-6）「を」「から」「で」のそれぞれを操作とみなす", () => {
-    const second = "2. AWS コンソールで「作成」を押す\n";
-    assert.notEqual(findStepsWithoutSource(`1. メニューから選ぶ\n${second}`), null);
-    assert.notEqual(findStepsWithoutSource(`1. 「作成」ボタンで押す\n${second}`), null);
-    assert.notEqual(findStepsWithoutSource(`1. 一覧の「東京」を選ぶ\n${second}`), null);
-  });
-  test("（誤止め 2026-11-23）直しても、操作の言葉のある矢印の手順は止める", () => {
-    assert.notEqual(findStepsWithoutSource("1. AWS で IAM → Users → Create user を押す\n"), null);
-    assert.notEqual(findStepsWithoutSource("AWS コンソールで Billing → Budgets → Create budget を開く。"), null);
-  });
-  test("画面の操作の手順でなければ止めない", () => {
-    assert.equal(findStepsWithoutSource("AWS の請求は今月 0 ドルでした。"), null);
-    assert.equal(findStepsWithoutSource("1. テストを書く\n2. 実装する\n3. PR を出す"), null);
-    assert.equal(findStepsWithoutSource("Jira の SC3-8 を完了にしました。"), null);
-  });
-  test("コードブロックの中の言葉は見ない", () => {
-    assert.equal(findStepsWithoutSource("```\n1. AWS のコンソールを開く\n2. 押す\n```"), null);
+  test("外すと決めた Hook が残っていない", () => {
+    for (const name of ["guard-cite-sources.mjs", "japanese-reminder.mjs"]) {
+      assert.equal(wired.has(name), false, name);
+      assert.equal(files.includes(name), false, name);
+    }
+    assert.equal(entries.some((e) => e.matcher === "Skill"), false);
   });
 });
 

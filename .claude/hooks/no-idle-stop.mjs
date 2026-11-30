@@ -10,7 +10,7 @@
 // background_tasks・session_crons の欄がない入力は「分からない」ので、止めない（公式の資料：一覧を読めるときだけ入る）。
 // 見ないもの：理由が本当か、裏の処理が終わるものか（ずっと動くサーバーでも通る）、裏の処理の間に実際に進めたか。
 // 弱い点：この Hook が止めたあとの返答は stop_hook_active が真になり、japanese-reply・plain-terms・
-//         guard-cite-sources・wait-needs-next が調べない（それらは止めたあとの再実行を通す作り）。SC3-46 で見直す。
+//         wait-needs-next が調べない（それらは止めたあとの再実行を通す作り）。
 
 const BLOCK = 2;
 
@@ -48,13 +48,16 @@ const everyIssueHasReason = (reason) => {
   return items.length > 0 && items.every((s) => /[\p{L}\p{N}]{2,}/u.test(s.match(ITEM)?.[1] ?? ""));
 };
 
+/** 終わっていない裏の処理があるか */
+export const hasRunningTask = (tasks) =>
+  tasks.some((t) => !ENDED.has(String(t?.status ?? "").toLowerCase()));
+
 /** 止める理由（文字列）か、止めないなら null */
 export const idleStopReason = (input) => {
   const tasks = input?.background_tasks;
   const crons = input?.session_crons;
   if (!Array.isArray(tasks) || !Array.isArray(crons)) return null;
-  const running = tasks.some((t) => !ENDED.has(String(t?.status ?? "").toLowerCase()));
-  if (running || crons.length > 0) return null;
+  if (hasRunningTask(tasks) || crons.length > 0) return null;
   const text = String(input?.last_assistant_message ?? "")
     .replace(/```[\s\S]*?```/g, "")
     .replaceAll("**", "");

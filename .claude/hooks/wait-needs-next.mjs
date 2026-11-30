@@ -5,6 +5,8 @@
 // 進める課題が本当にないときは「待つ間に進める課題：なし（理由）」と書けば通す。理由のない「なし」は止める。
 // 同じ止め方を続けないよう、止めたあとの再実行（stop_hook_active）では止めない。
 
+import { hasRunningTask } from "./no-idle-stop.mjs";
+
 const BLOCK = 2;
 
 // 裏の作業を待つ言葉
@@ -25,6 +27,16 @@ export const findWaitWithoutNext = (text) => {
   return null;
 };
 
+/**
+ * 止める理由か、止めないなら null。裏の処理がないときは no-idle-stop が見るので、ここでは見ない（SC3-46）。
+ * background_tasks の欄がない入力は「分からない」ので、文だけで見る（公式の資料：一覧を読めるときだけ入る）
+ */
+export const waitStopReason = (input) => {
+  const tasks = input?.background_tasks;
+  if (Array.isArray(tasks) && !hasRunningTask(tasks)) return null;
+  return findWaitWithoutNext(input?.last_assistant_message);
+};
+
 const readStdin = async () => {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -34,7 +46,7 @@ const readStdin = async () => {
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (input.stop_hook_active) return;
-  const reason = findWaitWithoutNext(input.last_assistant_message);
+  const reason = waitStopReason(input);
   if (reason === null) return;
   process.stderr.write(
     `止めました：${reason}（CLAUDE.md「CI・マージを待たない」「応答を遅くしない」）。` +
