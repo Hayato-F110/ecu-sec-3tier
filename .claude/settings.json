@@ -63,17 +63,6 @@
         ]
       },
       {
-        "matcher": "Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-long-foreground.mjs"],
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "mcp__.*__(createJiraIssue|editJiraIssue|executeWrite|transitionJiraIssue)",
         "hooks": [
           {
@@ -129,28 +118,6 @@
             "timeout": 10
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/japanese-reminder.mjs"],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/japanese-reminder.mjs"],
-            "timeout": 10
-          }
-        ]
       }
     ],
     "SubagentStop": [
@@ -196,12 +163,6 @@
             "type": "command",
             "command": "node",
             "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/answer-in-final.mjs"],
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-cite-sources.mjs"],
             "timeout": 10
           }
         ]
