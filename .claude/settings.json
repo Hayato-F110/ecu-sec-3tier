@@ -162,6 +162,12 @@
           {
             "type": "command",
             "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/link-paths.mjs"],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node",
             "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/no-idle-stop.mjs"],
             "timeout": 10
           },

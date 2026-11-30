@@ -661,6 +661,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PreToolUse mcp__.*__(transitionJiraIssue|executeWrite|editJiraIssue) guard-done-evidence.mjs",
       "Stop  answer-in-final.mjs",
       "Stop  japanese-reply.mjs",
+      "Stop  link-paths.mjs",
       "Stop  no-idle-stop.mjs",
       "Stop  plain-terms.mjs",
       "Stop  wait-needs-next.mjs",
