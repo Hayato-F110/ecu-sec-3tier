@@ -18,14 +18,14 @@ nori-adventure（2026-11）の設定を、このプロジェクト向けに引�
 | japanese-reply | 道具の前・応答の終わり | 英語だけの行があれば止める | そのまま |
 | plain-terms | 応答の終わり | `plain-terms.json` の用語を説明なしで使ったら止める | そのまま（用語の一覧も引き継ぎ） |
 | no-idle-stop | 応答の終わり | 裏で動いている処理も予約もなければ止める。「進められる作業：なし（SC3-xx：理由）」で通す（SC3-60） | 新しい |
-| wait-needs-next | 応答の終わり | 裏の処理があるときに、「待つ」と書いて「待つ間に進める課題：」がなければ止める（裏の処理がないときは no-idle-stop が見る） | 2026-11-30（SC3-46）：no-idle-stop と重なるので、裏の処理があるときだけにした |
+| wait-needs-next | 応答の終わり | 「待つ」と書いて「待つ間に進める課題：」がなければ止める。no-idle-stop が止める入力（裏の処理も予約もないと分かるとき）では見ない | 2026-11-30（SC3-46）：no-idle-stop と重なるので、no-idle-stop が止めない入力だけにした |
 | answer-in-final | 応答の終わり | 作業の途中にオーナーのメッセージが届いた回で、最後の返答に「## 途中のメッセージへの答え」がなければ止める（合間の文は、オーナーの画面で折りたたまれて見えないことがあるため。2026-11-25） | 新規 |
 | save-agent-report | サブエージェントの終わり | 報告の全文を `.claude/agent-reports/` に保存する | そのまま |
 | format-and-lint | 道具の後（編集） | Python は ruff、画面は Prettier・ESLint、Terraform は `terraform fmt` | このプロジェクト向けに書き直し |
 
 引き継がなかったもの：`approval-jira`・`harvest-before-done`（ゲームのルールとテストの一覧の「刈り取り」の表を読む。このプロジェクトにはその表がない）。harvest-before-done が防いでいた失敗（完了条件を読み直さずに完了にする）は、新しい `guard-done-evidence` で防ぐ。
 
-2026-11-30（SC3-46）に外したもの：Hook `guard-cite-sources`（最後の直しのあとの10回のうち、正しく止めたのは1回）・`japanese-reminder`（差し込んでいても `japanese-reply` は 11/22〜11/30 に17回止まった。差し込む前との比較はしていない。スプリント4のふりかえり（12/3）で数え、1日あたりの回数が 17回÷9日より増えていたら戻す）、スキル `/commit`（`/story` へ）・`/review`・`/explain`・`/qcd`。理由は `docs/retro/rule-review-2026-11-30.md`。
+2026-11-30（SC3-46）に外したもの：Hook `guard-cite-sources`（最後の直しのあとの10回のうち、正しく止めたのは1回）・`japanese-reminder`（差し込んでいても `japanese-reply` は 11/22〜11/30 に17回止まった。差し込む前との比較はしていない。スプリント4のふりかえり（12/3）で数え、1日あたりの回数が 17回÷9日より増えていたら戻す）、スキル `/commit`（決まりは CLAUDE.md「コミットの決まり」へ）・`/review`・`/explain`・`/qcd`。理由は `docs/retro/rule-review-2026-11-30.md`。
 
 テスト：`node --test tests/hooks/`（Node の標準のテスト機能。追加の依存なし）
 
@@ -41,10 +41,10 @@ nori-adventure（2026-11）の設定を、このプロジェクト向けに引�
 | --- | --- | --- |
 | `/start-day` | 1日の始め | 引き継ぎ＋Day 番号・AWS の日の手順 |
 | `/end-day` | 1日の終わり | 引き継ぎ＋実際の作業時間・AWS の後片付け |
-| `/story` | ストーリー1つを進める（Plan → 承認 → テストを先に → 実装 → 確かめてコミット。コミットの確かめの項目を含む） | **新規**（計画書 第6章） |
+| `/story` | ストーリー1つを進める（Plan → 承認 → テストを先に → 実装 → 確かめてコミット） | **新規**（計画書 第6章） |
 | `/aws-session` | AWS を使う日の始め・終わり・月次 | **新規**（計画書 第5章） |
 | `/design-decisions` | 各スプリントの最終日 | **新規**（計画書 第6章・第8章） |
-| `/sec-check` | セキュリティの全体確認 | データ分離・AWS を追加 |
+| `/sec-check` | セキュリティの全体確認 | データ分離・AWS を追加。2026-11-30（SC3-46）：Claude から呼べるようにした |
 | `/retro` | スプリントのふりかえり | 計画書 第7章の形に |
 | `/away` | オーナーの離席中 | AWS を動かしたままにしない決まりを追加 |
 | `/whats-new` | Claude Code の新機能 | ほぼそのまま |
@@ -57,4 +57,4 @@ nori-adventure（2026-11）の設定を、このプロジェクト向けに引�
 | --- | --- | --- |
 | security-reviewer | 会社ごとのデータ分離・認可・認証・状態の変更・秘密情報 | privacy-reviewer を作り直し |
 | aws-cost-reviewer | Terraform の費用と公開範囲 | **新規**（kids-ui-reviewer の代わり） |
-| test-plan-reviewer | 仕様（`docs/spec.md`）とテストの一覧・テストのコードの突き合わせ | 突き合わせる先をゲームのルールから仕様に |
+| test-plan-reviewer | 仕様（`docs/spec.md`）とテストの一覧・テストのコードの突き合わせ | 突き合わせる先をゲームのルールから仕様に。2026-11-30（SC3-46）：Sonnet で動かす（次の1回で指摘の質を比べる） |

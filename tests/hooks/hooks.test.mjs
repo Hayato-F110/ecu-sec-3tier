@@ -3,8 +3,8 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { describe, test } from "node:test";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { checkCli, checkTerraform } from "../../.claude/hooks/guard-aws-cost.mjs";
@@ -439,6 +439,32 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     assert.equal(findEnglishLines("Now I will run the tests here.").length, 1);
     assert.equal(findEnglishLines("テストを流します（`uv run pytest`）。").length, 0);
   });
+  // 道具の前の確かめは、直前の道具の結果のあとに書いた文だけを見る（SC3-46 のレビュー2回目）
+  const testDir = fileURLToPath(new URL(`../../tmp/hook-tests-${process.pid}/`, import.meta.url));
+  after(() => rmSync(testDir, { recursive: true, force: true }));
+  const said = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const toolResult = { type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } };
+  const beforeTool = (entries) => {
+    mkdirSync(testDir, { recursive: true });
+    const path = `${testDir}transcript-${Math.random().toString(36).slice(2)}.jsonl`;
+    writeFileSync(path, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    return spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/japanese-reply.mjs", import.meta.url))], {
+      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", transcript_path: path }),
+      encoding: "utf8",
+    });
+  };
+  test("japanese-reply：道具の直前の英語の行で止まる", () => {
+    const r = beforeTool([toolResult, said("Now I will run the tests here.")]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /道具を呼ぶ前に止めました/);
+  });
+  test("japanese-reply：前の道具のために書いた英語の行と、日本語の行では止めない", () => {
+    assert.equal(beforeTool([said("Now I will run the tests here."), toolResult]).status, 0);
+    assert.equal(
+      beforeTool([said("Now I will run the tests here."), toolResult, said("テストを流します。")]).status,
+      0,
+    );
+  });
   test("説明なしの用語を見つける", () => {
     assert.deepEqual(findUndefinedTerms("HUD を直した", ["HUD"]), ["HUD"]);
     assert.deepEqual(findUndefinedTerms("HUD（上の表示）を直した", ["HUD"]), []);
@@ -447,7 +473,7 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     assert.notEqual(findWaitWithoutNext("CI を裏で見張ります。"), null);
     assert.equal(findWaitWithoutNext("CI を裏で見張ります。\n待つ間に進める課題：SC3-5"), null);
   });
-  test("wait-needs-next は、裏の処理があるときだけ見る（SC3-46）", () => {
+  test("wait-needs-next は、no-idle-stop が止める入力（裏の処理も予約もない）では見ない（SC3-46）", () => {
     const text = "オーナーの答えを待っています。";
     const input = (background_tasks, last_assistant_message = text, session_crons = []) => ({
       background_tasks,
@@ -489,15 +515,18 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
   const settings = JSON.parse(readFileSync(new URL("../../.claude/settings.json", import.meta.url), "utf8"));
   const entries = Object.values(settings.hooks).flat();
   const wired = new Set(
-    entries.flatMap((e) => e.hooks).map((h) => h.args[0].replace("${CLAUDE_PROJECT_DIR}/.claude/hooks/", "")),
+    entries.flatMap((e) => e.hooks).map((h) => h.args?.[0]?.split("/").pop() ?? `args なし：${h.command}`),
   );
-  const files = readdirSync(hooksDir).filter((name) => name.endsWith(".mjs"));
+  // Hook として動かすファイルだけ（先頭の判定の行がある。補助の部品は数えない）
+  const files = readdirSync(hooksDir).filter(
+    (name) => name.endsWith(".mjs") && /process\.(argv\[1\]|stdin)/.test(readFileSync(new URL(name, hooksDir), "utf8")),
+  );
   test("つないだ Hook と、Hook のファイルが1対1で合う", () => {
     assert.deepEqual([...wired].sort(), files.sort());
   });
   test("どの事象・どの対象に、どの Hook をつなぐか", () => {
     const actual = Object.entries(settings.hooks).flatMap(([event, list]) =>
-      list.flatMap((e) => e.hooks.map((h) => `${event} ${e.matcher ?? ""} ${h.args[0].split("/").pop()}`)),
+      list.flatMap((e) => e.hooks.map((h) => `${event} ${e.matcher ?? ""} ${h.args?.[0]?.split("/").pop()}`)),
     );
     assert.deepEqual(actual.sort(), [
       "PostToolUse Edit|Write|MultiEdit format-and-lint.mjs",

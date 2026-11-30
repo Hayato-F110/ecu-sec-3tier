@@ -27,6 +27,8 @@
 | format-and-lint | 92 | 37（編集のあとの知らせ） | 整形・静的解析の誤り | なし | 残す | おすすめどおり |
 | save-agent-report | 77 | 止めない | 報告の保存（/start-day で使う） | なし | 残す | おすすめどおり |
 
+残るリスク（受け入れる）：no-idle-stop が止めたあとの書き直しの返答は、japanese-reply・plain-terms・wait-needs-next が調べない（stop_hook_active で通す作り）。止め続けて返答が終わらないことを防ぐための作りで、抜けても書き直しの1回だけなので直さない。
+
 ## スプリント4の Hook の課題
 
 | 課題 | 起きた回数 | 案 | 理由 | 決定 |
@@ -51,7 +53,7 @@
 | story | 6 | 残す | おすすめどおり |
 | design-decisions・retro・away | 2・2・2 | 残す | おすすめどおり |
 | aws-session・aws-cost-reviewer | 0・0 | 残す（Day 12 から使う） | おすすめどおり |
-| commit | 0 | **まとめる**：`/story` は「`/commit` でコミット」と書いているが、Claude からは呼べない設定（`disable-model-invocation: true`）なので、一度も使われていない。決まりを `/story` に移す（止めるのは SC3-64） | おすすめどおり |
+| commit | 0 | **まとめる**：`/story` は「`/commit` でコミット」と書いているが、Claude からは呼べない設定（`disable-model-invocation: true`）なので、一度も使われていない。決まりを CLAUDE.md「コミットの決まり」に移す（初めの案は `/story`。`/end-day` でも読まれるよう、レビュー1回目で変えた。止めるのは SC3-64） | おすすめどおり |
 | sec-check | 0 | **残す**：AWS に載せる前（Day 13 より前）に使う。Claude から呼べる設定に変える | おすすめどおり |
 | review | 0 | **外す**：`/code-review` と security-reviewer で代わりができている | おすすめどおり |
 | explain・qcd | 0・0 | **外す**：すでに手元の設定で切ってある | おすすめどおり |
