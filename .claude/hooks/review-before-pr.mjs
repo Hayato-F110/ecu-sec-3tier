@@ -11,7 +11,7 @@
 // 同じ場所でもブランチが違うレビューは数えない。作業場所（.claude/worktrees/）は、記録のブランチ名が実際とずれるので場所だけで見る。
 // 差分が取れないとき（origin/main がないなど）は止めずに通し、通したことを Claude に知らせる（Hook の故障で PR を止めない）。
 // 残るリスク（SC3-48 のレビュー1回目。前からある）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかのブランチを
-// レビューしてから切り替えて PR を出すと、通ることがある。
+// レビューしてから切り替えて PR を出すと、通ることがある。下のフォルダ（frontend/ など）でのコミットは、場所が違うとみなして数えない。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
@@ -91,6 +91,12 @@ const isReview = (input) => {
   return name === "code-review" || name.endsWith(":code-review");
 };
 
+/**
+ * 会話の行だけにする。記録には、同じ呼び出しを写した行（type が api-request-blob。時刻も場所もない）があり、数えると
+ * レビューとコミットの順が入れ替わる（SC3-48 のレビュー2回目。実際の記録4つで確かめた）
+ */
+const talkOnly = (entries) => entries.filter((e) => e?.type === undefined || e.type === "assistant" || e.type === "user");
+
 /** 成功した code-review の呼び出し（その場所のもの）。i は記録の中の順、entry は記録の行 */
 const reviewsAt = (entries, place, startCwd) => {
   const results = new Map(); // tool_use の id → エラーだったか（記録のファイルごとに見る）
@@ -142,6 +148,7 @@ export const reviewDecision = ({
   lastCommit: lastCommitAt = null, // そのブランチの最後のコミットの時刻（git から）
 }) => {
   if (!isPrCreate(command)) return { block: false, reason: "" };
+  entries = talkOnly(entries);
   const place = prPlace(command, cwd).dir;
   if (diffFiles === null) {
     return {
@@ -171,7 +178,7 @@ export const reviewDecision = ({
   const start = Date.parse(branchStart ?? "");
   const timeOf = (r) => Date.parse(r.entry?.timestamp ?? "");
   const pastReviews = pastEntries
-    .flatMap((list) => reviewsAt(list, place, null))
+    .flatMap((list) => reviewsAt(talkOnly(list), place, null))
     .filter((r) => branch !== null && (inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = commitPlace(command, cwd) === place;
@@ -294,19 +301,19 @@ const main = async () => {
   // 説明のファイルは、小文字にしていない場所から読む（prPlace の dir は比べるために小文字にしてある）
   const bodyDir = resolveIn(cwd, leadingDir(stripQuoted(command)) ?? ".");
   // このブランチの最初と最後のコミットの時刻。最初は、前の PR のときのレビューを数えないため。
-  // マージは、どちらの親とも違う中身がある（衝突を直したなど）ときだけ、最後のコミットに数える
+  // マージは、git が自動で作る中身と違う（衝突を直したなど）ときだけ、最後のコミットに数える。確かめられないときは数える
   const git = (...args) => {
     try {
       return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {
-      return "";
+      return null;
     }
   };
   const range = `origin/main..${head ?? "HEAD"}`;
-  const branchStart = git("log", "--reverse", "--format=%cI", range).split("\n")[0] || null;
-  const commits = git("log", "--format=%H %cI %P", range).split("\n").map((l) => l.split(" "));
+  const branchStart = (git("log", "--reverse", "--format=%cI", range) ?? "").split("\n")[0] || null;
+  const commits = (git("log", "--format=%H %cI %P", range) ?? "").split("\n").map((l) => l.split(" "));
   const isOwn = ([sha, , ...parents]) =>
-    parents.length < 2 || git("diff-tree", "--cc", "--no-commit-id", "--name-only", sha) !== "";
+    parents.length < 2 || git("show", "--remerge-diff", "--format=", "--name-only", sha) !== "";
   const lastCommit = commits.find((c) => c[0] !== "" && isOwn(c))?.[1] ?? null;
   const branch = head ?? (git("branch", "--show-current") || null);
   const pastEntries = transcript === null ? [] : pastTranscripts(transcript, branchStart).map(readEntries);

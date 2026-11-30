@@ -34,10 +34,10 @@ const isProjectPath = (p) => p.includes("/") && !/^[/~]|[\s:*?"<>|$(){}]/.test(p
 /** リンクのないパスの一覧（重なりは1つに）。exists(パス) は、プロジェクトにあるか */
 export const findUnlinkedPaths = (text, exists) => {
   if (typeof text !== "string") return [];
-  const plain = text.replace(/^ *(```+|~~~+)[\s\S]*?^ *\1/gm, "");
+  const plain = text.replace(/^[ \t>]*(```+|~~~+)[\s\S]*?^[ \t>]*\1/gm, "");
   const links = [...plain.matchAll(/\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g)].map((m) => normalize(decode(m[1])));
   // 絶対パスや GitHub の URL のリンクは、終わりがそのパスなら、そのパスへのリンクとみなす
-  const isLinked = (p) => links.some((l) => l === p || (/^[a-z]+:/i.test(l) && l.endsWith(`/${p}`)));
+  const isLinked = (p) => links.some((l) => l === p || (/^(?:[a-z]+:|\/)/i.test(l) && l.endsWith(`/${p}`)));
   const found = new Set();
   for (const m of plain.matchAll(/(`+)([^`\n]+)\1/g)) {
     const p = normalize(m[2]);

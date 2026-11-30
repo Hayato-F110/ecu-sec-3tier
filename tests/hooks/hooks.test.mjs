@@ -390,6 +390,14 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     test("この会話のコミットがほかのブランチだけなら（git の時刻が古いまま）、前の会話のレビューで通す", () => {
       assert.equal(decide(past(), { entries: [commit] }), false);
     });
+    test("記録の重複の行（api-request-blob）は、コミットにもレビューにも数えない（レビュー2回目）", () => {
+      const blob = (entry) => ({ ...entry, type: "api-request-blob", cwd: undefined, timestamp: undefined });
+      const typed = (list) => list.map((e) => ({ ...e, type: "assistant" }));
+      // コミット → レビューのあとに、同じコミットの重複の行
+      assert.equal(reviewDecision({ ...base, entries: [...typed([commit, ...review("r1")]), blob(commit)] }).block, false);
+      // レビュー → コミットのあとに、同じレビューの重複の行
+      assert.equal(reviewDecision({ ...base, entries: [...typed([...review("r1"), commit]), blob(review("r1")[0])] }).block, true);
+    });
     test("2つの記録に同じ id があっても、結果を取り違えない", () => {
       const failed = past({ error: true, at: "2026-11-22T12:30:00Z" });
       assert.equal(
@@ -464,6 +472,20 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       };
       onMain("b.py", "y = 1\n", "2026-11-22T12:30:00Z");
       assert.equal(at("2026-11-22T13:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      assert.equal(run(), 0);
+      // 同じファイルの離れた行を両方で変え、衝突なしでマージしたときも通す（レビュー2回目）
+      const long = (first, last) => `${first}\n${"z = 0\n".repeat(30)}${last}\n`;
+      writeFileSync(`${work}repo/backend/c.py`, long("a = 1", "b = 1"));
+      assert.equal(at("2026-11-22T13:01:00Z", "add", "backend/c.py"), 0);
+      assert.equal(at("2026-11-22T13:01:00Z", "commit", "-q", "-m", "c"), 0);
+      assert.equal(at("2026-11-22T13:02:00Z", "push", "-q", ".", "HEAD:main"), 0);
+      assert.equal(at("2026-11-22T13:02:00Z", "update-ref", "refs/remotes/origin/main", "main~0"), 0);
+      writeFileSync(`${work}repo/backend/c.py`, long("a = 2", "b = 1"));
+      writeFileSync(`${work}repo/backend/a.py`, "x = 5\n"); // 下の衝突のため
+      assert.equal(at("2026-11-22T13:03:00Z", "commit", "-q", "-am", "c2"), 0);
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T13:10:00Z"));
+      onMain("c.py", long("a = 1", "b = 2"), "2026-11-22T13:20:00Z");
+      assert.equal(at("2026-11-22T13:25:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
       assert.equal(run(), 0);
       onMain("a.py", "x = 2\n", "2026-11-22T13:30:00Z");
       assert.notEqual(at("2026-11-22T14:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);

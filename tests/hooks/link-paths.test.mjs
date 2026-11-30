@@ -69,10 +69,16 @@ describe("link-paths", () => {
       assert.deepEqual(find(link + " `docs/spec.md`"), [], link);
     assert.deepEqual(find("[a](docs/%) `docs/spec.md`"), ["docs/spec.md"]);
     assert.deepEqual(find("[a](other-docs/spec.md) `docs/spec.md`"), ["docs/spec.md"]);
+    assert.deepEqual(find("[a](x/docs/spec.md) `docs/spec.md`"), ["docs/spec.md"]);
     assert.deepEqual(find("`docs/spec.md:12:5`"), ["docs/spec.md"]);
   });
   test("プロジェクトの外へ出るパスは、実在しても見ない", () => {
     assert.deepEqual(findUnlinkedPaths("`../other/a.md` `docs/../../a.md`", () => true), []);
+  });
+  test("レビュー2回目：引用・タブの中のコードブロックと、/c/ の形のリンク", () => {
+    assert.deepEqual(find("> ```\n> `docs/spec.md`\n> ```"), []);
+    assert.deepEqual(find("\t```\n\t`docs/spec.md`\n\t```"), []);
+    assert.deepEqual(find("[a](/c/x/docs/spec.md) `docs/spec.md`"), []);
   });
   test("文がない入力では止めない", () => {
     for (const t of [undefined, null, "", 3]) assert.deepEqual(find(t), []);

@@ -167,6 +167,7 @@ describe("guard-commit：レビュー1回目と、壊しても落ちなかった
     stops('x="$(cd a && git log)"', CD);
     stops('echo "a $(git add -A) b"', ADD);
     passes('echo "a $(git log -1) b"');
+    stops('echo "$( (true); git add -A)"', ADD);
     passes("echo '$(git add -A)'");
   });
   test("検査の書き方の違い（指定の位置、terraform）", () => {
@@ -220,6 +221,47 @@ describe("guard-commit：レビュー1回目と、壊しても落ちなかった
   test("サブエージェントでは cd と git の組だけ通す（呼び出しごとに場所が戻るため）", () => {
     assert.equal(findCommitRisk("cd x && git log", "Bash", { subagent: true }), null);
     assert.match(findCommitRisk("cd x && git add -A", "Bash", { subagent: true }), ADD);
+  });
+});
+
+describe("guard-commit：レビュー2回目", () => {
+  test("$(( の形でも、そのあとの命令を見る", () => {
+    stops('$t = "$((Get-Date).Year)"; npm test; git add -A; git commit -m x', ADD, "PowerShell");
+    stops("$n = $((Get-Item a).Length); npm test; git commit -m x", CHAIN, "PowerShell");
+    stops("x=$((cd a; ls) | wc -l); git add -A", ADD);
+  });
+  test("引用の中の検査の結果は使われないので、コミットがあれば止める", () => {
+    stops('out="$(npm test 2>&1)"; echo "$out"; git commit -m x', CHAIN);
+    stops('echo "$(npm test)" && git commit -m x', CHAIN);
+    passes('echo "$(npm test)"');
+  });
+  test("検査の書き方の違い（指定の値、大文字）", () => {
+    for (const check of [
+      "uv run --env-file a.txt pytest",
+      "uv run -p 3.13 pytest",
+      "uvx ruff check .",
+      "npx --prefix frontend eslint src",
+      "python -X utf8 -m pytest",
+      "NPM test",
+    ])
+      stops(check + "; git commit -m x", CHAIN);
+  });
+  test("出力先が先頭にある形と exec", () => {
+    stops("2>/dev/null git add -A", ADD);
+    stops("> a.txt git add -A", ADD);
+    stops("npm test > a.txt 2>&1; git commit -m x", CHAIN);
+    stops("exec git add -A", ADD);
+    passes("echo a > git && ls");
+  });
+  test("「&&」でつないだ正しい形を止めない", () => {
+    passes("npm test > ${env:TEMP}/a.txt && git commit -m x", "PowerShell");
+    passes("npm test && & git commit -m x", "PowerShell");
+    stops("npm test & git commit -m x", CHAIN, "PowerShell");
+    passes("npm test >| f && git commit -m x");
+  });
+  test("全部を足す別の書き方", () => {
+    for (const a of ["./*", "-- ./.", "../..", ":", "'**'"]) stops("git add " + a, ADD);
+    passes("git add ../a.py");
   });
 });
 
