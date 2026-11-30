@@ -4,70 +4,70 @@
   "version": 1,
   "items": [
     {
-      "id": 1,
+      "id": 101,
       "code": "SECURE_BOOT",
       "title": "セキュアブート"
     },
     {
-      "id": 2,
+      "id": 102,
       "code": "SECOC",
       "title": "メッセージ認証（SecOC）"
     },
     {
-      "id": 3,
+      "id": 103,
       "code": "DEBUG_PORT",
       "title": "デバッグポートの無効化"
     },
     {
-      "id": 4,
+      "id": 104,
       "code": "KEY_MGMT",
       "title": "鍵管理"
     },
     {
-      "id": 5,
+      "id": 105,
       "code": "UPDATE_SIG",
       "title": "更新ソフトの署名検証"
     },
     {
-      "id": 6,
+      "id": 106,
       "code": "VULN_MON",
       "title": "脆弱性の監視"
     },
     {
-      "id": 7,
+      "id": 107,
       "code": "DIAG_AUTH",
       "title": "診断アクセスの認証"
     },
     {
-      "id": 8,
+      "id": 108,
       "code": "IDS",
       "title": "侵入検知"
     },
     {
-      "id": 9,
+      "id": 109,
       "code": "SEC_LOG",
       "title": "セキュリティログ"
     },
     {
-      "id": 10,
+      "id": 110,
       "code": "CRYPTO",
       "title": "暗号の実装"
     }
   ],
   "threads": [
     {
-      "id": 1,
+      "id": 501,
       "kind": "question",
-      "item_id": 1,
+      "item_id": 101,
       "body": "（ダミー）セキュアブートの根拠の資料を教えてください",
       "company_name": "架空自動車 株式会社",
       "created_at": "2026-11-01T03:05:00Z",
       "unread": true,
       "answers": [
         {
-          "id": 2,
+          "id": 502,
           "kind": "answer",
-          "item_id": 1,
+          "item_id": 101,
           "body": "（ダミー）設計書の該当の節を追記しました",
           "company_name": "架空電装 A 社",
           "created_at": "2026-11-01T03:42:00Z",

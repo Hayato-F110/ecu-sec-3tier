@@ -118,7 +118,10 @@ describe("対策状況の入力", () => {
     const body = sentBody(fetchMock, 1) as {
       entries: { item_id: number; planned_date: unknown }[];
     };
-    expect(body.entries.find((e) => e.item_id === 3)?.planned_date).toBeNull();
+    const changed = body.entries.find(
+      (e) => e.item_id === base.entries[2]!.item_id,
+    );
+    expect(changed?.planned_date).toBeNull();
   });
 
   it("保存で PUT /api/ecus/12/draft に、状態を選んだ項目だけを API の形で送る", async () => {
@@ -142,13 +145,13 @@ describe("対策状況の入力", () => {
     expect(sentBody(fetchMock, 1)).toEqual({
       entries: [
         {
-          item_id: 1,
+          item_id: base.entries[0]!.item_id,
           status: "done",
           evidence: "公開鍵は OTP に保存",
           planned_date: null,
         },
         {
-          item_id: 3,
+          item_id: base.entries[2]!.item_id,
           status: "in_progress",
           evidence: "量産で無効化",
           planned_date: "2027-01-10",
