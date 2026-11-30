@@ -10,7 +10,7 @@
 // background_tasks・session_crons の欄がない入力は「分からない」ので、止めない（公式の資料：一覧を読めるときだけ入る）。
 // 見ないもの：理由が本当か、裏の処理が終わるものか（ずっと動くサーバーでも通る）、裏の処理の間に実際に進めたか。
 // 弱い点：この Hook が止めたあとの返答は stop_hook_active が真になり、japanese-reply・plain-terms・
-//         wait-needs-next が調べない（それらは止めたあとの再実行を通す作り）。SC3-46 で受け入れた残るリスク（表の Hook の節）。
+//         wait-needs-next・link-paths が調べない（それらは止めたあとの再実行を通す作り）。SC3-46 で受け入れた残るリスク（表の Hook の節）。
 
 const BLOCK = 2;
 

@@ -3,7 +3,7 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -33,6 +33,7 @@ import { findPathReason, findSecretInText } from "../../.claude/hooks/protect-se
 import {
   hasFixEvidenceTable,
   isCodeFile,
+  pastTranscripts,
   prBodyOf,
   reviewDecision,
 } from "../../.claude/hooks/review-before-pr.mjs";
@@ -337,6 +338,175 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     assert.equal(prBodyOf('gh pr create --title t --body "本文"', CWD), "本文");
     assert.equal(prBodyOf("gh pr create --fill", CWD), "");
   });
+
+  // SC3-48：前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）
+  describe("前の会話のレビュー（SC3-48）", () => {
+    const BRANCH = "feature/SC3-99-x";
+    const lastCommit = "2026-11-22T11:00:00Z";
+    const past = ({ cwd = CWD, at = "2026-11-22T12:00:00Z", gitBranch = BRANCH, error = false } = {}) => [
+      { cwd, gitBranch, timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
+      { cwd, gitBranch, timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: error, content: "ok" }] } },
+    ];
+    const decide = (pastEntries, extra = {}) =>
+      reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit, pastEntries: [pastEntries], ...extra }).block;
+
+    test("最後のコミットのあとに前の会話でレビューしていれば、表がなくても通す", () => {
+      assert.equal(decide(past()), false);
+    });
+    test("前の会話のレビューのあとにコミットがあれば止める。表があれば通す", () => {
+      const before = past({ at: "2026-11-22T10:00:00Z" });
+      assert.equal(decide(before), true);
+      assert.equal(decide(before, { prBody: TABLE }), false);
+    });
+    test("ブランチの最初のコミットより前のレビューは、表があっても数えない", () => {
+      assert.equal(decide(past({ at: "2026-11-22T08:00:00Z" }), { prBody: TABLE }), true);
+    });
+    test("ほかの作業場所のレビューは数えない", () => {
+      assert.equal(decide(past({ cwd: "C:/w/repo/.claude/worktrees/b" }), { prBody: TABLE }), true);
+    });
+    test("同じ場所でも、ほかのブランチのレビューは数えない（元の場所はブランチを切り替えて使う）", () => {
+      assert.equal(decide(past({ gitBranch: "feature/SC3-98-y" }), { prBody: TABLE }), true);
+    });
+    test("作業場所（worktree）では、記録のブランチ名がずれていても、その場所のレビューを数える", () => {
+      const cwd = "C:/w/repo/.claude/worktrees/x";
+      assert.equal(decide(past({ cwd, gitBranch: "main" }), { cwd }), false);
+    });
+    test("失敗したレビューは数えない", () => {
+      assert.equal(decide(past({ error: true }), { prBody: TABLE }), true);
+    });
+    test("ブランチの始まり・最後のコミットの時刻・ブランチ名が分からなければ、前の会話のレビューで通さない", () => {
+      assert.equal(decide(past(), { branchStart: null }), true);
+      assert.equal(decide(past(), { lastCommit: null }), true);
+      assert.equal(decide(past(), { branch: null }), true);
+      const cwd = "C:/w/repo/.claude/worktrees/x";
+      assert.equal(decide(past({ cwd }), { cwd, branch: null }), true);
+    });
+    test("同じコマンドでコミットするなら、前の会話のレビューだけでは通さない", () => {
+      assert.equal(decide(past(), { command: 'git commit -m "x" && gh pr create --fill' }), true);
+    });
+    test("この会話でレビューのあとにコミットしたら（git の時刻が新しい）、前の会話のレビューでは通さない", () => {
+      assert.equal(decide(past(), { entries: [commit], lastCommit: "2026-11-22T13:00:00Z" }), true);
+    });
+    test("この会話のコミットがほかのブランチだけなら（git の時刻が古いまま）、前の会話のレビューで通す", () => {
+      assert.equal(decide(past(), { entries: [commit] }), false);
+    });
+    test("記録の重複の行（api-request-blob）は、コミットにもレビューにも数えない（レビュー2回目）", () => {
+      const blob = (entry) => ({ ...entry, type: "api-request-blob", cwd: undefined, timestamp: undefined });
+      const typed = (list) => list.map((e) => ({ ...e, type: "assistant" }));
+      // コミット → レビューのあとに、同じコミットの重複の行
+      assert.equal(reviewDecision({ ...base, entries: [...typed([commit, ...review("r1")]), blob(commit)] }).block, false);
+      // レビュー → コミットのあとに、同じレビューの重複の行
+      assert.equal(reviewDecision({ ...base, entries: [...typed([...review("r1"), commit]), blob(review("r1")[0])] }).block, true);
+    });
+    test("2つの記録に同じ id があっても、結果を取り違えない", () => {
+      const failed = past({ error: true, at: "2026-11-22T12:30:00Z" });
+      assert.equal(
+        reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit, pastEntries: [failed, past({ at: "2026-11-22T10:00:00Z" })] }).block,
+        true,
+      );
+    });
+  });
+
+  describe("review-before-pr を実際に動かす（SC3-48）", () => {
+    const work = fileURLToPath(new URL(`../../tmp/hook-tests-pr-${process.pid}/`, import.meta.url)).replace(/\\/g, "/");
+    after(() => rmSync(work, { recursive: true, force: true }));
+    const git = (...args) => {
+      const r = spawnSync("git", ["-C", `${work}repo`, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        encoding: "utf8",
+        env: { ...process.env, GIT_COMMITTER_DATE: "2026-11-22T10:00:00Z", GIT_AUTHOR_DATE: "2026-11-22T10:00:00Z" },
+      });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const records = (at) =>
+      [
+        { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
+        { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false }] } },
+      ].map((e) => JSON.stringify(e)).join("\n") + "\n{壊れた行\n";
+    const run = () =>
+      spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
+        input: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: "gh pr create --fill" },
+          cwd: `${work}repo`,
+          transcript_path: `${work}log/now.jsonl`,
+        }),
+        encoding: "utf8",
+      }).status;
+
+    test("記録のファイル2つ：前の会話でレビュー済みなら通り、なければ止まる", () => {
+      mkdirSync(`${work}repo/backend`, { recursive: true });
+      mkdirSync(`${work}log`, { recursive: true });
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "-m", "0");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("switch", "-q", "-c", "feature/x");
+      writeFileSync(`${work}repo/backend/a.py`, "x = 1\n");
+      git("add", "backend/a.py");
+      git("commit", "-q", "-m", "1");
+      writeFileSync(`${work}log/now.jsonl`, "{}\n");
+      assert.equal(run(), 2);
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T12:00:00Z"));
+      assert.equal(run(), 0);
+      // コミットより前のレビューでは通らない
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T09:00:00Z"));
+      assert.equal(run(), 2);
+    });
+    // レビュー1回目：マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
+    test("レビューのあとのマージは、衝突を直したときだけ止まる", () => {
+      const at = (time, ...args) => {
+        const r = spawnSync("git", ["-C", `${work}repo`, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+          encoding: "utf8",
+          env: { ...process.env, GIT_COMMITTER_DATE: time, GIT_AUTHOR_DATE: time },
+        });
+        return r.status;
+      };
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T12:00:00Z"));
+      const onMain = (file, text, time) => {
+        assert.equal(at(time, "switch", "-q", "main"), 0);
+        mkdirSync(`${work}repo/backend`, { recursive: true });
+        writeFileSync(`${work}repo/backend/${file}`, text);
+        assert.equal(at(time, "add", `backend/${file}`), 0);
+        assert.equal(at(time, "commit", "-q", "-m", file), 0);
+        assert.equal(at(time, "update-ref", "refs/remotes/origin/main", "main"), 0);
+        assert.equal(at(time, "switch", "-q", "feature/x"), 0);
+      };
+      onMain("b.py", "y = 1\n", "2026-11-22T12:30:00Z");
+      assert.equal(at("2026-11-22T13:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      assert.equal(run(), 0);
+      // 同じファイルの離れた行を両方で変え、衝突なしでマージしたときも通す（レビュー2回目）
+      const long = (first, last) => `${first}\n${"z = 0\n".repeat(30)}${last}\n`;
+      writeFileSync(`${work}repo/backend/c.py`, long("a = 1", "b = 1"));
+      assert.equal(at("2026-11-22T13:01:00Z", "add", "backend/c.py"), 0);
+      assert.equal(at("2026-11-22T13:01:00Z", "commit", "-q", "-m", "c"), 0);
+      assert.equal(at("2026-11-22T13:02:00Z", "push", "-q", ".", "HEAD:main"), 0);
+      assert.equal(at("2026-11-22T13:02:00Z", "update-ref", "refs/remotes/origin/main", "main~0"), 0);
+      writeFileSync(`${work}repo/backend/c.py`, long("a = 2", "b = 1"));
+      writeFileSync(`${work}repo/backend/a.py`, "x = 5\n"); // 下の衝突のため
+      assert.equal(at("2026-11-22T13:03:00Z", "commit", "-q", "-am", "c2"), 0);
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T13:10:00Z"));
+      onMain("c.py", long("a = 1", "b = 2"), "2026-11-22T13:20:00Z");
+      assert.equal(at("2026-11-22T13:25:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      assert.equal(run(), 0);
+      onMain("a.py", "x = 2\n", "2026-11-22T13:30:00Z");
+      assert.notEqual(at("2026-11-22T14:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      writeFileSync(`${work}repo/backend/a.py`, "x = 3\n");
+      assert.equal(at("2026-11-22T14:00:00Z", "add", "backend/a.py"), 0);
+      assert.equal(at("2026-11-22T14:00:00Z", "commit", "-q", "--no-edit"), 0);
+      assert.equal(run(), 2);
+    });
+    test("読む記録は、ブランチの始まりより後に変わった、今の会話でない jsonl だけ", () => {
+      const dir = `${work}pick`;
+      mkdirSync(`${dir}/sub.jsonl`, { recursive: true });
+      for (const n of ["now.jsonl", "new.jsonl", "old.jsonl", "memo.txt"]) writeFileSync(`${dir}/${n}`, "{}\n");
+      utimesSync(`${dir}/old.jsonl`, new Date("2026-11-01"), new Date("2026-11-01"));
+      assert.deepEqual(
+        pastTranscripts(`${dir}/now.jsonl`, branchStart).map((p) => p.split(/[\\/]/).pop()),
+        ["new.jsonl"],
+      );
+      assert.deepEqual(pastTranscripts(`${dir}/now.jsonl`, null), []);
+      assert.deepEqual(pastTranscripts(`${work}ない/now.jsonl`, branchStart), []);
+    });
+  });
 });
 
 describe("no-idle-stop（SC3-60）", () => {
@@ -532,6 +702,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PostToolUse Edit|Write|MultiEdit format-and-lint.mjs",
       "PostToolUse SubagentHandback save-agent-report.mjs",
       "PreToolUse * japanese-reply.mjs",
+      "PreToolUse Bash|PowerShell guard-commit.mjs",
       "PreToolUse Bash|PowerShell guard-delete.mjs",
       "PreToolUse Bash|PowerShell guard-inline-backslash.mjs",
       "PreToolUse Bash|PowerShell guard-long-foreground.mjs",
@@ -543,6 +714,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PreToolUse mcp__.*__(transitionJiraIssue|executeWrite|editJiraIssue) guard-done-evidence.mjs",
       "Stop  answer-in-final.mjs",
       "Stop  japanese-reply.mjs",
+      "Stop  link-paths.mjs",
       "Stop  no-idle-stop.mjs",
       "Stop  plain-terms.mjs",
       "Stop  wait-needs-next.mjs",

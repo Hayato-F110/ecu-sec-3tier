@@ -1,0 +1,76 @@
+// Stop の Hook：最後の返答に、実在するファイル・フォルダーのパスを逆引用符だけで書き、同じ返答にそのパスへのリンクが
+// 1つもなければ止める（終了コード 2）。
+// 理由：2026-11-24 にオーナーが「開いて確かめるファイルはクリックできるリンクにする」と求めたあと、2026-11-26 に設計案の
+//       ファイルを文字だけで書き、もう一度言わせた（SC3-45。2026-11-30 にオーナーが設計案を承認）。
+// 入力の形は https://code.claude.com/docs/en/hooks で確かめた（Stop は last_assistant_message・stop_hook_active を受け取る）。
+// 見ないもの：コードブロックの中、空白を含む逆引用符（コマンドなど）、/ を含まない名前、終わりの / を除くと / がないフォルダー
+// （docs/ など）、プロジェクトの外、途中の返答、止めたあとの書き直しの返答（止め続けないため）。
+
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+const BLOCK = 2;
+
+/** パスの形をそろえる：\ を / に、行番号（:12・:12-20・#L3）・先頭の ./・終わりの / を除く */
+const normalize = (raw) =>
+  raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/(?:#.*|:\d+(?:[-:]\d+)?)$/, "")
+    .replace(/^\.\//, "")
+    .replace(/\/$/, "");
+
+const decode = (url) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+
+/** プロジェクトの中のパスの形か（絶対パス・URL・~・..・記号・空白を含むものは見ない） */
+const isProjectPath = (p) => p.includes("/") && !/^[/~]|[\s:*?"<>|$(){}]/.test(p) && !p.split("/").includes("..");
+
+/** リンクのないパスの一覧（重なりは1つに）。exists(パス) は、プロジェクトにあるか */
+export const findUnlinkedPaths = (text, exists) => {
+  if (typeof text !== "string") return [];
+  const plain = text.replace(/^[ \t>]*(```+|~~~+)[\s\S]*?^[ \t>]*\1/gm, "");
+  const links = [...plain.matchAll(/\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g)].map((m) => normalize(decode(m[1])));
+  // 絶対パスや GitHub の URL のリンクは、終わりがそのパスなら、そのパスへのリンクとみなす
+  const isLinked = (p) => links.some((l) => l === p || (/^(?:[a-z]+:|\/)/i.test(l) && l.endsWith(`/${p}`)));
+  const found = new Set();
+  for (const m of plain.matchAll(/(`+)([^`\n]+)\1/g)) {
+    const p = normalize(m[2]);
+    if (isProjectPath(p) && !isLinked(p) && exists(p)) found.add(p);
+  }
+  return [...found];
+};
+
+const readStdin = async () => {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+const main = async () => {
+  const input = JSON.parse((await readStdin()) || "{}");
+  if (input.stop_hook_active === true) return;
+  const root = process.env.CLAUDE_PROJECT_DIR || input.cwd;
+  if (typeof root !== "string") return;
+  const found = findUnlinkedPaths(input.last_assistant_message, (p) => existsSync(path.join(root, p)));
+  if (found.length === 0) return;
+  const list = found.map((p) => `- [${p.split("/").pop()}](${p})`).join("\n");
+  process.stderr.write(
+    `止めました：返答の中のファイルのパスが、クリックできるリンクになっていません。次の形のリンクにして書き直してください` +
+      `（同じパスは、1か所がリンクならよい）。\n${list}\n`,
+  );
+  process.exit(BLOCK);
+};
+
+// テストから import したときは動かさない（ほかの Hook と同じ書き方）
+if (process.argv[1] && process.argv[1].replace(/\\/g, "/").endsWith("link-paths.mjs")) {
+  main().catch((error) => {
+    // 読めないときは通す（応答を止め続けないため）
+    console.error(`link-paths を実行できませんでした（通します）：${error.message}`);
+  });
+}

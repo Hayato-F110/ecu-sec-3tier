@@ -6,14 +6,19 @@
 // 例外（2026-11-22 にオーナーが決めた。nori の NORI-83 の残り）：このブランチの最初のコミットよりあとに、その場所で
 // レビューを1回以上していて、PR の説明（--body-file のファイル）に「直しの証拠の表」があれば通す。最後のレビューのあとの
 // 直しは、回し直さずに表でオーナーが判断するため。
+// 前の会話のレビュー（SC3-48。2026-11-30 にオーナーが承認）：同じフォルダの、ほかの会話の記録にあるレビューも数える。会話を
+// またぐと記録の行の順では比べられないので、最後のコミットの時刻を git から読み、それより後のレビューがあれば通す。
+// 同じ場所でもブランチが違うレビューは数えない。作業場所（.claude/worktrees/）は、記録のブランチ名が実際とずれるので場所だけで見る。
 // 差分が取れないとき（origin/main がないなど）は止めずに通し、通したことを Claude に知らせる（Hook の故障で PR を止めない）。
+// 残るリスク（SC3-48 のレビュー1回目。前からある）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかのブランチを
+// レビューしてから切り替えて PR を出すと、通ることがある。下のフォルダ（frontend/ など）でのコミットは、場所が違うとみなして数えない。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
 // 表のコミットが最後のレビューのあとのコミットを全部覆っているか（オーナーが表を見て判断する）。
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 const BLOCK = 2;
@@ -86,9 +91,64 @@ const isReview = (input) => {
   return name === "code-review" || name.endsWith(":code-review");
 };
 
+/**
+ * 会話の行だけにする。記録には、同じ呼び出しを写した行（type が api-request-blob。時刻も場所もない）があり、数えると
+ * レビューとコミットの順が入れ替わる（SC3-48 のレビュー2回目。実際の記録4つで確かめた）
+ */
+const talkOnly = (entries) => entries.filter((e) => e?.type === undefined || e.type === "assistant" || e.type === "user");
+
+/** 成功した code-review の呼び出し（その場所のもの）。i は記録の中の順、entry は記録の行 */
+const reviewsAt = (entries, place, startCwd) => {
+  const results = new Map(); // tool_use の id → エラーだったか（記録のファイルごとに見る）
+  for (const e of entries) {
+    for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
+      if (c?.type === "tool_result") results.set(c.tool_use_id, c.is_error === true);
+    }
+  }
+  const found = [];
+  let here = startCwd;
+  entries.forEach((entry, i) => {
+    if (typeof entry?.cwd === "string") here = entry.cwd;
+    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
+      if (c?.type !== "tool_use" || c.name !== "Skill" || !isReview(c.input)) continue;
+      if (results.get(c.id) === false && norm(here ?? ".") === place) found.push({ i, entry });
+    }
+  });
+  return found;
+};
+
+/** 前の会話の記録のファイル：同じフォルダの、ブランチの始まりより後に変わった、今の会話でない jsonl */
+export const pastTranscripts = (current, branchStart) => {
+  const start = Date.parse(branchStart ?? "");
+  if (Number.isNaN(start)) return [];
+  const dir = path.dirname(current);
+  try {
+    return readdirSync(dir)
+      .filter((n) => n.endsWith(".jsonl") && n !== path.basename(current))
+      .map((n) => path.join(dir, n))
+      .filter((p) => {
+        const st = statSync(p);
+        return st.isFile() && st.mtimeMs > start;
+      });
+  } catch {
+    return [];
+  }
+};
+
 /** 止めるか通すか。diffFiles が null なら差分が取れなかった（通して知らせる） */
-export const reviewDecision = ({ command, cwd, entries, diffFiles, prBody = "", branchStart = null }) => {
+export const reviewDecision = ({
+  command,
+  cwd,
+  entries,
+  diffFiles,
+  prBody = "",
+  branchStart = null,
+  pastEntries = [], // 前の会話の記録（ファイルごとの行の一覧）
+  branch = null, // PR のブランチ
+  lastCommit: lastCommitAt = null, // そのブランチの最後のコミットの時刻（git から）
+}) => {
   if (!isPrCreate(command)) return { block: false, reason: "" };
+  entries = talkOnly(entries);
   const place = prPlace(command, cwd).dir;
   if (diffFiles === null) {
     return {
@@ -101,40 +161,33 @@ export const reviewDecision = ({ command, cwd, entries, diffFiles, prBody = "", 
   const code = diffFiles.filter(isCodeFile);
   if (code.length === 0) return { block: false, reason: "" };
 
-  const results = new Map(); // tool_use の id → エラーだったか
-  for (const e of entries) {
-    for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
-      if (c?.type === "tool_result") results.set(c.tool_use_id, c.is_error === true);
-    }
-  }
   let lastCwd = cwd;
   let lastCommit = -1;
-  const reviews = [];
   entries.forEach((e, i) => {
     if (typeof e?.cwd === "string") lastCwd = e.cwd;
-    const here = typeof e?.cwd === "string" ? e.cwd : lastCwd;
     for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
-      if (c?.type !== "tool_use") continue;
-      if ((c.name === "Bash" || c.name === "PowerShell") && commitPlace(c.input?.command, here) === place)
-        lastCommit = i;
-      if (
-        c.name === "Skill" &&
-        isReview(c.input) &&
-        results.get(c.id) === false &&
-        norm(here ?? ".") === place
-      ) {
-        reviews.push(i);
-      }
+      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
+      if (commitPlace(c.input?.command, lastCwd) === place) lastCommit = i;
     }
   });
-  const ok = lastCommit >= 0 ? reviews.some((i) => i > lastCommit) : reviews.length > 0;
+  const reviews = reviewsAt(entries, place, cwd);
+  const ok = lastCommit >= 0 ? reviews.some((r) => r.i > lastCommit) : reviews.length > 0;
   if (ok) return { block: false, reason: "" };
+  // 前の会話のレビュー（SC3-48）。ブランチが分からなければ数えない（安全な側）
+  const inWorktree = place.includes("/.claude/worktrees/");
+  const start = Date.parse(branchStart ?? "");
+  const timeOf = (r) => Date.parse(r.entry?.timestamp ?? "");
+  const pastReviews = pastEntries
+    .flatMap((list) => reviewsAt(talkOnly(list), place, null))
+    .filter((r) => branch !== null && (inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
+  // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
+  const commitsNow = commitPlace(command, cwd) === place;
+  if (!commitsNow && pastReviews.some((r) => timeOf(r) > Date.parse(lastCommitAt ?? ""))) return { block: false, reason: "" };
   // 最後のレビューのあとに直した PR（2026-11-22 にオーナーが決めた。nori の NORI-83 の残り）：
   // このブランチの最初のコミット（branchStart）よりあとに、その場所でレビューを1回以上していて、PR の説明に
   // 「直しの証拠の表」があれば通す（オーナーが表で判断する）。前の PR のときのレビューは数えない（/code-review の指摘 1）。
   // branchStart が分からないときは、例外を使わない（安全な側）
-  const start = Date.parse(branchStart ?? "");
-  const reviewedOnBranch = reviews.some((i) => Date.parse(entries[i]?.timestamp ?? "") > start);
+  const reviewedOnBranch = pastReviews.length > 0 || reviews.some((r) => timeOf(r) > start);
   if (reviewedOnBranch && hasFixEvidenceTable(prBody)) return { block: false, reason: "" };
   return {
     block: true,
@@ -207,6 +260,23 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+/** 記録（jsonl）を読む。壊れた行は飛ばし、読めないファイルは空とする */
+const readEntries = (file) => {
+  try {
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l)];
+        } catch {
+          return [];
+        }
+      });
+  } catch {
+    return [];
+  }
+};
+
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (input.tool_name !== "Bash" && input.tool_name !== "PowerShell") return;
@@ -226,37 +296,27 @@ const main = async () => {
   } catch {
     diffFiles = null;
   }
-  let entries = [];
-  if (typeof input.transcript_path === "string") {
-    try {
-      entries = readFileSync(input.transcript_path, "utf8")
-        .split("\n")
-        .flatMap((l) => {
-          try {
-            return [JSON.parse(l)];
-          } catch {
-            return [];
-          }
-        });
-    } catch {
-      entries = [];
-    }
-  }
+  const transcript = typeof input.transcript_path === "string" ? input.transcript_path : null;
+  const entries = transcript === null ? [] : readEntries(transcript);
   // 説明のファイルは、小文字にしていない場所から読む（prPlace の dir は比べるために小文字にしてある）
   const bodyDir = resolveIn(cwd, leadingDir(stripQuoted(command)) ?? ".");
-  // このブランチの最初のコミットの時刻（前の PR のときのレビューを数えないため）
-  let branchStart = null;
-  try {
-    branchStart =
-      execFileSync("git", ["-C", dir, "log", "--reverse", "--format=%cI", `origin/main..${head ?? "HEAD"}`], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      })
-        .split("\n")
-        .find((l) => l.trim() !== "") ?? null;
-  } catch {
-    branchStart = null;
-  }
+  // このブランチの最初と最後のコミットの時刻。最初は、前の PR のときのレビューを数えないため。
+  // マージは、git が自動で作る中身と違う（衝突を直したなど）ときだけ、最後のコミットに数える。確かめられないときは数える
+  const git = (...args) => {
+    try {
+      return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null;
+    }
+  };
+  const range = `origin/main..${head ?? "HEAD"}`;
+  const branchStart = (git("log", "--reverse", "--format=%cI", range) ?? "").split("\n")[0] || null;
+  const commits = (git("log", "--format=%H %cI %P", range) ?? "").split("\n").map((l) => l.split(" "));
+  const isOwn = ([sha, , ...parents]) =>
+    parents.length < 2 || git("show", "--remerge-diff", "--format=", "--name-only", sha) !== "";
+  const lastCommit = commits.find((c) => c[0] !== "" && isOwn(c))?.[1] ?? null;
+  const branch = head ?? (git("branch", "--show-current") || null);
+  const pastEntries = transcript === null ? [] : pastTranscripts(transcript, branchStart).map(readEntries);
   const d = reviewDecision({
     command,
     cwd,
@@ -264,6 +324,9 @@ const main = async () => {
     diffFiles,
     prBody: prBodyOf(command, bodyDir),
     branchStart,
+    pastEntries,
+    branch,
+    lastCommit,
   });
   if (d.block) {
     process.stderr.write(d.reason);
