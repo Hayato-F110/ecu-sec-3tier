@@ -10,6 +10,8 @@
 // またぐと記録の行の順では比べられないので、最後のコミットの時刻を git から読み、それより後のレビューがあれば通す。
 // 同じ場所でもブランチが違うレビューは数えない。作業場所（.claude/worktrees/）は、記録のブランチ名が実際とずれるので場所だけで見る。
 // 差分が取れないとき（origin/main がないなど）は止めずに通し、通したことを Claude に知らせる（Hook の故障で PR を止めない）。
+// 残るリスク（SC3-48 のレビュー1回目。前からある）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかのブランチを
+// レビューしてから切り替えて PR を出すと、通ることがある。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
@@ -291,7 +293,8 @@ const main = async () => {
   const entries = transcript === null ? [] : readEntries(transcript);
   // 説明のファイルは、小文字にしていない場所から読む（prPlace の dir は比べるために小文字にしてある）
   const bodyDir = resolveIn(cwd, leadingDir(stripQuoted(command)) ?? ".");
-  // このブランチの最初と最後のコミットの時刻（マージは数えない）。最初は、前の PR のときのレビューを数えないため
+  // このブランチの最初と最後のコミットの時刻。最初は、前の PR のときのレビューを数えないため。
+  // マージは、どちらの親とも違う中身がある（衝突を直したなど）ときだけ、最後のコミットに数える
   const git = (...args) => {
     try {
       return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -301,7 +304,10 @@ const main = async () => {
   };
   const range = `origin/main..${head ?? "HEAD"}`;
   const branchStart = git("log", "--reverse", "--format=%cI", range).split("\n")[0] || null;
-  const lastCommit = git("log", "-1", "--no-merges", "--format=%cI", range) || null;
+  const commits = git("log", "--format=%H %cI %P", range).split("\n").map((l) => l.split(" "));
+  const isOwn = ([sha, , ...parents]) =>
+    parents.length < 2 || git("diff-tree", "--cc", "--no-commit-id", "--name-only", sha) !== "";
+  const lastCommit = commits.find((c) => c[0] !== "" && isOwn(c))?.[1] ?? null;
   const branch = head ?? (git("branch", "--show-current") || null);
   const pastEntries = transcript === null ? [] : pastTranscripts(transcript, branchStart).map(readEntries);
   const d = reviewDecision({

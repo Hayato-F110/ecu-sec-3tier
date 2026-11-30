@@ -378,6 +378,8 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(decide(past(), { branchStart: null }), true);
       assert.equal(decide(past(), { lastCommit: null }), true);
       assert.equal(decide(past(), { branch: null }), true);
+      const cwd = "C:/w/repo/.claude/worktrees/x";
+      assert.equal(decide(past({ cwd }), { cwd, branch: null }), true);
     });
     test("同じコマンドでコミットするなら、前の会話のレビューだけでは通さない", () => {
       assert.equal(decide(past(), { command: 'git commit -m "x" && gh pr create --fill' }), true);
@@ -439,6 +441,35 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(run(), 0);
       // コミットより前のレビューでは通らない
       writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T09:00:00Z"));
+      assert.equal(run(), 2);
+    });
+    // レビュー1回目：マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
+    test("レビューのあとのマージは、衝突を直したときだけ止まる", () => {
+      const at = (time, ...args) => {
+        const r = spawnSync("git", ["-C", `${work}repo`, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+          encoding: "utf8",
+          env: { ...process.env, GIT_COMMITTER_DATE: time, GIT_AUTHOR_DATE: time },
+        });
+        return r.status;
+      };
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T12:00:00Z"));
+      const onMain = (file, text, time) => {
+        assert.equal(at(time, "switch", "-q", "main"), 0);
+        mkdirSync(`${work}repo/backend`, { recursive: true });
+        writeFileSync(`${work}repo/backend/${file}`, text);
+        assert.equal(at(time, "add", `backend/${file}`), 0);
+        assert.equal(at(time, "commit", "-q", "-m", file), 0);
+        assert.equal(at(time, "update-ref", "refs/remotes/origin/main", "main"), 0);
+        assert.equal(at(time, "switch", "-q", "feature/x"), 0);
+      };
+      onMain("b.py", "y = 1\n", "2026-11-22T12:30:00Z");
+      assert.equal(at("2026-11-22T13:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      assert.equal(run(), 0);
+      onMain("a.py", "x = 2\n", "2026-11-22T13:30:00Z");
+      assert.notEqual(at("2026-11-22T14:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
+      writeFileSync(`${work}repo/backend/a.py`, "x = 3\n");
+      assert.equal(at("2026-11-22T14:00:00Z", "add", "backend/a.py"), 0);
+      assert.equal(at("2026-11-22T14:00:00Z", "commit", "-q", "--no-edit"), 0);
       assert.equal(run(), 2);
     });
     test("読む記録は、ブランチの始まりより後に変わった、今の会話でない jsonl だけ", () => {

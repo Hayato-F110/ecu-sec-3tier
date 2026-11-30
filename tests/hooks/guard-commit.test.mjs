@@ -154,6 +154,75 @@ describe("guard-commit：cd と git を同じコマンドに書かない", () =>
   });
 });
 
+describe("guard-commit：レビュー1回目と、壊しても落ちなかったところ", () => {
+  test("コミットの文を $(cat <<'EOF' …) で渡す形：文の中の語では止めず、あとの命令は見る", () => {
+    const msg = (body) => 'git commit -m "$(cat <<\'EOF\'\n' + body + '\nEOF\n)"';
+    passes(msg('SC3-1 "a; git add -A と書く" を止める'));
+    passes(msg("SC3-1 npm test; git commit と cd を書く"));
+    stops(msg('SC3-1 5" x') + " && git status; git add -A", ADD);
+    stops("npm test; " + msg("SC3-1 (x"), CHAIN);
+    passes("npm test && " + msg('SC3-1 "x" (y) it\'s'));
+  });
+  test("引用の中の $(…) の命令も見る", () => {
+    stops('x="$(cd a && git log)"', CD);
+    stops('echo "a $(git add -A) b"', ADD);
+    passes('echo "a $(git log -1) b"');
+    passes("echo '$(git add -A)'");
+  });
+  test("検査の書き方の違い（指定の位置、terraform）", () => {
+    for (const check of [
+      "uv --directory backend run pytest",
+      "uv run --directory backend pytest",
+      "npm run --prefix frontend lint",
+      "npm run -s lint",
+      "npm --prefix=frontend run build",
+      "terraform -chdir=infra/classic validate",
+      "terraform fmt -check",
+      "timeout -k 5 60 npm test",
+      "time -p npm test",
+      "nohup npm test",
+      "env A=1 npm test",
+    ]) {
+      stops(check + "; git commit -m x", CHAIN);
+      passes(check + " && git commit -m x");
+    }
+    passes("terraform fmt; git commit -m x");
+    passes("npm run dev; git commit -m x");
+  });
+  test("PowerShell の代入・try・注釈の中", () => {
+    stops("$out = npm test; git commit -m x", CHAIN, "PowerShell");
+    stops("$null = git add -A", ADD, "PowerShell");
+    stops("try { npm test } finally { git commit -m x }", CHAIN, "PowerShell");
+    stops("<# don't #>; git add -A", ADD, "PowerShell");
+    stops("git commit -m @'\nit's\n'@\ngit add -A", ADD, "PowerShell");
+    passes("<# git add -A #> git status", "PowerShell");
+  });
+  test("全部を足す別の書き方", () => {
+    for (const a of ["*", "'*'", ":/", ":/.", "..", "../"]) stops("git add " + a, ADD);
+    stops("git stage -A", ADD);
+    stops("env A=1 git add -A", ADD);
+    passes("git add -- -A");
+    passes("git add docs/*.md");
+  });
+  test("算術の <<、$'…'、いろいろな heredoc の語", () => {
+    stops("echo $((1<<2))\ncd a\ngit add -A", ADD);
+    stops("echo $'it\\'s'; git add -A", ADD);
+    for (const d of ["\\EOF", "'END OF'", '"EOF"', "EOF", "-EOF"]) {
+      const end = d.replace(/^[\\-]|['"]/g, "");
+      passes("cat <<" + d + "\ncd x\ngit add -A\n" + end + "\ngit log");
+    }
+    stops("cat <<'EOF'\nx\nEOF\ngit add -A", ADD);
+  });
+  test("注釈のあとの行、2つ目のコミットも見る", () => {
+    stops("# don't\nnpm test; git commit -m x", CHAIN);
+    stops("git commit -m a && npm test; git commit -m b", CHAIN);
+  });
+  test("サブエージェントでは cd と git の組だけ通す（呼び出しごとに場所が戻るため）", () => {
+    assert.equal(findCommitRisk("cd x && git log", "Bash", { subagent: true }), null);
+    assert.match(findCommitRisk("cd x && git add -A", "Bash", { subagent: true }), ADD);
+  });
+});
+
 describe("guard-commit を実際に動かす", () => {
   const run = (input) =>
     spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/guard-commit.mjs", import.meta.url))], {
@@ -168,6 +237,9 @@ describe("guard-commit を実際に動かす", () => {
     assert.equal(run({ tool_name: "Bash", tool_input: { command: "git add a.py" } }).status, 0);
     assert.equal(run({ tool_name: "Read", tool_input: { command: "git add -A" } }).status, 0);
     assert.equal(run({ tool_name: "Bash" }).status, 0);
+    const cdGit = { tool_name: "Bash", tool_input: { command: "cd x && git log" } };
+    assert.equal(run(cdGit).status, 2);
+    assert.equal(run({ ...cdGit, agent_id: "a1" }).status, 0);
   });
   test("入力が読めないときは止めない", () => {
     assert.notEqual(run("{壊れた").status, 2);

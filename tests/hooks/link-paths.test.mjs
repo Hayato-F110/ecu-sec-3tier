@@ -60,6 +60,20 @@ describe("link-paths", () => {
     assert.deepEqual(find("~~~\n`docs/spec.md`\n~~~"), []);
     assert.deepEqual(find("docs/spec.md を見る"), []);
   });
+  test("レビュー1回目：絶対パス・GitHub・%の書き方のリンクも、そのパスへのリンクとみなす", () => {
+    for (const link of [
+      "[a](c:/Users/x/repo/docs/spec.md)",
+      "[a](https://github.com/o/r/blob/main/docs/spec.md)",
+      "[a](docs/%73pec.md)",
+    ])
+      assert.deepEqual(find(link + " `docs/spec.md`"), [], link);
+    assert.deepEqual(find("[a](docs/%) `docs/spec.md`"), ["docs/spec.md"]);
+    assert.deepEqual(find("[a](other-docs/spec.md) `docs/spec.md`"), ["docs/spec.md"]);
+    assert.deepEqual(find("`docs/spec.md:12:5`"), ["docs/spec.md"]);
+  });
+  test("プロジェクトの外へ出るパスは、実在しても見ない", () => {
+    assert.deepEqual(findUnlinkedPaths("`../other/a.md` `docs/../../a.md`", () => true), []);
+  });
   test("文がない入力では止めない", () => {
     for (const t of [undefined, null, "", 3]) assert.deepEqual(find(t), []);
   });

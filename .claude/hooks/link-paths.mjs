@@ -16,9 +16,17 @@ const normalize = (raw) =>
   raw
     .trim()
     .replace(/\\/g, "/")
-    .replace(/(?:#.*|:\d+(?:-\d+)?)$/, "")
+    .replace(/(?:#.*|:\d+(?:[-:]\d+)?)$/, "")
     .replace(/^\.\//, "")
     .replace(/\/$/, "");
+
+const decode = (url) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
 
 /** プロジェクトの中のパスの形か（絶対パス・URL・~・..・記号・空白を含むものは見ない） */
 const isProjectPath = (p) => p.includes("/") && !/^[/~]|[\s:*?"<>|$(){}]/.test(p) && !p.split("/").includes("..");
@@ -27,11 +35,13 @@ const isProjectPath = (p) => p.includes("/") && !/^[/~]|[\s:*?"<>|$(){}]/.test(p
 export const findUnlinkedPaths = (text, exists) => {
   if (typeof text !== "string") return [];
   const plain = text.replace(/^ *(```+|~~~+)[\s\S]*?^ *\1/gm, "");
-  const linked = new Set([...plain.matchAll(/\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g)].map((m) => normalize(m[1])));
+  const links = [...plain.matchAll(/\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g)].map((m) => normalize(decode(m[1])));
+  // 絶対パスや GitHub の URL のリンクは、終わりがそのパスなら、そのパスへのリンクとみなす
+  const isLinked = (p) => links.some((l) => l === p || (/^[a-z]+:/i.test(l) && l.endsWith(`/${p}`)));
   const found = new Set();
   for (const m of plain.matchAll(/(`+)([^`\n]+)\1/g)) {
     const p = normalize(m[2]);
-    if (isProjectPath(p) && !linked.has(p) && exists(p)) found.add(p);
+    if (isProjectPath(p) && !isLinked(p) && exists(p)) found.add(p);
   }
   return [...found];
 };
