@@ -205,3 +205,134 @@
 - **外すと落ちるテスト**：`tests/test_migrations.py::test_downgrade_base_then_upgrade_again`（変更履歴の往復）。「途中で失敗したら元に戻る」こと自体のテストは**なし**（PostgreSQL そのものの性質で、私たちのコードではないため、足さないとオーナーが 2026-11-26 に決めた）
 - **車載ソフト開発に例えると**：A/B の2面を持つ ECU の書き換え。途中で失敗しても元の面に戻れる
 - **ISO/SAE 21434**：構成管理（変更の途中の壊れた状態を残さない）
+
+### スプリント3（2026-11-26〜11-30。SC3-13・14・15・25・30・34・38）
+
+「外すと落ちるテスト」は、2026-11-30 に判断を1つずつ外して流し、実際に落ちたものだけを書いた（外した版は `7071d09`。件数は関係するテストだけを流した結果。15通りのうち、落ちなかったのは判断3のロックの1通り）。判断12は、以前の PR で外したときの結果を使った。
+
+#### 1. 全 API で、ログインユーザーの会社でデータを絞り込む
+
+- **判断**：URL に ECU の番号を持つサプライヤ用の API は、番号と会社の両方が合う行だけを DB から読む。読んでから比べるのではなく、問い合わせの条件に会社を入れる
+- **実際のコード**：`backend/app/deps.py:148`（`own_ecu`）
+
+  ```python
+  select(Ecu).where(Ecu.id == ecu_id, Ecu.supplier_id == user.company_id)
+  ```
+
+- **採らなかったら何が起きるか**：A 社の人が `/api/ecus/12/assessment` の 12 を1つずつ変えて呼ぶだけで、B 社の未対応の項目と根拠が読める（IDOR：番号を書き換えて他人のデータを読む攻撃）。画面でリンクを隠しても、API を直接呼べば読める
+- **外すと落ちるテスト**：`backend/tests/test_permissions.py` の `test_other_company_data_is_404_on_every_route_with_ids`・`test_other_company_looks_the_same_as_missing`（計10件）。一覧の絞り込みを外すと `test_list_is_exactly_own_company_ecus`・`test_query_parameters_do_not_widen_scope`（計7件）
+- **車載ソフト開発に例えると**：診断で、読み出せる DID（データの番号）を、認証した相手ごとに絞る。番号を知っているだけでは読めない
+- **ISO/SAE 21434・TARA**：情報漏えい（Information disclosure）への管理策。資産はサプライヤごとの弱点の情報
+
+#### 2. 他社のデータには 403 ではなく 404 を返す
+
+- **判断**：他社の ECU も、存在しない番号も、状態・本文・Content-Type まで同じ 404
+- **実際のコード**：`backend/app/deps.py:153`（`if ecu is None:` の1か所だけ。他社か、存在しないかを分ける処理がない）
+- **採らなかったら何が起きるか**：403 なら「その番号の ECU はある」、404 なら「ない」と分かる。番号を順に試すだけで、他社を含む ECU の数と、いつ増えたかが推測できる
+- **外すと落ちるテスト**：403 に変えると、判断1と同じ2つのテスト（計10件）
+- **途中で決めた例外**（2026-11-28 にオーナーが決めた）：メーカー用の確認の API は、サプライヤを ECU を探す前に 403 にする。ECU を探さないので、他社の番号でも存在しない番号でも同じ 403 になり、存在は漏れない
+- **車載ソフト開発に例えると**：知らない DID にも、許可のない DID にも、同じ否定応答を返す
+- **ISO/SAE 21434・TARA**：攻撃の前の調べ（列挙）を難しくする
+
+#### 3. 状態の変更を API 側で検証する
+
+- **判断**：申請できるのは下書き、承認・差し戻しできるのは承認待ちの版だけ。ECU の行をロックしてから状態を確かめる
+- **実際のコード**：`backend/app/api/ecus.py:314`（`locked_open_version`）
+
+  ```python
+  db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+  current = open_version(db, ecu.id, lock=True)
+  if current is None or current.status != expected:
+  ```
+
+- **採らなかったら何が起きるか**：画面のボタンを隠すだけだと、`POST /approve` を直接呼んで、申請していない下書きを承認済みにできる。承認待ちの版の中身を、承認者が見たあとに書き換えることもできる
+- **外すと落ちるテスト**：`backend/tests/test_api_workflow.py` の `test_submit_other_than_draft_is_409`・`test_approve_or_reject_other_than_pending_is_409`（計4件）。承認待ちの編集を許すと `backend/tests/test_api_ecus.py::test_save_on_pending_is_409_and_changes_nothing`
+- **守れていないこと**：ロックそのもの（2人が同時に押したとき1つだけ通る）は、外しても落ちるテストが**ない**（ロックを外しても `test_api_workflow.py` の86件がすべて通った）。2つの DB 接続で同時に呼ぶテストを SC3-55 で足す
+- **車載ソフト開発に例えると**：診断セッションの状態遷移を、テスタの画面ではなく ECU 側で確かめる（テスタは何でも送れる）
+- **ISO/SAE 21434・TARA**：改ざん（Tampering）・権限の昇格への管理策
+
+#### 4. 申請者本人は承認できない（職務分離）
+
+- **判断**：役割が承認者でも、その版を申請した本人なら 403。差し戻しのあとの再申請では、申請者を必ず今の人に書き直す（SC3-25）
+- **実際のコード**：`backend/app/api/ecus.py:343`（`if assessment.submitted_by == user.id:`）と、`submit` の `current.submitted_by = user.id`
+- **採らなかったら何が起きるか**：
+  - 役割が入力者から承認者に変わった人が、自分の申請を自分で承認できる
+  - 申請者を書き直さないと、前の申請者の番号が残る。再申請した本人が「申請者ではない」とみなされ、自分の申請を承認できる
+- **外すと落ちるテスト**：`backend/tests/test_api_workflow.py` の `test_submitter_cannot_review_own_submission`・`test_self_review_is_403_even_when_incomplete`・`test_resubmit_rewrites_submitter`（計4件）。再申請で書き直さないと `test_resubmit_rewrites_submitter`
+- **車載ソフト開発に例えると**：設計者とレビューアの分離。改訂のたびに、その改訂の作成者を記録し直す
+- **ISO/SAE 21434・TARA**：否認（だれが認めたか）への管理策。独立した確認の証拠
+
+#### 5. コメントも会社で絞り込む
+
+- **判断**：コメントの API は、サプライヤとメーカーの両方が呼ぶ。「全社が見える」のは、メーカーの役割だと分かったときだけ。分からなければ自社に絞る
+- **実際のコード**：`backend/app/deps.py:129`
+
+  ```python
+  if user.role not in OEM_ROLES:
+      query = query.where(Ecu.supplier_id == user.company_id)
+  ```
+
+- **採らなかったら何が起きるか**：対策状況を 404 で守っていても、`/api/ecus/12/comments` から「なぜ未対応か」というやり取り（弱点の説明そのもの）が他社に読める。回答の親の番号に他社のコメントの番号を入れて、応答の違いから存在を調べることもできる
+- **外すと落ちるテスト**：`backend/tests/test_permissions.py` の `test_other_company_data_is_404_on_every_route_with_ids` と `backend/tests/test_api_comments.py` の `test_other_company_cannot_reach_comments`・`test_bad_body_from_other_company_is_404_not_422` など（計19件）。回答の親を版で絞らないと `test_foreign_parent_looks_the_same_as_missing` など（計4件）
+- **車載ソフト開発に例えると**：故障コードの読み出しを守っても、凍結フレーム（付随するデータ）の読み出しが素通しなら同じこと
+- **ISO/SAE 21434・TARA**：同じ資産への別の経路をふさぐ（攻撃経路の分析）
+
+#### 6. 役割に加えて、会社の種類も確かめる（新しく決めた判断。SC3-34）
+
+- **判断**：サプライヤ用・メーカー用の API は、役割（入力者など）と会社の種類（supplier・oem）の両方が合う人だけを通す
+- **実際のコード**：`backend/app/deps.py:81`
+- **採らなかったら何が起きるか**：役割と会社の組み合わせは DB の制約で守っていない。登録の誤りで、サプライヤの会社に「確認者」ができると、その人に全社のマトリクスが見える
+- **外すと落ちるテスト**：`backend/tests/test_permissions.py` の `test_role_and_company_type_must_match`（18件）
+- **車載ソフト開発に例えると**：権限のレベルだけでなく、証明書の発行元（どの会社の道具か）も確かめる
+
+#### 7. 確認・質問は「見ていた版の番号」を一緒に送らせる（新しく決めた判断。SC3-15）
+
+- **判断**：メーカーの確認完了・修正依頼・質問に版の番号を必須にし、最新の承認済みの版と違えば 409
+- **実際のコード**：`backend/app/api/matrix.py:131`（`if body.version < current.version:`）、`backend/app/api/comments.py:111`
+- **採らなかったら何が起きるか**：確認者が版1を読んでいる間に版2が承認されると、押した「確認完了」が、一度も見ていない版2に付く。メーカーは見ていない内容を認めたことになる
+- **外すと落ちるテスト**：`backend/tests/test_api_review.py::test_review_of_older_version_than_latest_approved_is_409`（2件）、`backend/tests/test_api_comments.py` の `test_question_about_version_not_seen_is_409`
+- **車載ソフト開発に例えると**：書き換えの指示に、対象のソフトの版番号を入れさせ、今の版と違えば断る
+
+#### 8. 既読は「画面で見た番号まで」にする（新しく決めた判断。SC3-15）
+
+- **判断**：「全部既読」ではなく、画面に出した一番大きい番号を送り、そこまでを自分だけ既読にする
+- **実際のコード**：`backend/app/api/comments.py:193`（`Comment.id <= body.up_to_id`）
+- **採らなかったら何が起きるか**：画面を開いた直後に届いた質問が、見ないうちに既読になり、回答されないまま残る
+- **外すと落ちるテスト**：`backend/tests/test_api_comments.py` の `test_comment_after_seen_one_stays_unread`
+- **車載ソフト開発に例えると**：受信した連番までだけを確認応答する
+
+#### 9. コメントなどの番号が全社で通しなことは、受け入れる（新しく決めた判断。SC3-15）
+
+- **判断**：コメント・版・ECU の番号は、会社ごとではなく全体で1つの連番のままにする。security-reviewer の指摘（2026-11-29）に対して、オーナーが PR の仕分けで受け入れた
+- **実際のコード**：`backend/app/models.py:260`（`id: Mapped[int] = mapped_column(BigInteger, primary_key=True)`）
+- **受け入れると何が起きるか**：A 社の人が、自社のコメントの番号の飛び（例：501 の次が 540）を見ると、その間に全体で 40 件ほど投稿があったと推測できる。**分かるのはおおよその件数だけ**で、どの会社か・中身・宛先は分からない
+- **受け入れる理由**：番号を知っていても、他社のものは判断1・2・5で 404 か 422 になり、読めない。番号を隠すには、推測できない番号（UUID など）にテーブルと URL を作り替える必要がある。件数の推測で失うものに対して大きい
+- **外すと落ちるテスト**：なし（受け入れた性質なので、守る対象ではない）
+- **見直すとき**：会社の外に公開する、または件数そのものが秘密になったとき
+- **ISO/SAE 21434・TARA**：リスクの保有（受容）。影響が小さく、実現しても次の攻撃に使えないため
+
+#### 10. 本文の知らない欄は断る（新しく決めた判断。SC3-13）
+
+- **判断**：API が知らない欄（`company_id`・`submitted_by` など）が本文にあれば 422
+- **実際のコード**：`backend/app/schemas.py` の `ConfigDict(extra="forbid")`
+- **採らなかったら何が起きるか**：今は余計な欄を使う処理がないので、すぐには破られない。ただし、あとで欄を足したときに、本文から会社や申請者を書き換えられる穴（一括代入）に気づけない
+- **外すと落ちるテスト**：`backend/tests/test_permissions.py` の `test_extra_fields_in_draft_body_are_422_and_change_nothing`・`test_extra_fields_in_other_write_bodies_are_422`（全部の本文で許すと7件）
+- **車載ソフト開発に例えると**：長さや項目の合わない診断要求は、読める部分だけ処理せず、要求ごと断る
+
+#### 11. 画面のテストの見本は、API の実際の応答から作る（新しく決めた判断。SC3-30）
+
+- **判断**：API のテストが実際の応答を `frontend/src/fixtures/` に書き出し、画面のテストはそれを見本に使う。見本と応答が違えば API のテストが落ち、書き直すと画面のテストか型の検査が落ちる
+- **実際のコード**：`backend/tests/test_fixtures_export.py` の `check` と、`frontend/src/like.ts`（実際の応答にない欄を重ねようとしたら落とす）
+- **採らなかったら何が起きるか**：実際に起きた（SC3-10）。見本は「版がなくても全項目が返る」形、API は空の一覧を返していて、最初の下書きを画面から作れない不具合を、テストが見逃した
+- **外すと落ちるテスト**：`backend/tests/test_fixtures_export.py::test_fixture_is_the_real_response`、`frontend/src/fixtures.test.tsx`「実際の応答にない欄を重ねようとしたら落とす」など（[PR #59](https://github.com/Hayato-F110/ecu-sec-3tier/pull/59) の表。画面16通り・API 8通り）
+- **守れていないこと**：ログインと書き込みの応答の見本は手書きのまま
+- **車載ソフト開発に例えると**：手で作った模擬信号ではなく、実車の通信ログを試験の入力にする
+- **ISO/SAE 21434**：検証の証拠の確からしさ（試験環境が実物と合っていること）
+
+#### 12. 期限切れの前の入力は、メモリーにだけ、同じ人・同じ ECU・同じ版のときだけ戻す（新しく決めた判断。SC3-38）
+
+- **判断**：ログインの期限が切れたとき、自分が変えた行だけを画面の部品の状態に預かり、戻すのは1回だけ
+- **実際のコード**：`frontend/src/AssessmentForm.tsx:61`（サーバーの行に、預かった入力を重ねる）
+- **採らなかったら何が起きるか**：預からなければ、入力した内容が期限切れのたびに消える。逆に、ブラウザの保存場所に置いたり、人を確かめずに戻したりすると、共用の PC で次の人（他社かもしれない）に前の人の入力が見える
+- **外すと落ちるテスト**：`frontend/src/App.test.tsx`「別の人でログインすると、前の人の入力は画面にも保存の要求にも出ない（その後に前の人が戻っても）」「トークンをブラウザの保存場所・Cookie・URL・履歴に書かない」（外す確かめは [PR #42](https://github.com/Hayato-F110/ecu-sec-3tier/pull/42) のとき）
+- **車載ソフト開発に例えると**：セッションが切れたら、途中の書き込みのデータを不揮発メモリに残さず、同じテスタが再認証したときだけ続ける
