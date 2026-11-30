@@ -1,34 +1,30 @@
 # 引き継ぎ
 
-最終更新：2026-11-29 18:30（`/end-day` 済み。5時間の使用量 95% のため、SC3-30 の途中で止めた）
-
-## SC3-30 の作業中のこと（最初に読む）
-
-- ブランチ `feature/SC3-30-api-fixtures`（リモートにもある。赤の版 `eb81b42`）、作業場所 `.claude/worktrees/api-fixtures`。設計は (b)：API のテストが実際の応答を `frontend/src/fixtures/` に書き出し、画面のテストの見本に使う（11/29 にオーナーが決めた）
-- `/code-review` は1回済み（上限。テストと見本だけの変更）。指摘10件のうち9件を直し、1件（見本の種類）は一部だけ直す。ログインと書き込みの応答の見本は残るリスクに書く
-- 完了条件は `789c22d` で確かめた（`tmp/done30.log`）：版のない ECU の entries を空にすると API 1件、見本を書き直すと画面1件が落ちる。戻すと API 733件・画面107件
-- レビューの前の版 `7edd478` で API 744件・ruff が通過（`tmp/final30.log`）。レビューの直しのあとの版では、まだ流していない（下の3）
-- 次にやること：
-  1. 済み：赤の版 `eb81b42` で見本のテストを流すと12件が落ち、書き出したあとは19件通過（`tmp/export30.log`）。元の場所は変更なしで main に戻った。**書き出した見本11個は、作業場所 `.claude/worktrees/api-fixtures` の `frontend/src/fixtures/` にあり、まだコミットしていない**（画面の検査の前のため。消さない）
-  2. 作業場所の `frontend` で `npm test`・`npm run lint`・`npm run build`。通ったらコミット（`&&` でつなぎ、落ちたらコミットしない）
-  3. `bash tmp/final30.sh <版>` で API の全部のテスト。レビューの指摘の変え方（API の欄の名前を変える、欄を消す、`UPDATE_FIXTURES` の条件を外す、見出しの並びを変える）で落ちることを1つずつ確かめる
-  4. PR を出す（説明は PR #55 の形。NG の版：`f3fcbeb`・`9d80b21`・`eb81b42`。直しの証拠の表）。最後のレビューのあとに直したので、**マージはオーナーが決める**
+最終更新：2026-11-30 17:08
 
 ## いまの状態
 
-- スプリント3（11/26〜11/30 23:00）。残りは SC3-30 だけ（期限 11/30）
-- 11/29 に完了：SC3-15（[PR #49](https://github.com/Hayato-F110/ecu-sec-3tier/pull/49)・[#51](https://github.com/Hayato-F110/ecu-sec-3tier/pull/51)・[#55](https://github.com/Hayato-F110/ecu-sec-3tier/pull/55)。ブラウザの6つの確かめはオーナーが実施し、全部期待どおり）、SC3-60（[#53](https://github.com/Hayato-F110/ecu-sec-3tier/pull/53)。Hook `no-idle-stop` が止まること・通ることを確かめた）
-- 11/29 のほかのマージ：[#48](https://github.com/Hayato-F110/ecu-sec-3tier/pull/48)・[#50](https://github.com/Hayato-F110/ecu-sec-3tier/pull/50)・[#52](https://github.com/Hayato-F110/ecu-sec-3tier/pull/52)（テストの実施の記録の決まり）・[#54](https://github.com/Hayato-F110/ecu-sec-3tier/pull/54)（`/start-day` で課題の説明とリンクも読む。次の `/start-day` で動作を確かめる）
-- 作った課題：SC3-61（スプリント4）、SC3-62・63（スプリント5。一緒に進める。SC3-62 は2ポイントで足りるか見直す）。SC3-56・57・58 はスプリント4、SC3-59 はスプリント6
+- スプリント3（11/26〜11/30 23:00）の14件・28ポイントがすべて完了。作業中のコードのブランチはない
+- 11/30 に完了：SC3-30（[PR #59](https://github.com/Hayato-F110/ecu-sec-3tier/pull/59)）。main の `backend/`・`frontend/` は、テストした版 `7071d09` と同じ中身（API 752件・画面161件）
+- 設計判断（スプリント3、12件）は `docs/design-decisions.md`、ふりかえりは `docs/retro/sprint-3.md`
 
 ## 次にやること
 
-1. 上の SC3-30
-2. 11/30（スプリントの最終日）：`/design-decisions`（コメントの番号が全社で通しなことを受け入れる理由を含む）・`/retro`・スプリント4の絞り込みの案（44ポイント＋SC3-61 の1。スプリント3は27）
+1. スプリント3の完了とスプリント4の開始は、オーナーが Jira の画面で行う
+2. スプリント4の最初は SC3-16（Day 10。ユーザー管理・マスタ管理・監査ログ。期限 12/1）。`/story` の設計案から。パスワードのポリシーは SC3-16 の説明にある。SC3-36（ログインの回数の制限）は SC3-16 と同じ画面・API に関わるので、順番を設計案で決める
+3. SC3-27（API 用の DB ユーザーを分ける）は、RDS（SC3-18）の前に終える
+4. SC3-57（前の版のコメント）は、SC3-17（版の差分）と一緒に作る。SC3-58 は CI（SC3-17）と同時に始める
 
 ## オーナーにお願いすること
 
-- SC3-30 の PR のマージの判断（PR を出してから聞く）
+- スプリント4の絞り込みの判断（`docs/retro/sprint-3.md` の「決めてほしいこと」）
+- スプリント3を完了し、スプリント4を開始する（Jira の画面）
+
+## 申し送り
+
+- `frontend/src/api.ts` の先頭の注記（「Day 7 以降に自動生成を見直す」）は古い。SC3-30 で別の方法に決めた。SC3-47 で直す
+- 承認・差し戻し・確認のロックは、外しても落ちるテストがない（SC3-55）
+- 残るリスク（SC3-30）：ログインと書き込みの応答の見本は手書き、マトリクスの見本の未読は0件
 
 ## つまずき防止のメモ
 
@@ -48,3 +44,5 @@
 - FastAPI 0.165 の API の一覧は `tests/test_auth.py` の `api_routes` でたどる
 - 作業時間：前回の `/end-day` のコミットの時刻から `node tmp/worktime-since.mjs <時刻> < /dev/null`
 - Starlette の公式サイトが引けないときは `backend/.venv/Lib/site-packages/starlette/` のソースで確かめる
+- 前の会話で `/code-review` を済ませた PR は、Hook `review-before-pr` が止める（SC3-48）。レビューした会話の中で PR まで出す。出せなければ、オーナーに `gh pr create` を頼む（PR #33・#59）
+- 判断を外す確かめ（`tmp/mut-sprint3.mjs`）のように元の場所のコードを書き換える処理の間は、元の場所で git の切り替えをしない
