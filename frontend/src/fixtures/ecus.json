@@ -1,0 +1,92 @@
+[
+  {
+    "id": 201,
+    "name": "ゲートウェイ",
+    "part_no": "DMY-A001",
+    "vehicle_model": "架空車 Alpha",
+    "latest_version": 1,
+    "latest_status": "approved",
+    "review_status": "unreviewed",
+    "unread_count": 0
+  },
+  {
+    "id": 202,
+    "name": "ボディ制御",
+    "part_no": "DMY-A002",
+    "vehicle_model": "架空車 Beta",
+    "latest_version": 2,
+    "latest_status": "pending",
+    "review_status": "confirmed",
+    "unread_count": 2
+  },
+  {
+    "id": 203,
+    "name": "パワートレイン制御",
+    "part_no": "DMY-A003",
+    "vehicle_model": "架空車 Gamma",
+    "latest_version": 2,
+    "latest_status": "rejected",
+    "review_status": "change_requested",
+    "unread_count": 0
+  },
+  {
+    "id": 204,
+    "name": "ブレーキ制御",
+    "part_no": "DMY-A004",
+    "vehicle_model": "架空車 Alpha",
+    "latest_version": 1,
+    "latest_status": "draft",
+    "review_status": null,
+    "unread_count": 0
+  },
+  {
+    "id": 205,
+    "name": "ステアリング制御",
+    "part_no": "DMY-A005",
+    "vehicle_model": "架空車 Beta",
+    "latest_version": 1,
+    "latest_status": "approved",
+    "review_status": "unreviewed",
+    "unread_count": 0
+  },
+  {
+    "id": 206,
+    "name": "メーター",
+    "part_no": "DMY-A006",
+    "vehicle_model": "架空車 Gamma",
+    "latest_version": 2,
+    "latest_status": "pending",
+    "review_status": "confirmed",
+    "unread_count": 2
+  },
+  {
+    "id": 207,
+    "name": "車載情報機器",
+    "part_no": "DMY-A007",
+    "vehicle_model": "架空車 Alpha",
+    "latest_version": 2,
+    "latest_status": "rejected",
+    "review_status": "change_requested",
+    "unread_count": 0
+  },
+  {
+    "id": 208,
+    "name": "テレマティクス",
+    "part_no": "DMY-A008",
+    "vehicle_model": "架空車 Beta",
+    "latest_version": 1,
+    "latest_status": "draft",
+    "review_status": null,
+    "unread_count": 0
+  },
+  {
+    "id": 209,
+    "name": "新しい ECU",
+    "part_no": "DMY-A999",
+    "vehicle_model": "架空セダン",
+    "latest_version": null,
+    "latest_status": null,
+    "review_status": null,
+    "unread_count": 0
+  }
+]

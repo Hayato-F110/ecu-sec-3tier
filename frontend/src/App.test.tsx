@@ -3,14 +3,20 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App, AssessmentPage, OemCommentsPage } from "./App";
+import type { CommentsView, MatrixView } from "./api";
 import { AssessmentForm } from "./AssessmentForm";
+import commentsNoneJson from "./fixtures/comments-none.json";
+import matrixJson from "./fixtures/matrix.json";
+import { like } from "./like";
 
 // docs/test-plans/SC3-11.md の #17、SC3-12.md の #14・#16・#17・#18
 
-const MATRIX = {
+// 応答の形は、API の実際の応答（SC3-30）から取る
+const realMatrix = matrixJson as MatrixView;
+const MATRIX: MatrixView = {
   items: [{ id: 1, code: "SB", title: "セキュアブート" }],
   rows: [
-    {
+    like(realMatrix.rows[0]!, {
       ecu_id: 1,
       supplier_id: 100,
       supplier_name: "架空電装 A 社",
@@ -21,9 +27,10 @@ const MATRIX = {
       review_status: "unreviewed",
       unread_count: 0,
       cells: [{ item_id: 1, status: "done" }],
-    },
+    }),
   ],
 };
+const NO_COMMENTS = commentsNoneJson as CommentsView;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
@@ -46,8 +53,7 @@ const stubApi = (
       });
     }
     // 入力の画面が一緒に読むコメント（このファイルのテストでは、コメントなしにする）
-    if (url.endsWith("/comments"))
-      return json({ version: null, items: [], threads: [] });
+    if (url.endsWith("/comments")) return json(NO_COMMENTS);
     return route(url, init);
   });
   vi.stubGlobal("fetch", fetchMock);

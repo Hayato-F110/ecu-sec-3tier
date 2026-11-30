@@ -1,0 +1,91 @@
+{
+  "assessment": {
+    "id": 401,
+    "version": 2,
+    "status": "rejected",
+    "reject_reason": "（ダミー）根拠の説明が足りないため差し戻します"
+  },
+  "entries": [
+    {
+      "item_id": 101,
+      "code": "SECURE_BOOT",
+      "title": "セキュアブート",
+      "status": "not_applicable",
+      "evidence": "（ダミー）セキュアブートの対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 102,
+      "code": "SECOC",
+      "title": "メッセージ認証（SecOC）",
+      "status": "done",
+      "evidence": "（ダミー）メッセージ認証（SecOC）の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 103,
+      "code": "DEBUG_PORT",
+      "title": "デバッグポートの無効化",
+      "status": "done",
+      "evidence": "（ダミー）デバッグポートの無効化の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 104,
+      "code": "KEY_MGMT",
+      "title": "鍵管理",
+      "status": "in_progress",
+      "evidence": "（ダミー）鍵管理の対応状況の説明",
+      "planned_date": "2027-04-19"
+    },
+    {
+      "item_id": 105,
+      "code": "UPDATE_SIG",
+      "title": "更新ソフトの署名検証",
+      "status": "done",
+      "evidence": "（ダミー）更新ソフトの署名検証の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 106,
+      "code": "VULN_MON",
+      "title": "脆弱性の監視",
+      "status": "in_progress",
+      "evidence": "（ダミー）脆弱性の監視の対応状況の説明",
+      "planned_date": "2027-05-30"
+    },
+    {
+      "item_id": 107,
+      "code": "DIAG_AUTH",
+      "title": "診断アクセスの認証",
+      "status": "not_done",
+      "evidence": "（ダミー）診断アクセスの認証の対応状況の説明",
+      "planned_date": "2027-05-08"
+    },
+    {
+      "item_id": 108,
+      "code": "IDS",
+      "title": "侵入検知",
+      "status": "done",
+      "evidence": "（ダミー）侵入検知の対応状況の説明",
+      "planned_date": null
+    },
+    {
+      "item_id": 109,
+      "code": "SEC_LOG",
+      "title": "セキュリティログ",
+      "status": "in_progress",
+      "evidence": "（ダミー）セキュリティログの対応状況の説明",
+      "planned_date": "2027-05-10"
+    },
+    {
+      "item_id": 110,
+      "code": "CRYPTO",
+      "title": "暗号の実装",
+      "status": "not_done",
+      "evidence": "（ダミー）暗号の実装の対応状況の説明",
+      "planned_date": "2027-05-06"
+    }
+  ],
+  "can_review": false
+}

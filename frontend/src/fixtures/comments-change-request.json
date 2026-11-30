@@ -1,0 +1,69 @@
+{
+  "ecu_name": "パワートレイン制御",
+  "part_no": "DMY-A003",
+  "version": 1,
+  "items": [
+    {
+      "id": 101,
+      "code": "SECURE_BOOT",
+      "title": "セキュアブート"
+    },
+    {
+      "id": 102,
+      "code": "SECOC",
+      "title": "メッセージ認証（SecOC）"
+    },
+    {
+      "id": 103,
+      "code": "DEBUG_PORT",
+      "title": "デバッグポートの無効化"
+    },
+    {
+      "id": 104,
+      "code": "KEY_MGMT",
+      "title": "鍵管理"
+    },
+    {
+      "id": 105,
+      "code": "UPDATE_SIG",
+      "title": "更新ソフトの署名検証"
+    },
+    {
+      "id": 106,
+      "code": "VULN_MON",
+      "title": "脆弱性の監視"
+    },
+    {
+      "id": 107,
+      "code": "DIAG_AUTH",
+      "title": "診断アクセスの認証"
+    },
+    {
+      "id": 108,
+      "code": "IDS",
+      "title": "侵入検知"
+    },
+    {
+      "id": 109,
+      "code": "SEC_LOG",
+      "title": "セキュリティログ"
+    },
+    {
+      "id": 110,
+      "code": "CRYPTO",
+      "title": "暗号の実装"
+    }
+  ],
+  "threads": [
+    {
+      "id": 501,
+      "kind": "change_request",
+      "item_id": 102,
+      "body": "（ダミー）メッセージ認証（SecOC）の対応予定日を見直してください",
+      "company_name": "架空自動車 株式会社",
+      "created_at": "2026-11-01T08:01:00Z",
+      "unread": true,
+      "answers": []
+    }
+  ]
+}

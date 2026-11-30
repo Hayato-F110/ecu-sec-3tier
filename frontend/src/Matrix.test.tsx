@@ -3,32 +3,38 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MatrixView } from "./api";
+import matrixJson from "./fixtures/matrix.json";
+import { like } from "./like";
 import { Matrix } from "./Matrix";
 
-// docs/test-plans/SC3-11.md の #12〜#16。応答の形は backend/app/schemas.py の MatrixView
+// docs/test-plans/SC3-11.md の #12〜#16。応答の形は、API の実際の応答（SC3-30）から取る
+const real = matrixJson as MatrixView;
 const ITEMS = [
-  { id: 11, code: "SB", title: "セキュアブート" },
-  { id: 12, code: "SECOC", title: "メッセージ認証" },
+  like(real.items[0]!, { id: 11, code: "SB", title: "セキュアブート" }),
+  like(real.items[1]!, { id: 12, code: "SECOC", title: "メッセージ認証" }),
 ];
 
 const row = (
   over: Partial<MatrixView["rows"][number]>,
-): MatrixView["rows"][number] => ({
-  ecu_id: 1,
-  supplier_id: 100,
-  supplier_name: "架空電装 A 社",
-  ecu_name: "ゲートウェイ ECU",
-  part_no: "DMY-A001",
-  vehicle_model: "架空セダン",
-  version: 1,
-  review_status: "unreviewed",
-  unread_count: 0,
-  cells: [
-    { item_id: 11, status: "done" },
-    { item_id: 12, status: "in_progress" },
-  ],
-  ...over,
-});
+): MatrixView["rows"][number] =>
+  like(
+    like(real.rows[0]!, {
+      ecu_id: 1,
+      supplier_id: 100,
+      supplier_name: "架空電装 A 社",
+      ecu_name: "ゲートウェイ ECU",
+      part_no: "DMY-A001",
+      vehicle_model: "架空セダン",
+      version: 1,
+      review_status: "unreviewed",
+      unread_count: 0,
+      cells: [
+        { item_id: 11, status: "done" },
+        { item_id: 12, status: "in_progress" },
+      ],
+    }),
+    over,
+  );
 
 const SAMPLE: MatrixView = {
   items: ITEMS,

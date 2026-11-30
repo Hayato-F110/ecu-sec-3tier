@@ -4,37 +4,40 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AssessmentForm } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
+import assessmentDraft from "./fixtures/assessment-draft.json";
+import { like } from "./like";
 
-const view = (overrides: Partial<AssessmentView> = {}): AssessmentView => ({
-  assessment: { id: 7, version: 2, status: "draft" },
+// 応答の形は、API の実際の応答（SC3-30）から取る。このテストで見る値だけを上書きする
+const real = assessmentDraft as AssessmentView;
+const entry = (
+  index: number,
+  overrides: Partial<AssessmentView["entries"][number]>,
+): AssessmentView["entries"][number] => like(real.entries[index]!, overrides);
+
+const base: AssessmentView = {
+  ...real,
+  assessment: like(real.assessment!, { id: 7, version: 2 }),
   entries: [
-    {
-      item_id: 1,
-      code: "SB",
-      title: "セキュアブート",
+    entry(0, {
       status: "done",
       evidence: "ROM の公開鍵で署名を検証",
       planned_date: null,
-    },
-    {
-      item_id: 2,
-      code: "SECOC",
+    }),
+    entry(1, {
       title: "メッセージ認証",
       status: null,
       evidence: null,
       planned_date: null,
-    },
-    {
-      item_id: 3,
-      code: "DBG",
-      title: "デバッグポートの無効化",
+    }),
+    entry(2, {
       status: "in_progress",
       evidence: "量産で無効化",
       planned_date: "2027-01-10",
-    },
+    }),
   ],
-  ...overrides,
-});
+};
+const view = (overrides: Partial<AssessmentView> = {}): AssessmentView =>
+  like(base, overrides);
 
 type Reply = { status: number; body: unknown };
 /** 呼ばれた順に応答を返す fetch（1回目は取得、2回目は保存） */
@@ -115,7 +118,10 @@ describe("対策状況の入力", () => {
     const body = sentBody(fetchMock, 1) as {
       entries: { item_id: number; planned_date: unknown }[];
     };
-    expect(body.entries.find((e) => e.item_id === 3)?.planned_date).toBeNull();
+    const changed = body.entries.find(
+      (e) => e.item_id === base.entries[2]!.item_id,
+    );
+    expect(changed?.planned_date).toBeNull();
   });
 
   it("保存で PUT /api/ecus/12/draft に、状態を選んだ項目だけを API の形で送る", async () => {
@@ -139,13 +145,13 @@ describe("対策状況の入力", () => {
     expect(sentBody(fetchMock, 1)).toEqual({
       entries: [
         {
-          item_id: 1,
+          item_id: base.entries[0]!.item_id,
           status: "done",
           evidence: "公開鍵は OTP に保存",
           planned_date: null,
         },
         {
-          item_id: 3,
+          item_id: base.entries[2]!.item_id,
           status: "in_progress",
           evidence: "量産で無効化",
           planned_date: "2027-01-10",
