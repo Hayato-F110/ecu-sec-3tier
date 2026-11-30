@@ -9,7 +9,7 @@ disable-model-invocation: true
 1. `date` で日付と時刻を確かめる。日付は 0 時で区切らず、`/end-day` を実行するまでを同じ日として扱う
 2. 今日の作業を把握する：前回の devlog を最後に変えたコミット（`git log -1 --format=%H -- docs/devlog`）から先の `git log --oneline`、`gh pr list --state all --limit 20`、`git status`、この会話の内容
 3. **AWS を使った日なら**、`/aws-session 終了` の手順が済んでいるか確かめる（`terraform destroy` の結果、残っているリソースがないこと、その日の使用量）。済んでいなければ、ここで先に行う
-4. `docs/devlog/YYYY-MM-DD.md` に追記する（なければ作る）
+4. `docs/devlog/YYYY-MM-DD.md` に追記する（なければ作る。`/start-day` が書いた「Claude Code の新機能メモ」の節は残す）
    - **やったこと**：Day 番号、課題キー・PR 番号・検証の結果（テストの件数、画面・API で確かめたこと）を事実で
    - **実際の作業時間**：オーナーに聞かず、Claude の会話の記録（`~/.claude/projects/<このプロジェクト>/*.jsonl` の timestamp）から求める。その日の最初と最後の時刻と、30分を超える空白を除いた合計を書く（2026-11-22 にオーナーが決めた。見積もりの見直しの材料）。時間は「4時間44分」「55分」の形で書き、「4.69 時間」のような小数にしない（2026-11-25 にオーナーが決めた）
    - **失敗**：何が起き、実際の値・ログで何が分かり、どう直したか
