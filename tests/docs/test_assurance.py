@@ -15,9 +15,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = sorted((ROOT / "docs" / "assurance").glob("*.md"))
 TESTS = ROOT / "backend" / "tests"
 
-LINK = re.compile(r"\]\(([^)\s]+)\)")
-TEST_NAME = re.compile(r"`(?:(test_\w+)\.py::)?(test_\w+)`")
-# 64文字（ファイルの SHA-256）は別物なので、40文字まで
+LINK = re.compile(r"\]\(([^)]*)\)")
+# 書いてよい形は「test_x.py::test_y」と「test_y」だけ。ほかの形（フォルダ・[場合] つきなど）は落とす
+TEST_NAME = re.compile(r"(?:(test_\w+)\.py::)?(test_\w+)")
+CODE = re.compile(r"`([^`\n]+)`")
+# 64文字（ファイルの SHA-256）は別物なので、40文字まで。短い数字だけの値（実行の番号・日付）は見ない
 HASH = re.compile(r"`([0-9a-f]{7,40})`")
 PINNED = re.compile(
     r"\| コミット \| `([0-9a-f]{40})`.*\n\| `backend` のハッシュ \| `([0-9a-f]{40})`"
@@ -36,7 +38,7 @@ def git(*args: str) -> str:
 
 
 def broken_links(doc: Path, text: str) -> list[str]:
-    """外の URL（http）と同じ文書の中（#）は見ない"""
+    """http と # は見ない。題名つき・<> の形は、その名前のファイルがないので落ちる"""
     return [
         target
         for target in LINK.findall(text)
@@ -58,17 +60,47 @@ def functions() -> dict[str, set[str]]:
 
 
 def missing_tests(text: str, known: dict[str, set[str]]) -> list[str]:
+    """ないテストの名前と、読めない形で書いたテストの名前"""
     everywhere = set().union(*known.values())
-    return [
-        f"{module}::{name}" if module else name
-        for module, name in TEST_NAME.findall(text)
-        if name not in (known.get(module, set()) if module else everywhere)
-    ]
+    missing = []
+    for code in CODE.findall(text):
+        if "test_" not in code:
+            continue
+        found = TEST_NAME.fullmatch(code)
+        if found is None:
+            missing.append(code)
+            continue
+        module, name = found.groups()
+        if name not in (known.get(module, set()) if module else everywhere):
+            missing.append(code)
+    return missing
+
+
+def rows_without_test(text: str) -> list[str]:
+    """「要求とテスト」の表の、テストの名前のない行"""
+    section = text.split("\n## 要求とテスト\n")[1].split("\n## ")[0]
+    rows = [line for line in section.splitlines() if line.startswith("| R")]
+    if not rows:
+        return ["表に行がない"]
+    return [r for r in rows if not any(TEST_NAME.fullmatch(c) for c in CODE.findall(r))]
 
 
 def missing_objects(text: str) -> list[str]:
-    """Git にない番号（コミット・フォルダのハッシュ）"""
-    return [h for h in HASH.findall(text) if not git("cat-file", "-t", h)]
+    """この版の履歴にないコミット。履歴の外（マージしていないブランチ・作り直す前のコミット）も落とす。
+    「実施」のフォルダのハッシュは、コミットとの組を別に確かめる"""
+    trees = {tree for _, tree in PINNED.findall(text)}
+    hashes = [h for h in HASH.findall(text) if len(h) == 40 or not h.isdigit()]
+    return [h for h in hashes if h not in trees and not in_history(h)]
+
+
+def in_history(commit: str) -> bool:
+    done = subprocess.run(  # noqa: S603
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"],  # noqa: S607
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
 
 
 def test_there_are_documents() -> None:
@@ -115,6 +147,11 @@ def test_claim_has_every_section(doc: Path) -> None:
 
 
 @pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
+def test_every_requirement_row_names_a_test(doc: Path) -> None:
+    assert rows_without_test(doc.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
 def test_folder_hash_belongs_to_commit(doc: Path) -> None:
     """「実施」のコミットとフォルダのハッシュが、組になっている"""
     pairs = PINNED.findall(doc.read_text(encoding="utf-8"))
@@ -130,17 +167,46 @@ def test_detects_broken_link() -> None:
     doc = DOCS[0]
     text = "[a](no-such.md) [b](https://example.com/x) [c](#x) [d](README.md#枠)"
     assert broken_links(doc, text) == ["no-such.md"]
+    text = '[a](no-such.md "題") [b](<no-such.md>)'
+    assert broken_links(doc, text) == ['no-such.md "題"', "<no-such.md>"]
 
 
 def test_detects_missing_test() -> None:
     known = {"test_a": {"test_one"}, "test_b": {"test_two"}}
     text = "`test_a.py::test_one` `test_b.py::test_one` `test_two` `test_three`"
-    assert missing_tests(text, known) == ["test_b::test_one", "test_three"]
+    assert missing_tests(text, known) == ["test_b.py::test_one", "test_three"]
+
+
+@pytest.mark.parametrize(
+    "code", ["backend/tests/test_a.py::test_one", "test_a.py", "test_one[x]", "test_one "]
+)
+def test_detects_unreadable_test_name(code: str) -> None:
+    assert missing_tests(f"`{code}`", {"test_a": {"test_one"}}) == [code]
+
+
+def test_detects_row_without_test() -> None:
+    head = "\n## 要求とテスト\n\n| 要求 | テスト |\n| --- | --- |\n"
+    assert rows_without_test(head + "| R1 | `test_a` |\n| R2 | なし |\n") == ["| R2 | なし |"]
+    assert rows_without_test(head) == ["表に行がない"]
 
 
 def test_detects_missing_commit() -> None:
     head = git("rev-parse", "HEAD")
-    assert missing_objects(f"`{head}` `{head[:8]}` `{'0' * 40}`") == ["0" * 40]
+    assert missing_objects(f"`{head}` `{'0' * 40}`") == ["0" * 40]
+
+
+def test_detects_object_outside_history() -> None:
+    """Git の置き場にあっても、この版の履歴のコミットでなければ落とす"""
+    tree = git("rev-parse", "HEAD:backend")
+    # どのブランチにもないコミット（名前は CI のサーバーにないので、ここで渡す）
+    who = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+    alone = git(*who, "commit-tree", tree, "-m", "x")
+    assert len(alone) == 40
+    assert missing_objects(f"`{tree}` `{alone}`") == [tree, alone]
+
+
+def test_ignores_run_number_and_date() -> None:
+    assert missing_objects("`46608656086` `20261201`") == []
 
 
 def test_ignores_file_digest() -> None:
