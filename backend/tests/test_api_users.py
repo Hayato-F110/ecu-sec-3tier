@@ -827,9 +827,10 @@ def test_editor_turned_approver_cannot_review_own_work(api: Api, action: str, pa
     res = api.post(f"{url}/{action}", body, A_EDITOR)
     assert res.status_code == 403, res.text
     assert snapshot(api.session) == before
-    assert api.get(f"{url}/assessment", A_EDITOR).json()["can_review"] is False
+    for email, expected in ((A_EDITOR, False), (A_APPROVER, True)):
+        res = api.get(f"{url}/assessment", email).json()
+        assert (res["can_approve"], res["can_reject"]) == (expected, expected)
     # 保存していない承認者は承認できる
-    assert api.get(f"{url}/assessment", A_APPROVER).json()["can_review"] is True
     assert api.post(f"{url}/{action}", body, A_APPROVER).status_code == 200
 
 

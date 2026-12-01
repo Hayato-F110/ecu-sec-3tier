@@ -45,8 +45,9 @@ export type AssessmentView = {
     reject_reason?: string | null;
   } | null;
   entries: EntryOut[];
-  /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API（SC3-14 の決めたこと5） */
-  can_review?: boolean;
+  /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API（SC3-14 の決めたこと5、SC3-53） */
+  can_approve?: boolean;
+  can_reject?: boolean;
 };
 
 export type ReviewStatus = "unreviewed" | "confirmed" | "change_requested";

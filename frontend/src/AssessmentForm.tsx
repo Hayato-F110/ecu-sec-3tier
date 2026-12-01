@@ -314,10 +314,11 @@ export const AssessmentForm = ({
   const busy = saving || acting;
   const status = view.assessment?.status;
   const canSubmit = role === "editor" && status === "draft";
-  const canReview = role === "approver" && view.can_review === true;
-  // 承認者で承認待ちなのに、API が承認できないと言う（自分の申請か、未入力の項目がある）
+  const canApprove = role === "approver" && view.can_approve === true;
+  const canReject = role === "approver" && view.can_reject === true;
+  // 承認者で承認待ちなのに、API が差し戻しもできないと言う（自分が申請・保存した版）
   const cannotReview =
-    role === "approver" && status === "pending" && view.can_review !== true;
+    role === "approver" && status === "pending" && !canReject;
 
   return (
     <form onSubmit={onSubmit}>
@@ -414,15 +415,19 @@ export const AssessmentForm = ({
           保存していない入力があります。先に下書きを保存してください
         </p>
       )}
-      {canReview && (
+      {canReject && (
         <div>
-          <button
-            type="button"
-            onClick={() => actOnSaved(() => approveAssessment(token, ecuId))}
-            disabled={busy}
-          >
-            承認
-          </button>
+          {canApprove ? (
+            <button
+              type="button"
+              onClick={() => actOnSaved(() => approveAssessment(token, ecuId))}
+              disabled={busy}
+            >
+              承認
+            </button>
+          ) : (
+            <p>対策項目が増えたので承認できません。差し戻してください</p>
+          )}
           <label>
             差し戻しの理由
             <textarea
@@ -445,7 +450,7 @@ export const AssessmentForm = ({
         </div>
       )}
       {cannotReview && (
-        <p>未入力の項目があるか、自分の申請のため、この版は承認できません</p>
+        <p>自分が申請・保存した版のため、承認・差し戻しできません</p>
       )}
       {actionError !== null && actionError.target === target && (
         <ErrorMessage error={actionError.error} />

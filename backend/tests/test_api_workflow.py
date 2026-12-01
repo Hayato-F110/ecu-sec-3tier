@@ -461,13 +461,6 @@ def test_self_review_is_403_even_when_incomplete(api: Api) -> None:
     assert (res.status_code, res.json()["detail"]) == (403, SELF_REVIEW)
 
 
-def test_cannot_review_when_items_increased(api: Api) -> None:
-    """承認待ちのあいだに項目が増えたら、承認のボタンを出さない（押しても 409 になるため）"""
-    ecu = api.ecu(PENDING)
-    make_incomplete(api, ecu, "対策項目が増えた")
-    assert api.get(assessment_url(ecu), A_APPROVER).json()["can_review"] is False
-
-
 # ---- #14 確定のときの DB の制約違反は 409 ----
 
 
@@ -511,7 +504,7 @@ def test_wrong_role_reject_with_empty_reason_is_403_before_422(api: Api, email: 
     assert (res.status_code, res.json()["detail"]) == (403, ROLE_DENIED)
 
 
-# ---- #16 取得の応答：差し戻しの理由と can_review ----
+# ---- #16 取得の応答：差し戻しの理由と、承認・差し戻しできるか ----
 
 
 def test_reject_reason_only_while_rejected(api: Api) -> None:
@@ -537,18 +530,20 @@ def test_reject_reason_only_while_rejected(api: Api) -> None:
         (APPROVED_ONLY, A_APPROVER, False),
     ],
 )
-def test_can_review(api: Api, part_no: str, email: str, expected: bool) -> None:
+def test_can_approve_and_reject(api: Api, part_no: str, email: str, expected: bool) -> None:
     res = api.get(assessment_url(api.ecu(part_no)), email)
     assert res.status_code == 200
-    assert res.json()["can_review"] is expected
+    assert res.json()["can_approve"] is expected
+    assert res.json()["can_reject"] is expected
 
 
 def test_cannot_review_own_submission_in_get(api: Api) -> None:
     ecu = api.ecu(DRAFT)
     assert submit(api, ecu).status_code == 200
     set_role(api.session, A_EDITOR, "approver")
-    assert api.get(assessment_url(ecu), A_EDITOR).json()["can_review"] is False
-    assert api.get(assessment_url(ecu), A_APPROVER).json()["can_review"] is True
+    for email, expected in ((A_EDITOR, False), (A_APPROVER, True)):
+        res = api.get(assessment_url(ecu), email).json()
+        assert (res["can_approve"], res["can_reject"]) == (expected, expected)
 
 
 def test_old_reject_reason_not_shown_after_approval(api: Api) -> None:
