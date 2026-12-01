@@ -1,0 +1,204 @@
+# 変更のたびに、別の機械（GitHub のサーバー）で検査を流す（SC3-17）。
+# 設定の決まりは tests/ci/test_workflow.py が見張る。書き方：
+#   https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+name: ci
+
+on:
+  pull_request: # PR を出した・更新したとき（外からの PR でも、書き込みの権限と秘密の設定は渡らない）
+  push:
+    branches: [main] # マージしたとき
+
+permissions:
+  contents: read # リポジトリを読むだけ。ほかの権限は全部なし
+
+concurrency:
+  # PR は同じ PR の実行を1つの組にし、main は1回ごとに別の組にする（待っている実行も取り消されない）
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # PR では古い実行を止める。main は全部残す
+
+defaults:
+  run:
+    shell: bash # 途中（パイプの前）の失敗も失敗にする（bash -eo pipefail になる）
+
+env:
+  # 検査したコミット。PR では、PR の先頭と main を合わせた版で流れるので、両方を残す
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  hooks: # Claude Code の Hook と、compose の設定（SC3-40。3層は起動しない）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # 取り出しに使った認証の情報を、あとの手順に残さない
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false # 前の実行の保存物を使わない
+      - name: 記録（コミットと版）
+        run: |
+          mkdir -p test-results
+          # 値を先に変数に入れる（取れなければ、空のまま記録せずに失敗にする）
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:.claude/hooks)
+          node=$(node --version)
+          compose=$(docker compose version)
+          {
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- .claude/hooks $tree、Node $node、$compose"
+          } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Hook のテスト
+        run: >-
+          node --test --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=test-results/hooks.xml
+          tests/hooks/ > test-results/hooks.txt 2>&1
+      - name: compose の設定の検査
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          node --test --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=test-results/compose.xml
+          tests/compose/ > test-results/compose.txt 2>&1
+      - name: 結果のまとめ
+        id: report
+        if: always() # 検査が落ちても、件数と漏れの確かめをする
+        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=130 --min-tests compose.xml=30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-hooks
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90 # 公開リポジトリの上限
+
+  api: # API（FastAPI）と、CI 自身の決まり
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      POSTGRES_DB: ecu_sec
+      POSTGRES_USER: ecu_sec_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.14"
+          enable-cache: false # 前の実行の保存物を使わない
+          require-checksums: true # 取ってきた uv が、知っているハッシュと合わなければ失敗にする
+      - name: この実行だけのパスワードと鍵を作る
+        run: |
+          mkdir -p test-results
+          for name in POSTGRES_PASSWORD JWT_SECRET_KEY; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: DB を起動する（手元と同じ docker-compose.yml の db だけ）
+        run: docker compose up -d --wait db
+      - name: 部品を入れる（uv.lock のとおり）
+        working-directory: backend
+        run: uv sync --locked
+      - name: 記録（コミットと版）
+        run: |
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:backend)
+          python=$(uv run --directory backend python --version)
+          db=$(docker compose exec -T db postgres --version)
+          {
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- backend $tree、$python、$db"
+          } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: 静的解析
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        working-directory: backend
+        run: |
+          uv run ruff check . ../tools ../tests/ci
+          uv run ruff format --check . ../tools ../tests/ci
+      - name: CI の決まりのテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        working-directory: backend
+        run: uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml > ../test-results/ci.txt 2>&1
+      - name: API のテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        working-directory: backend
+        run: uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1
+      - name: 結果のまとめ（他社のデータは 404 のテストの件数も見る）
+        id: report
+        if: always()
+        run: >-
+          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=752
+          --require test_other_company_data_is_404_on_every_route_with_ids=9
+          --require test_other_company_looks_the_same_as_missing=9
+          --require test_permission_table=55
+          --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-api
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  web: # 画面（React）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: 記録（コミットと版）
+        run: |
+          mkdir -p test-results
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:frontend)
+          node=$(node --version)
+          {
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- frontend $tree、Node $node"
+          } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: 部品を入れる（package-lock.json のとおり）
+        working-directory: frontend
+        run: npm ci
+      - name: 静的解析とビルド
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        working-directory: frontend
+        run: |
+          npm run lint
+          npm run build
+      - name: 画面のテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        working-directory: frontend
+        run: >-
+          npm test -- --reporter=default --reporter=junit --outputFile.junit=../test-results/web.xml
+          > ../test-results/web.txt 2>&1
+      - name: 結果のまとめ
+        id: report
+        if: always()
+        run: python3 tools/ci/report.py test-results --min-tests web.xml=161
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-web
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  ci-ok: # 全部の job が成功したときだけ緑（飛ばされた・取り消された job も赤）
+    needs: [hooks, api, web]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 全部の job の結果を見る
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: echo "$RESULTS" | jq -e 'length == 3 and all(.[]; .result == "success")'

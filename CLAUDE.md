@@ -25,7 +25,7 @@
 
 - アプリのコードはほぼそのままで、動かす場所だけを変える。各層の役割はどの環境でも同じ
 - DB の変更は Alembic、テストは pytest（API）と Vitest（画面）、インフラは Terraform、CI は GitHub Actions、課題は Jira
-- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`docs/`
+- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
 - Python の依存は `uv` で管理し、`uv.lock` をコミット。npm は `save-exact` と lockfile。版は最新の安定版でよい（公開からの日数の制限なし）。入れる前に公式の変更履歴とセキュリティ情報を確かめる
 - 秘密情報（DB のパスワード、JWT の鍵）はローカルでは `.env`（Git の対象外。見本は `env.example`）、AWS 上では **SSM Parameter Store（標準）**。Secrets Manager は使わない（有料）
 - シェルは Windows の PowerShell 7 と Git Bash（どちらも使える）
@@ -52,7 +52,7 @@
 
 ### 必ず止まってオーナーの承認をもらう
 
-1. ファイル・ブランチの削除、履歴の書き換え（`rm -rf`、`git push --force`、`git reset --hard` など）。**例外**：CI が緑で（CI ができるまでは、手元の検査が通って）main にマージした作業ブランチは、承認なしで削除してよい（ローカルは `git branch -d`、リモートは `git push origin --delete`）。その作業場所（`.claude/worktrees/<名前>`）も `git worktree remove`（`--force` なし）で消してよい。仕組み：Hook `guard-delete` が確認の画面を出す
+1. ファイル・ブランチの削除、履歴の書き換え（`rm -rf`、`git push --force`、`git reset --hard` など）。**例外**：CI が緑で（CI ができるまでは、手元の検査が通って）main にマージした作業ブランチは、承認なしで削除してよい（ローカルは `git branch -d`、リモートは `git push origin --delete`）。その作業場所（`.claude/worktrees/<名前>`）も `git worktree remove`（`--force` なし）で消してよい。**`tmp/` の下でも、作業のために消さない**：取り出し・出力は毎回新しい名前のフォルダ・ファイルに書く（例：`tmp/ci-<実行の番号>/`。2026-12-01 にオーナーが決めた）。片付けは `/retro`（スプリントの最終日）と `/aws-session`（plan のファイル）の手順で、承認をもらって行う。仕組み：Hook `guard-delete` が確認の画面を出す
 2. 秘密情報（API キー、トークン、`.env`、`*.tfstate`）に関わる操作。見つけたらすぐ止まって知らせる。仕組み：Hook `protect-secrets` と permissions の deny
 3. **お金がかかる操作、外部サービスへの登録・契約**。AWS のリソースを作る・消す操作（`terraform apply`・`destroy` を含む）
 4. リポジトリの公開範囲の変更、公開範囲が広がる設定の変更（GitHub のリポジトリの作成も含む）
@@ -84,7 +84,7 @@
   - 文書だけの PR：なし
   - コードを変える PR：1回
   - 守りに関わる変更（会社ごとのデータ分離・認可・認証・状態の変更の検証・CI の検査・権限・公開範囲・AWS のネットワークと IAM・Hook）：2回まで
-  - 最後の回で残った指摘は回し直さない。最後の回のあとに直したときは、PR の説明に「## 直しの証拠の表」（列：コミット・どの指摘の直しか・ふつうの言葉で何が変わるか・直しを戻すと落ちるテスト）を書き、オーナーはその表とテストの結果でマージを決める（上の「だれがマージを決めるか」の1つ目）。直しを戻しても落ちるテストがなければ、テストを足して落ちることを確かめる
+  - 最後の回で残った指摘は回し直さない。最後の回のあとに直したときは、PR の説明に「## 直しの証拠の表」（列：コミット・どの指摘の直しか・一般的な言葉で何が変わるか・直しを戻すと落ちるテスト）を書き、オーナーはその表とテストの結果でマージを決める（上の「だれがマージを決めるか」の1つ目）。直しを戻しても落ちるテストがなければ、テストを足して落ちることを確かめる
   - 仕組み：Hook `review-before-pr`（コードを変える PR で、最後のコミットのあとにレビューがなければ止める。ただし、このブランチでレビューを1回以上していて、PR の説明に「直しの証拠の表」があれば通す。PR の説明は `--body-file` のファイルで渡す）
   - Hook で守れないこと：表を書いてよいのは**最後の回のあと**だけ（2回までの PR で、1回目のあとに表を書いて2回目を飛ばさない）。何回目のレビューかを Hook は見分けられないので、PR の説明に「レビュー：N 回目で終了（上限 M 回）」と書き、オーナーが確かめる
 - **テストの実施の記録**（2026-11-29 にオーナーが決めた。あとからテストを再現し、AI で開発したものの品質保証を論証できるようにするため）：コードを変える PR の説明の「確かめたこと」に、次を書く。専用の道具は作らず、CI の記録を使う（CI の記録は公開リポジトリでは最長90日で消えるので、この表を永続の記録にする）
@@ -106,6 +106,9 @@
 （各層を作った日に、ここを実際のコマンドに更新する）
 
 - Hook のテスト：`node --test tests/hooks/`
+- compose の設定の検査（3層は起動しない）：`node --test tests/compose/`
+- CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci`・`uv run ruff format --check . ../tools ../tests/ci`
+- CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら `--min-tests`・`--require` の件数を上げる
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations` を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`

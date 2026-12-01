@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
 import { before, describe, it } from "node:test";
+import { composeConfig, fixedWebAddresses } from "../compose/config.mjs";
 
 const BASE = process.env.WEB_BASE_URL ?? "http://127.0.0.1:8080";
 const CSP_START = "default-src 'self'";
@@ -123,12 +124,6 @@ const docker = (args) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-// compose の設定を JSON で読む（YAML を自分で解かない）。--no-interpolate：.env の値（パスワード・鍵）を埋め込まない。
-// 比べる値（FORWARDED_ALLOW_IPS・ipv4_address）は compose に直接書いてあるので、埋めなくても比べられる。
-// 出典：https://docs.docker.com/reference/cli/docker/compose/config/
-const composeConfig = () =>
-  JSON.parse(docker(["config", "--no-interpolate", "--format", "json"]));
-
 // DB のコンテナの中で SQL を流す。利用者と DB の名前はコンテナの環境変数から取る（値をテストに持ち込まない）
 const psql = (sql) =>
   docker([
@@ -148,12 +143,6 @@ const auditIpsAfter = (id) =>
   )
     .split("\n")
     .filter((s) => s !== "");
-
-// compose に書いた web の固定のアドレス（ipv4_address）。ネットワークごとに1つ
-const fixedWebAddresses = (config) =>
-  Object.values(config.services.web.networks ?? {})
-    .map((n) => n?.ipv4_address)
-    .filter(Boolean);
 
 // 動いている web のコンテナの、つながっているすべてのネットワークの上のアドレス
 const webAddresses = (id) =>
@@ -196,26 +185,6 @@ const loginWithForwardedFor = (base) =>
   });
 
 describe("監査ログの接続元の IP（SC3-26）", () => {
-  it("compose：API が信じるアドレス（FORWARDED_ALLOW_IPS）は、web の固定のアドレス1つだけ", (t) => {
-    let config;
-    try {
-      config = composeConfig();
-    } catch {
-      // エラーの文は出さない（設定の中身の一部が混ざることがあるため）
-      return t.skip("docker compose config を読めない");
-    }
-    const fixed = fixedWebAddresses(config);
-    assert.equal(
-      fixed.length,
-      1,
-      "web にはネットワークの上の固定のアドレス（ipv4_address）が1つある",
-    );
-    assert.equal(
-      config.services.api.environment?.FORWARDED_ALLOW_IPS,
-      fixed[0],
-    );
-  });
-
   checkDocker(
     "nginx 経由：X-Forwarded-For の嘘のアドレスも、nginx のアドレスも監査ログに残らない",
     async (t, webId) => {
