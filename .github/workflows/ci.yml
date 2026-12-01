@@ -54,15 +54,18 @@ jobs:
           --test-reporter=junit --test-reporter-destination=test-results/hooks.xml
           tests/hooks/ > test-results/hooks.txt 2>&1
       - name: compose の設定の検査
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
           node --test --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=test-results/compose.xml
           tests/compose/ > test-results/compose.txt 2>&1
       - name: 結果のまとめ
+        id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests 155
+        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=130 --min-tests compose.xml=30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() # 落ちたときの結果も残す
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
         with:
           name: results-hooks
           path: test-results/
@@ -109,26 +112,31 @@ jobs:
             echo "- backend $tree、$python、$db"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 静的解析
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         working-directory: backend
         run: |
           uv run ruff check . ../tools ../tests/ci
           uv run ruff format --check . ../tools ../tests/ci
       - name: CI の決まりのテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         working-directory: backend
         run: uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml > ../test-results/ci.txt 2>&1
       - name: API のテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         working-directory: backend
         run: uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1
       - name: 結果のまとめ（他社のデータは 404 のテストの件数も見る）
+        id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests 830
+          python3 tools/ci/report.py test-results --min-tests ci.xml=88 --min-tests api.xml=752
           --require test_other_company_data_is_404_on_every_route_with_ids=9
           --require test_other_company_looks_the_same_as_missing=9
           --require test_permission_table=55
           --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
         with:
           name: results-api
           path: test-results/
@@ -160,20 +168,24 @@ jobs:
         working-directory: frontend
         run: npm ci
       - name: 静的解析とビルド
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         working-directory: frontend
         run: |
           npm run lint
           npm run build
       - name: 画面のテスト
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         working-directory: frontend
         run: >-
           npm test -- --reporter=default --reporter=junit --outputFile.junit=../test-results/web.xml
           > ../test-results/web.txt 2>&1
       - name: 結果のまとめ
+        id: report
         if: always()
-        run: python3 tools/ci/report.py test-results --min-tests 160
+        run: python3 tools/ci/report.py test-results --min-tests web.xml=161
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
         with:
           name: results-web
           path: test-results/

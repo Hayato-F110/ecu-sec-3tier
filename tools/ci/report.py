@@ -1,6 +1,6 @@
 """CI の結果（JUnit の XML）をまとめ、品質の記録として使えるかを確かめる（SC3-17）。
 
-使い方：python tools/ci/report.py <結果のフォルダ> --min-tests N
+使い方：python tools/ci/report.py <結果のフォルダ> --min-tests ファイル=件数…
   [--require テストの名前=件数]…  [--secret-env 環境変数の名前]…
 落とす条件：失敗・飛ばしたテストが1つでもある、件数が足りない、決めたテストが足りない、
 結果とログに、秘密の値・トークン・ハッシュ・見本でないメールアドレスがある。見つけた値は表示しない。
@@ -24,68 +24,98 @@ LEAKS = {
 }
 
 
-def leaks_in(text: str, values: list[str]) -> list[str]:
-    found = [name for name, pattern in LEAKS.items() if pattern.search(text)]
-    if any(v in text for v in values):
-        found.append("この実行で作った秘密の値")
-    if any(not DUMMY.search(m.group(1)) for m in ADDRESS.finditer(text)):
+def redact(text: str, values: list[str]) -> tuple[str, list[str]]:
+    """漏れた値だけを消した文字と、見つけた種類"""
+    found = []
+    for name, pattern in LEAKS.items():
+        text, count = pattern.subn(f"（{name}を消した）", text)
+        if count:
+            found.append(name)
+    for value in values:
+        if value in text:
+            found.append("この実行で作った秘密の値")
+            text = text.replace(value, "（秘密の値を消した）")
+    real = [m.group(0) for m in ADDRESS.finditer(text) if not DUMMY.search(m.group(1))]
+    for address in real:
+        text = text.replace(address, "（メールアドレスを消した）")
+    if real:
         found.append("見本でないメールアドレス")
-    return found
+    return text, sorted(set(found))
+
+
+def tell(variable: str, text: str) -> None:
+    """GitHub の決まったファイル（まとめ・手順の出力）に書く。手元では何もしない"""
+    target = os.environ.get(variable)
+    if target:
+        with Path(target).open("a", encoding="utf-8") as f:
+            f.write(text)
+
+
+def scan(folder: Path, values: list[str]) -> list[str]:
+    """漏れた値を消し、検査の出力を公開の記録（画面）に出す"""
+    problems = []
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        text, found = redact(path.read_text(encoding="utf-8", errors="replace"), values)
+        if found:
+            path.write_text(text, encoding="utf-8")
+            problems += [f"{path.name} に{name}がある（消した）" for name in found]
+        if path.suffix == ".txt":
+            # 中の「::命令::」を GitHub に実行させないよう、その間だけ命令を止める
+            word = secrets.token_hex(16)
+            print(f"::group::{path.name}\n::stop-commands::{word}")
+            print(f"{text}\n::{word}::\n::endgroup::")
+    return problems
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--min-tests", type=int, required=True)
-    parser.add_argument("--require", action="append", default=[])
+    parser.add_argument("--min-tests", action="append", required=True, metavar="ファイル=件数")
+    parser.add_argument("--require", action="append", default=[], metavar="テスト=件数")
     parser.add_argument("--secret-env", action="append", default=[])
     args = parser.parse_args()
     problems: list[str] = []
 
-    # 漏れの確かめが先：このあとで落ちても、漏れたファイルは成果物に残らない
     values = [os.environ.get(name, "") for name in args.secret_env]
     if any(len(v) < MIN_SECRET for v in values):
         problems.append("見張る秘密の値が渡っていない")
-    for path in sorted(p for p in args.folder.rglob("*") if p.is_file()):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        found = leaks_in(text, [v for v in values if v])
-        problems += [f"{path.name} に{name}がある（上げずに消した）" for name in found]
-        if found:
-            path.unlink()
-        elif path.suffix == ".txt":
-            # 検査の出力は、漏れがないと分かってから公開の記録（画面）に出す。
-            # 中の「::命令::」を GitHub に実行させないよう、その間だけ命令を止める
-            word = secrets.token_hex(16)
-            print(
-                f"::group::{path.name}\n::stop-commands::{word}\n{text}\n::{word}::\n::endgroup::"
-            )
+    problems += scan(args.folder, [v for v in values if v])
+    # ここまで来たら、全部のファイルを確かめ終わっている（途中で止まれば、成果物は上げない）
+    tell("GITHUB_OUTPUT", "scanned=true\n")
 
-    cases = []
+    cases = {}
     for path in sorted(args.folder.rglob("*.xml")):
-        cases += list(ET.parse(path).getroot().iter("testcase"))  # noqa: S314  自分で作ったファイル
-    failed = [c for c in cases if c.find("failure") is not None or c.find("error") is not None]
-    skipped = [c for c in cases if c.find("skipped") is not None]
-    if len(cases) < args.min_tests:
-        problems.append(f"件数が足りない（{len(cases)} 件、決めた数 {args.min_tests} 件）")
+        try:
+            root = ET.parse(path).getroot()  # noqa: S314  この実行で作ったファイルだけ
+            cases[path.name] = list(root.iter("testcase"))
+        except ET.ParseError:
+            problems.append(f"{path.name} を読めない")
+    for item in args.min_tests:
+        name, _, number = item.rpartition("=")
+        count = len(cases.get(name, []))
+        if count < int(number):
+            problems.append(f"{name} の件数が足りない（{count} 件、決めた数 {number} 件）")
+    all_cases = [c for part in cases.values() for c in part]
+    failed = [c for c in all_cases if c.find("failure") is not None or c.find("error") is not None]
+    skipped = [c for c in all_cases if c.find("skipped") is not None]
     if failed:
         problems.append(f"失敗が {len(failed)} 件ある")
     if skipped:
         problems.append(f"飛ばしたテストが {len(skipped)} 件ある")
     for item in args.require:
         name, _, number = item.rpartition("=")
-        done = [c for c in cases if c.get("name", "").split("[")[0] == name]
+        done = [c for c in all_cases if c.get("name", "").split("[")[0] == name]
         count = len([c for c in done if c not in skipped and c not in failed])
         if count < int(number):
             problems.append(f"{name} が {count} 件しか通っていない（決めた数 {number} 件）")
 
-    print(f"{len(cases)} 件（失敗 {len(failed)}、飛ばした {len(skipped)}）")
+    print(f"{len(all_cases)} 件（失敗 {len(failed)}、飛ばした {len(skipped)}）")
     for p in problems:
         print(f"落とす理由：{p}")
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with Path(summary).open("a", encoding="utf-8") as f:
-            f.write(f"- 件数 {len(cases)}、失敗 {len(failed)}、飛ばした {len(skipped)}\n")
-            f.writelines(f"- 落とす理由：{p}\n" for p in problems)
+    lines = [f"件数 {len(all_cases)}、失敗 {len(failed)}、飛ばした {len(skipped)}"]
+    lines += [f"{name} {len(part)} 件" for name, part in cases.items()]
+    lines += [f"落とす理由：{p}" for p in problems]
+    tell("GITHUB_STEP_SUMMARY", "".join(f"- {line}\n" for line in lines))
     return 1 if problems else 0
 
 

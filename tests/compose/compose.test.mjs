@@ -2,7 +2,8 @@
 // 手元で docker がないときだけ飛ばす。設定が読めない・壊れているときと、CI で docker がないときは落とす。
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { composeConfig, forwardedProblems, readConfig } from "./config.mjs";
+import { readFileSync } from "node:fs";
+import { composeConfig, forwardedProblems, imageProblems, readConfig } from "./config.mjs";
 
 describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS）", () => {
   it("nginx（web）の固定のアドレス1つだけで、ほかの書き方で上書きしていない", (t) => {
@@ -51,8 +52,20 @@ describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS�
       (c.services.api.command = "sh -c 'FORWARDED_ALLOW_IPS=* uvicorn x'"),
     "uvicorn 用の環境変数": (c) =>
       (c.services.api.environment.UVICORN_FORWARDED_ALLOW_IPS = "*"),
+    "ビルドの中の Dockerfile": (c) =>
+      (c.services.api.build = { dockerfile_inline: "ENV UVICORN_FORWARDED_ALLOW_IPS=*" }),
+    "ビルドの引数": (c) =>
+      (c.services.api.build = { args: { FORWARDED_ALLOW_IPS: "*" } }),
     "環境変数のファイル": (c) => (c.services.api.env_file = [{ path: "x" }]),
   };
+  const dockerfile = readFileSync(new URL("../../backend/Dockerfile", import.meta.url), "utf8");
+  it("API のイメージ（backend/Dockerfile）で決めていない", () => {
+    assert.deepEqual(imageProblems(dockerfile), []);
+  });
+  for (const line of ["ENV UVICORN_FORWARDED_ALLOW_IPS=*", "CMD uvicorn x --forwarded-allow-ips=*"])
+    it(`イメージで緩めると見つかる：${line}`, () => {
+      assert.notDeepEqual(imageProblems(`${dockerfile}\n${line}\n`), []);
+    });
   it("緩めていない見本は通る", () => {
     assert.deepEqual(forwardedProblems(good()), []);
   });

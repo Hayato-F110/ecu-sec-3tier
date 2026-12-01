@@ -5,6 +5,8 @@
 """
 
 import copy
+import json
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -22,42 +24,29 @@ PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 USES_WITH_VERSION = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
 
 
-# 検査のコマンド（CLAUDE.md）が、どの job でどう流れるか。空白をそろえて、全体が同じことを見る
-NODE_TEST = "node --test --test-reporter=spec --test-reporter-destination=stdout"
-JUNIT = "--test-reporter=junit --test-reporter-destination"
-EXPECTED: dict[str, list[str]] = {
-    "hooks": [
-        f"{NODE_TEST} {JUNIT}=test-results/hooks.xml tests/hooks/ > test-results/hooks.txt 2>&1",
-        f"{NODE_TEST} {JUNIT}=test-results/compose.xml tests/compose/"
-        " > test-results/compose.txt 2>&1",
-        "python3 tools/ci/report.py test-results --min-tests 155",
-    ],
-    "api": [
-        "uv sync --locked",
-        "uv run ruff check . ../tools ../tests/ci"
-        " uv run ruff format --check . ../tools ../tests/ci",
-        "uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml"
-        " > ../test-results/ci.txt 2>&1",
-        "uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1",
-        "python3 tools/ci/report.py test-results --min-tests 830"
-        " --require test_other_company_data_is_404_on_every_route_with_ids=9"
-        " --require test_other_company_looks_the_same_as_missing=9"
-        " --require test_permission_table=55"
-        " --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY",
-    ],
-    "web": [
-        "npm ci",
-        "npm run lint npm run build",
-        "npm test -- --reporter=default --reporter=junit"
-        " --outputFile.junit=../test-results/web.xml > ../test-results/web.txt 2>&1",
-        "python3 tools/ci/report.py test-results --min-tests 160",
-    ],
-    GATE: ["""echo "$RESULTS" | jq -e 'length == 3 and all(.[]; .result == "success")'"""],
-}
+# 設定の全体の見本（action の SHA だけは除く）。設定を変えたら、決まり（problems）を確かめたうえで
+#   UPDATE_CI_EXPECTED=1 uv run pytest ../tests/ci
+# で作り直し、見本の差分もレビューする
+EXPECTED = Path(__file__).with_name("ci.expected.json")
+SCANNED = "always() && steps.report.outputs.scanned == 'true'"
 
 
-def plain(run: str) -> str:
-    return " ".join(run.split())
+def normalized(flow: dict) -> dict:
+    """順番も含めて比べられる形にする。action は名前だけ（SHA の更新は別の決まりで見る）"""
+    copied = json.loads(json.dumps({str(k): v for k, v in flow.items()}))
+    for step in steps_of(copied):
+        if "uses" in step:
+            step["uses"] = step["uses"].split("@")[0]
+    return copied
+
+
+def strings(value: object) -> list[str]:
+    """YAML の中の全部の文字（見出しも）"""
+    if isinstance(value, dict):
+        return [s for k, v in value.items() for s in [str(k), *strings(v)]]
+    if isinstance(value, list):
+        return [s for v in value for s in strings(v)]
+    return [str(value)]
 
 
 def steps_of(flow: dict) -> list[dict]:
@@ -82,8 +71,8 @@ def problems(flow: dict, text: str) -> list[str]:
         found.append("PR の古い実行だけを止める（main は止めない）")
     if flow.get("defaults") != {"run": {"shell": "bash"}}:
         found.append("パイプの途中の失敗も失敗にする（shell: bash）")
-    body = "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines())
-    if re.search(r"\bsecrets\b|github\.token|GITHUB_TOKEN", body):
+    token = r"\bsecrets\b|github\.token|github\s*\[|GITHUB_TOKEN|toJSON\(\s*github\s*\)"
+    if any(re.search(token, s, re.IGNORECASE) for s in strings(flow)):
         found.append("秘密情報の設定を使わない")
     for line in text.splitlines():
         if re.match(r"\s*(- )?uses:", line) and not USES_WITH_VERSION.search(line):
@@ -99,20 +88,11 @@ def problems(flow: dict, text: str) -> list[str]:
             found.append(f"{name}：失敗を見のがさない")
         if "defaults" in job:
             found.append(f"{name}：シェルの決まりを job で変えない")
-        runs = [plain(s["run"]) for s in job.get("steps", []) if "run" in s]
-        if name not in EXPECTED:
-            found.append(f"{name}：決めていない job")
-        for command in EXPECTED.get(name, []):
-            if runs.count(command) != 1:
-                found.append(f"{name}：決めた検査がない：{command}")
         if name != GATE and "if" in job:
             found.append(f"{name}：job を条件で飛ばさない")
     gate = flow["jobs"].get(GATE, {})
     if sorted(gate.get("needs", [])) != sorted(n for n in flow["jobs"] if n != GATE):
         found.append("集計の job は、ほかの全部の job を待つ")
-    results = [s.get("env") for s in gate.get("steps", [])]
-    if results != [{"RESULTS": "${{ toJSON(needs) }}"}]:
-        found.append("集計の job は、ほかの job の結果だけを見る")
     if gate.get("if") != "always()":
         found.append("集計の job は、ほかが落ちても必ず動く")
     for step in steps_of(flow):
@@ -125,7 +105,7 @@ def problems(flow: dict, text: str) -> list[str]:
             found.append(f"{label}：検査が落ちても、漏れの確かめをする")
         if step.get("continue-on-error"):
             found.append(f"{label}：失敗を見のがさない")
-        if step.get("if") not in (None, "always()"):
+        if step.get("if") not in (None, "always()", "${{ !cancelled() }}", SCANNED):
             found.append(f"{label}：手順を条件で飛ばさない")
         if uses is None:
             continue
@@ -135,8 +115,8 @@ def problems(flow: dict, text: str) -> list[str]:
         if uses.startswith("actions/checkout@") and args.get("persist-credentials") is not False:
             found.append("checkout は認証の情報を残さない")
         if uses.startswith("actions/upload-artifact@"):
-            if step.get("if") != "always()":
-                found.append("結果のファイルは、失敗しても上げる")
+            if step.get("if") != SCANNED:
+                found.append("結果のファイルは、漏れの確かめが終わったときだけ、失敗しても上げる")
             if args.get("if-no-files-found") != "error":
                 found.append("結果のファイルがなければ失敗にする")
             if args.get("retention-days") != 90:
@@ -201,6 +181,7 @@ LOOSEN: dict[str, Callable[[dict], None]] = {
     "集計が飛ばされる": lambda f: f["jobs"][GATE].pop("if"),
     "集計の job を消す": lambda f: f["jobs"].pop(GATE),
     "成功のときだけ上げる": lambda f: upload(f).pop("if"),
+    "確かめの前でも上げる": lambda f: put(upload(f), "if", "always()"),
     "なくても失敗にしない": lambda f: upload(f)["with"].pop("if-no-files-found"),
     "main の実行を1つの組にする": lambda f: put(f["concurrency"], "group", "ci"),
     "手順のシェルを変える": lambda f: put(run_step(f), "shell", "sh"),
@@ -209,9 +190,6 @@ LOOSEN: dict[str, Callable[[dict], None]] = {
     "パイプの失敗を見ない": lambda f: put(
         run_step(f), "run", "set +o pipefail\n" + run_step(f)["run"]
     ),
-    "集計が結果を受け取らない": lambda f: f["jobs"][GATE]["steps"][0].pop("env"),
-    "集計の見方を変える": lambda f: put(f["jobs"][GATE]["steps"][0], "run", 'echo "$RESULTS"'),
-    "決めていない job を足す": lambda f: put(f["jobs"], "other", copy.deepcopy(first_job(f))),
     "まとめを成功のときだけにする": lambda f: next(
         s for s in steps_of(f) if "report.py" in s.get("run", "")
     ).pop("if"),
@@ -227,20 +205,88 @@ def test_loosening_is_found(name: str) -> None:
     assert problems(loose, text) != []
 
 
+def test_whole_workflow_is_the_expected_one() -> None:
+    """検査を消す・弱める・足す変更は、見本の差分としても必ず現れる"""
+    flow = normalized(load(CI)[0])
+    if os.environ.get("UPDATE_CI_EXPECTED") == "1" and os.environ.get("CI") != "true":
+        EXPECTED.write_text(
+            json.dumps(flow, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+    assert flow == json.loads(EXPECTED.read_text(encoding="utf-8"))
+
+
+def named_step(flow: dict, word: str) -> dict:
+    return next(s for s in steps_of(flow) if word in s.get("run", ""))
+
+
+def move_upload_first(f: dict) -> None:
+    steps = f["jobs"]["api"]["steps"]
+    steps.insert(0, steps.pop())
+
+
+def drop_api(f: dict) -> None:
+    f["jobs"].pop("api")
+    f["jobs"][GATE]["needs"].remove("api")
+
+
+TAMPER: dict[str, Callable[[dict], object]] = {
+    "job をまるごと消す": drop_api,
+    "job を足す": lambda f: put(f["jobs"], "other", copy.deepcopy(first_job(f))),
+    "上げる手順を先頭に移す": move_upload_first,
+    "上げる手順を消す": lambda f: f["jobs"]["api"]["steps"].pop(),
+    "上げる場所を広げる": lambda f: put(upload(f)["with"], "path", "."),
+    "job の環境変数": lambda f: put(f["jobs"]["api"]["env"], "PYTEST_ADDOPTS", "--deselect x"),
+    "全体の環境変数": lambda f: put(f["env"], "BASH_ENV", "x.sh"),
+    "手順の環境変数": lambda f: put(named_step(f, "api.xml"), "env", {"PYTEST_ADDOPTS": "x"}),
+    "流す場所": lambda f: put(named_step(f, "ruff"), "working-directory", "frontend"),
+    "結果を書き換える手順": lambda f: f["jobs"]["api"]["steps"].insert(
+        -2, {"run": "sed -i s/failure// test-results/api.xml"}
+    ),
+    "知らない action": lambda f: first_job(f)["steps"].append({"uses": f"someone/x@{'a' * 40}"}),
+    "組み合わせ": lambda f: put(first_job(f), "strategy", {"matrix": {"x": [1]}}),
+    "集計の見方": lambda f: put(f["jobs"][GATE]["steps"][0], "run", 'echo "$RESULTS"'),
+    "集計が結果を受け取らない": lambda f: f["jobs"][GATE]["steps"][0].pop("env"),
+    "件数を下げる": lambda f: put(named_step(f, "api.xml="), "run", "python3 tools/ci/report.py x"),
+}
+
+
+@pytest.mark.parametrize("name", TAMPER)
+def test_tampering_differs_from_the_expected(name: str) -> None:
+    flow = load(CI)[0]
+    TAMPER[name](flow)
+    assert normalized(flow) != json.loads(EXPECTED.read_text(encoding="utf-8"))
+
+
+def test_removing_any_step_differs_from_the_expected() -> None:
+    expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
+    for job, value in load(CI)[0]["jobs"].items():
+        for index in range(len(value["steps"])):
+            flow = load(CI)[0]
+            del flow["jobs"][job]["steps"][index]
+            assert normalized(flow) != expected, (job, index)
+
+
 @pytest.mark.parametrize(
-    ("job", "index"), [(job, i) for job, commands in EXPECTED.items() for i in range(len(commands))]
+    "value",
+    [
+        "${{ secrets.ANY }}",
+        "${{ toJSON(secrets) }}",
+        "v # ${{ secrets.ANY }}",
+        "${{ github.token }}",
+        "${{ github['token'] }}",
+        "${{ toJSON(github) }}",
+    ],
 )
-def test_removing_or_changing_a_check_is_found(job: str, index: int) -> None:
-    command = EXPECTED[job][index]
-    for change in ("消す", "弱める"):
-        flow, text = load(CI)
-        steps = flow["jobs"][job]["steps"]
-        step = next(s for s in steps if plain(s.get("run", "")) == command)
-        if change == "消す":
-            steps.remove(step)
-        else:
-            step["run"] = step["run"].rsplit(" ", 1)[0]
-        assert problems(flow, text) != [], change
+def test_reading_secrets_is_found(value: str) -> None:
+    flow, text = load(CI)
+    put(run_step(flow), "env", {"X": value})
+    assert problems(flow, text) != []
+
+
+def test_inherited_secrets_are_found() -> None:
+    flow, text = load(CI)
+    put(first_job(flow), "secrets", "inherit")
+    assert problems(flow, text) != []
 
 
 @pytest.mark.parametrize(
@@ -248,10 +294,6 @@ def test_removing_or_changing_a_check_is_found(job: str, index: int) -> None:
     [
         "      - uses: actions/checkout@v7.0.1",
         "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "        env: { X: '${{ secrets.ANY }}' }",
-        "        env: { X: '${{ toJSON(secrets) }}' }",
-        "    secrets: inherit",
-        "        env: { X: '${{ github.token }}' }",
     ],
 )
 def test_loosening_in_text_is_found(line: str) -> None:

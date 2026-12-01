@@ -55,7 +55,11 @@ export const forwardedProblems = (config) => {
   if (names.join() !== "FORWARDED_ALLOW_IPS") found.push("ほかの環境変数で上書きしている");
   if (api.env_file) found.push("環境変数のファイルを読んでいる");
   // command は配列のことも文字列のこともある
-  if (/forwarded[-_]allow[-_]ips/i.test([api.entrypoint, api.command].flat().join(" ")))
-    found.push("起動のコマンドで上書きしている");
+  if (/forwarded[-_]allow[-_]ips/i.test([api.entrypoint, api.command, JSON.stringify(api.build ?? null)].flat().join(" ")))
+    found.push("起動のコマンドかビルドで上書きしている");
   return found;
 };
+
+// イメージに焼き込んだ環境変数・引数でも上書きできるので、Dockerfile でも決めない
+export const imageProblems = (dockerfile) =>
+  /forwarded[-_]allow[-_]ips/i.test(dockerfile) ? ["イメージで決めている"] : [];
