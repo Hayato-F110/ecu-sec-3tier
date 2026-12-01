@@ -1,0 +1,227 @@
+{
+  "name": "ci",
+  "True": {
+    "pull_request": null,
+    "push": {
+      "branches": [
+        "main"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
+  },
+  "defaults": {
+    "run": {
+      "shell": "bash"
+    }
+  },
+  "env": {
+    "HEAD_SHA": "${{ github.event.pull_request.head.sha || github.sha }}"
+  },
+  "jobs": {
+    "hooks": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node",
+          "with": {
+            "node-version": "26",
+            "package-manager-cache": false
+          }
+        },
+        {
+          "name": "記録（コミットと版）",
+          "run": "mkdir -p test-results\n# 値を先に変数に入れる（取れなければ、空のまま記録せずに失敗にする）\nhead=$(git rev-parse HEAD)\ntree=$(git rev-parse HEAD:.claude/hooks)\nnode=$(node --version)\ncompose=$(docker compose version)\n{\n  echo \"- PR の先頭 $HEAD_SHA、検査した版 $head\"\n  echo \"- .claude/hooks $tree、Node $node、$compose\"\n} | tee test-results/env.txt >> \"$GITHUB_STEP_SUMMARY\"\n"
+        },
+        {
+          "name": "Hook のテスト",
+          "run": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/hooks.xml tests/hooks/ > test-results/hooks.txt 2>&1"
+        },
+        {
+          "name": "compose の設定の検査",
+          "if": "${{ !cancelled() }}",
+          "run": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/compose.xml tests/compose/ > test-results/compose.txt 2>&1"
+        },
+        {
+          "name": "結果のまとめ",
+          "id": "report",
+          "if": "always()",
+          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=130 --min-tests compose.xml=30"
+        },
+        {
+          "uses": "actions/upload-artifact",
+          "if": "always() && steps.report.outputs.scanned == 'true'",
+          "with": {
+            "name": "results-hooks",
+            "path": "test-results/",
+            "if-no-files-found": "error",
+            "retention-days": 90
+          }
+        }
+      ]
+    },
+    "api": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      "env": {
+        "POSTGRES_DB": "ecu_sec",
+        "POSTGRES_USER": "ecu_sec_ci"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "astral-sh/setup-uv",
+          "with": {
+            "version": "0.13.9",
+            "python-version": "3.14",
+            "enable-cache": false,
+            "require-checksums": true
+          }
+        },
+        {
+          "name": "この実行だけのパスワードと鍵を作る",
+          "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
+        },
+        {
+          "name": "DB を起動する（手元と同じ docker-compose.yml の db だけ）",
+          "run": "docker compose up -d --wait db"
+        },
+        {
+          "name": "部品を入れる（uv.lock のとおり）",
+          "working-directory": "backend",
+          "run": "uv sync --locked"
+        },
+        {
+          "name": "記録（コミットと版）",
+          "run": "head=$(git rev-parse HEAD)\ntree=$(git rev-parse HEAD:backend)\npython=$(uv run --directory backend python --version)\ndb=$(docker compose exec -T db postgres --version)\n{\n  echo \"- PR の先頭 $HEAD_SHA、検査した版 $head\"\n  echo \"- backend $tree、$python、$db\"\n} | tee test-results/env.txt >> \"$GITHUB_STEP_SUMMARY\"\n"
+        },
+        {
+          "name": "静的解析",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "backend",
+          "run": "uv run ruff check . ../tools ../tests/ci\nuv run ruff format --check . ../tools ../tests/ci\n"
+        },
+        {
+          "name": "CI の決まりのテスト",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "backend",
+          "run": "uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml > ../test-results/ci.txt 2>&1"
+        },
+        {
+          "name": "API のテスト",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "backend",
+          "run": "uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1"
+        },
+        {
+          "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
+          "id": "report",
+          "if": "always()",
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=752 --require test_other_company_data_is_404_on_every_route_with_ids=9 --require test_other_company_looks_the_same_as_missing=9 --require test_permission_table=55 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+        },
+        {
+          "uses": "actions/upload-artifact",
+          "if": "always() && steps.report.outputs.scanned == 'true'",
+          "with": {
+            "name": "results-api",
+            "path": "test-results/",
+            "if-no-files-found": "error",
+            "retention-days": 90
+          }
+        }
+      ]
+    },
+    "web": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node",
+          "with": {
+            "node-version": "26",
+            "package-manager-cache": false
+          }
+        },
+        {
+          "name": "記録（コミットと版）",
+          "run": "mkdir -p test-results\nhead=$(git rev-parse HEAD)\ntree=$(git rev-parse HEAD:frontend)\nnode=$(node --version)\n{\n  echo \"- PR の先頭 $HEAD_SHA、検査した版 $head\"\n  echo \"- frontend $tree、Node $node\"\n} | tee test-results/env.txt >> \"$GITHUB_STEP_SUMMARY\"\n"
+        },
+        {
+          "name": "部品を入れる（package-lock.json のとおり）",
+          "working-directory": "frontend",
+          "run": "npm ci"
+        },
+        {
+          "name": "静的解析とビルド",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "frontend",
+          "run": "npm run lint\nnpm run build\n"
+        },
+        {
+          "name": "画面のテスト",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "frontend",
+          "run": "npm test -- --reporter=default --reporter=junit --outputFile.junit=../test-results/web.xml > ../test-results/web.txt 2>&1"
+        },
+        {
+          "name": "結果のまとめ",
+          "id": "report",
+          "if": "always()",
+          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=161"
+        },
+        {
+          "uses": "actions/upload-artifact",
+          "if": "always() && steps.report.outputs.scanned == 'true'",
+          "with": {
+            "name": "results-web",
+            "path": "test-results/",
+            "if-no-files-found": "error",
+            "retention-days": 90
+          }
+        }
+      ]
+    },
+    "ci-ok": {
+      "needs": [
+        "hooks",
+        "api",
+        "web"
+      ],
+      "if": "always()",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "steps": [
+        {
+          "name": "全部の job の結果を見る",
+          "env": {
+            "RESULTS": "${{ toJSON(needs) }}"
+          },
+          "run": "echo \"$RESULTS\" | jq -e 'length == 3 and all(.[]; .result == \"success\")'"
+        }
+      ]
+    }
+  }
+}

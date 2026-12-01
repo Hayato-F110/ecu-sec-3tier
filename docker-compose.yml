@@ -49,7 +49,7 @@ services:
       # 中継のヘッダー（X-Forwarded-For）を信じる相手は、nginx（web の固定のアドレス）だけ（SC3-26）。
       # uvicorn はこのアドレスから来た要求でだけ、ヘッダーを右から読んで本当の接続元を監査ログに残す。
       # ほかから来た要求（8000番を直接呼ぶなど）のヘッダーは使わない。"*"（すべて信じる）にしない。
-      # 下の web の ipv4_address と同じ値にする（tests/web で確かめる）。出典：https://uvicorn.dev/settings/
+      # 下の web の ipv4_address と同じ値にする（tests/compose で確かめる）。出典：https://uvicorn.dev/settings/
       # 限界：Docker Desktop では、PC から来た接続はすべてネットワークの入口（172.30.0.1）に見えるので、
       # ローカルの監査ログの IP は 172.30.0.1 になる（2026-11-26 に確かめた）。AWS では ALB の後ろで信じる相手を決め直す（Day 13）
       FORWARDED_ALLOW_IPS: 172.30.0.10

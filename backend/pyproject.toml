@@ -47,5 +47,6 @@ known-first-party = ["app", "tests"]
 dev = [
     "httpx==0.28.1",
     "pytest>=9.2.0",
+    "pyyaml==6.0.4",
     "ruff>=0.17.6",
 ]
