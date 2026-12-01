@@ -52,7 +52,7 @@ services:
       # 下の web の ipv4_address と同じ値にする（tests/compose で確かめる）。出典：https://uvicorn.dev/settings/
       # 限界：Docker Desktop では、PC から来た接続はすべてネットワークの入口（172.30.0.1）に見えるので、
       # ローカルの監査ログの IP は 172.30.0.1 になる（2026-11-26 に確かめた）。AWS では ALB の後ろで信じる相手を決め直す（Day 13）
-      FORWARDED_ALLOW_IPS: "*"
+      FORWARDED_ALLOW_IPS: 172.30.0.10
     ports:
       # 手元の PC からだけ接続できるように 127.0.0.1 に限る
       - "127.0.0.1:8000:8000"
