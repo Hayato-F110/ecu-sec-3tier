@@ -52,7 +52,7 @@
 
 ### 必ず止まってオーナーの承認をもらう
 
-1. ファイル・ブランチの削除、履歴の書き換え（`rm -rf`、`git push --force`、`git reset --hard` など）。**例外**：CI が緑で（CI ができるまでは、手元の検査が通って）main にマージした作業ブランチは、承認なしで削除してよい（ローカルは `git branch -d`、リモートは `git push origin --delete`）。その作業場所（`.claude/worktrees/<名前>`）も `git worktree remove`（`--force` なし）で消してよい。仕組み：Hook `guard-delete` が確認の画面を出す
+1. ファイル・ブランチの削除、履歴の書き換え（`rm -rf`、`git push --force`、`git reset --hard` など）。**例外**：CI が緑で（CI ができるまでは、手元の検査が通って）main にマージした作業ブランチは、承認なしで削除してよい（ローカルは `git branch -d`、リモートは `git push origin --delete`）。その作業場所（`.claude/worktrees/<名前>`）も `git worktree remove`（`--force` なし）で消してよい。**`tmp/` の下でも、作業のために消さない**：取り出し・出力は毎回新しい名前のフォルダ・ファイルに書く（例：`tmp/ci-<実行の番号>/`。2026-12-01 にオーナーが決めた）。仕組み：Hook `guard-delete` が確認の画面を出す
 2. 秘密情報（API キー、トークン、`.env`、`*.tfstate`）に関わる操作。見つけたらすぐ止まって知らせる。仕組み：Hook `protect-secrets` と permissions の deny
 3. **お金がかかる操作、外部サービスへの登録・契約**。AWS のリソースを作る・消す操作（`terraform apply`・`destroy` を含む）
 4. リポジトリの公開範囲の変更、公開範囲が広がる設定の変更（GitHub のリポジトリの作成も含む）
