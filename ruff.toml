@@ -10,3 +10,4 @@ extend = "backend/pyproject.toml"
 [lint.per-file-ignores]
 # テスト：assert（S101）、見本の秘密の値（S105）、決めた引数だけの起動（S603）
 "tests/ci/**" = ["S101", "S105", "S603"]
+"tests/docs/**" = ["S101"]
