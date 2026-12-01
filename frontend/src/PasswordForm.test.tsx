@@ -97,7 +97,13 @@ describe("パスワードの変更", () => {
     render(<PasswordForm token="t" />);
     fill("now", "brand new password", "brand new password");
     press();
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "変更する",
+    });
+    expect(button.disabled).toBe(true);
     press();
+    // ボタンを通らずに送っても、呼ばない
+    fireEvent.submit(button.form!);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     done(new Response("{}", { status: 200 }));
     await waitFor(() => expect(screen.getByRole("status")).toBeTruthy());

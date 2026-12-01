@@ -112,6 +112,30 @@ describe("ユーザー管理の一覧", () => {
     expect(screen.queryByLabelText("メールアドレス")).toBeNull();
   });
 
+  it("ログインした人が変わったあとに届いた、前の人の一覧は出さない", async () => {
+    const resolvers: ((r: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(
+        () => new Promise<Response>((r) => resolvers.push(r)),
+      ),
+    );
+    const { rerender } = render(<Users token="first" />);
+    rerender(<Users token="second" />);
+    expect(resolvers).toHaveLength(2);
+    const only = (email: string): UsersView => ({
+      ...supplier,
+      users: [{ ...other, email }],
+    });
+    resolvers[1]!(json(only("second@example.com")));
+    await screen.findByText("second@example.com");
+    resolvers[0]!(json(only("first@example.com")));
+    // 前の応答の処理（約束の連なり）が終わるまで待ってから見る
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("first@example.com")).toBeNull();
+    expect(screen.getByText("second@example.com")).toBeTruthy();
+  });
+
   it("通信の失敗の文言が出る", async () => {
     vi.stubGlobal(
       "fetch",
@@ -224,6 +248,47 @@ describe("追加", () => {
     done(json(other));
     await waitFor(() => expect(button.disabled).toBe(false));
     expect(writes(calls)).toHaveLength(1);
+  });
+
+  it("ボタンを通らずに2回送っても、1回だけ呼ぶ", async () => {
+    let done: (r: Response) => void = () => {};
+    const calls = stubApi(
+      [supplier],
+      () => new Promise<Response>((r) => (done = r)),
+    );
+    render(<Users token="t" />);
+    await screen.findByText(me.email);
+    fill("n@example.com", "a long password here");
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "追加",
+    });
+    fireEvent.submit(button.form!);
+    fireEvent.submit(button.form!);
+    done(json(other));
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(writes(calls)).toHaveLength(1);
+  });
+
+  it("選んだ役割が、変えたあとの会社にないときは、その会社の最初の役割で送る", async () => {
+    const calls = stubApi([sys], () => json(other));
+    render(<Users token="t" />);
+    await screen.findByLabelText("会社");
+    const choose = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const companyId = (type: string) =>
+      String(sys.companies.find((c) => c.type === type)!.id);
+    choose("会社", companyId("oem"));
+    const reviewer = within(screen.getByLabelText("役割"))
+      .getAllByRole<HTMLOptionElement>("option")
+      .find((o) => o.textContent === "確認者")!.value;
+    choose("役割", reviewer);
+    choose("会社", companyId("supplier"));
+    fill("n@example.com", "a long password here");
+    fireEvent.click(screen.getByRole("button", { name: "追加" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect((writes(calls)[0]!.body as { role: string }).role).toBe(
+      "supplier_admin",
+    );
   });
 
   it("パスワードの欄は隠し、ブラウザに自分のパスワードを入れさせない", async () => {
