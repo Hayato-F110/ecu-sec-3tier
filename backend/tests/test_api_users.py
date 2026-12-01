@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.db import make_engine
 from app.deps import get_db
 from app.main import create_app
-from app.models import Assessment, AssessmentEditor, AuditLog, Company, User
+from app.models import Assessment, AssessmentEditor, AuditLog, Company, MeasureItem, User
 from app.security import hash_password, verify_password
 from app.seed import seed
 from tests.api_helpers import Api
@@ -420,6 +420,9 @@ def test_simultaneous_same_email_is_409(concurrent_engine: Engine) -> None:
 def client_on(eng: Engine) -> TestClient:
     """確定して使う DB につながる API（要求ごとに別の接続）"""
     app = create_app(get_settings())
+    # get_db の差し替えが外れても、開発用の DB に書かない
+    app.state.session_factory.kw["bind"].dispose()
+    app.state.session_factory = sessionmaker(eng)
 
     def db() -> Iterator[Session]:
         with sessionmaker(eng)() as s:
@@ -427,6 +430,13 @@ def client_on(eng: Engine) -> TestClient:
 
     app.dependency_overrides[get_db] = db
     return TestClient(app, raise_server_exceptions=False)
+
+
+def test_concurrent_client_never_uses_the_development_database(
+    concurrent_engine: Engine,
+) -> None:
+    app = client_on(concurrent_engine).app
+    assert app.state.session_factory.kw["bind"] is concurrent_engine
 
 
 @pytest.mark.parametrize(
@@ -810,27 +820,28 @@ def test_password_is_not_truncated(api: Api, submit) -> None:
     assert login(api, email, password[:-1]) == 401
 
 
-def test_common_password_is_refused_and_part_is_ok(api: Api, submit) -> None:
+def test_common_password_is_refused_and_part_is_ok(
+    api: Api, submit, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app import password_policy
 
     # 一覧はハッシュの先頭だけなので、テスト用の値を足して確かめる
     word = "Dummy Common Password"
     digest = password_policy.digest_of(word)
     original = password_policy.common_digests()
-    password_policy.common_digests = lambda: original | {digest}
-    try:
-        for same in (word, word.lower(), word.upper()):
-            res, _ = submit(same)
-            assert res.status_code == 422 and "推測されやすい" in res.json()["detail"], same
-        res, _ = submit(word + " plus more words")
-        assert accepted(res), res.text
-    finally:
-        password_policy.common_digests = lambda: original
+    monkeypatch.setattr(password_policy, "common_digests", lambda: original | {digest})
+    for same in (word, word.lower(), word.upper()):
+        res, _ = submit(same)
+        assert res.status_code == 422 and "推測されやすい" in res.json()["detail"], same
+    res, _ = submit(word + " plus more words")
+    assert accepted(res), res.text
 
 
 def test_common_list_is_really_loaded() -> None:
     from app import password_policy
 
+    # 上のテストが差し替えたままになっていない（本物の、ファイルを読む関数）
+    assert hasattr(password_policy.common_digests, "cache_info")
     assert len(password_policy.common_digests()) > 10_000
     # 一覧の中の、だれでも知っている値（テスト用に1つだけ書く）
     assert password_policy.digest_of("123456789012345") in password_policy.common_digests()
@@ -965,6 +976,34 @@ def test_every_kind_of_save_records_editor_once(api: Api, part_no: str) -> None:
     if part_no != "DMY-A001":
         expected.add(api.user(A_EDITOR).id)  # ダミーデータの保存した人
     assert editors(api, part_no) == expected
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_past_submitter_cannot_review(api: Api, action: str) -> None:
+    """保存せずに申請だけした人も、あとで承認者になったときに承認・差し戻しできない。
+    再申請で申請者が書き直されても（移行で入れた前の申請の記録と、同じ決まり）"""
+    url, other = f"/api/ecus/{api.ecu(DRAFT).id}", second_editor(api)
+    assert api.put(f"{url}/draft", full_body(api), A_EDITOR).status_code == 200
+    assert api.post(f"{url}/submit", None, other).status_code == 200  # 保存していない人が申請
+    assert api.post(f"{url}/reject", {"reason": "理由"}, A_APPROVER).status_code == 200
+    assert api.put(f"{url}/draft", full_body(api), A_EDITOR).status_code == 200
+    assert api.post(f"{url}/submit", None, A_EDITOR).status_code == 200
+    make_role(api, other, "approver")
+    before = snapshot(api.session)
+    res = api.post(f"{url}/{action}", {"reason": "理由"} if action == "reject" else None, other)
+    assert res.status_code == 403, res.text
+    assert snapshot(api.session) == before
+    assert api.get(f"{url}/assessment", other).json()["can_review"] is False
+
+
+def test_failed_submit_records_nobody(api: Api) -> None:
+    """断られた申請（未入力の項目がある・状態が違う）では、保存した人に入らない"""
+    other = second_editor(api)
+    api.session.add(MeasureItem(code="NEW", title="新", description="x", sort_order=999))
+    api.session.commit()
+    for part_no in (DRAFT, PENDING):
+        assert api.post(f"/api/ecus/{api.ecu(part_no).id}/submit", None, other).status_code == 409
+        assert api.user(other).id not in editors(api, part_no)
 
 
 def test_failed_save_records_nobody(api: Api) -> None:

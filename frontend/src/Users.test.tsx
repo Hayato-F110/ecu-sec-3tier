@@ -104,7 +104,34 @@ describe("ユーザー管理の一覧", () => {
     expect(writes(calls)[0]!.body).toEqual({ role: "supplier_admin" });
   });
 
-  it("操作が重なっても、あとから始めた読み直しの一覧が残る", async () => {
+  it("追加を送っている間は表の操作ができず、表の操作の間は追加できない", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const dones: ((r: Response) => void)[] = [];
+    const calls = stubApi(
+      [supplier],
+      () => new Promise<Response>((r) => dones.push(r)),
+    );
+    render(<Users token="t" />);
+    await screen.findByText(other.email);
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "追加" });
+    const off = () =>
+      within(rowOf(other.email)).getByRole<HTMLButtonElement>("button");
+    fill("n@example.com", "a long password here");
+    fireEvent.click(add);
+    expect(off().disabled).toBe(true);
+    dones[0]!(json(other));
+    await waitFor(() => expect(off().disabled).toBe(false));
+    fill("n@example.com", "a long password here");
+    fireEvent.click(off());
+    expect(add.disabled).toBe(true);
+    fireEvent.submit(add.form!);
+    await waitFor(() => expect(writes(calls)).toHaveLength(2));
+    dones[1]!(json(other));
+    await waitFor(() => expect(add.disabled).toBe(false));
+    expect(writes(calls).map((c) => c.method)).toEqual(["POST", "PATCH"]);
+  });
+
+  it("操作のあとの読み直しの途中でログインした人が変わったら、前の人の一覧は出さない", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const reads: ((r: Response) => void)[] = [];
     vi.stubGlobal(
@@ -115,30 +142,25 @@ describe("ユーザー管理の一覧", () => {
           : new Promise<Response>((r) => reads.push(r)),
       ),
     );
-    render(<Users token="t" />);
+    const { rerender } = render(<Users token="first" />);
     await waitFor(() => expect(reads).toHaveLength(1));
     reads[0]!(json(supplier));
     await screen.findByText(other.email);
-    fill("n@example.com", "a long password here");
-    fireEvent.click(screen.getByRole("button", { name: "追加" }));
-    await waitFor(() => expect(reads).toHaveLength(2));
     fireEvent.click(
       within(rowOf(other.email)).getByRole("button", { name: "無効にする" }),
     );
+    await waitFor(() => expect(reads).toHaveLength(2));
+    rerender(<Users token="second" />);
     await waitFor(() => expect(reads).toHaveLength(3));
-    const off = {
+    const only = (email: string) => ({
       ...supplier,
-      users: [{ ...other, is_active: false }],
-    };
-    reads[2]!(json(off));
-    await waitFor(() =>
-      expect(rowOf(other.email).textContent).toContain("無効"),
-    );
-    reads[1]!(json(supplier));
+      users: [{ ...other, email }],
+    });
+    reads[2]!(json(only("second@example.com")));
+    await screen.findByText("second@example.com");
+    reads[1]!(json(only("first@example.com")));
     await new Promise((r) => setTimeout(r, 20));
-    expect(within(rowOf(other.email)).getByRole("button").textContent).toBe(
-      "有効にする",
-    );
+    expect(screen.queryByText("first@example.com")).toBeNull();
   });
 
   it("自分の行は操作できない", async () => {
@@ -281,6 +303,16 @@ describe("追加", () => {
       ).toBe("");
     },
   );
+
+  it("貼り付けたメールアドレスの前後の空白は、除いて送る", async () => {
+    const calls = stubApi([supplier], () => json(other));
+    render(<Users token="t" />);
+    await screen.findByText(me.email);
+    fill("  n@example.com ", "a long password here");
+    fireEvent.click(screen.getByRole("button", { name: "追加" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]!.body).toMatchObject({ email: "n@example.com" });
+  });
 
   it("送っている間は、もう一度押せない", async () => {
     let done: (r: Response) => void = () => {};
@@ -430,6 +462,44 @@ describe("役割の変更と無効化", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "操作は終わりました。一覧を読み直せませんでした",
     );
+  });
+
+  it("1人への操作が 404 でも、一覧と追加の欄は残す", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubApi([supplier], () => json({ detail: "見つかりません" }, 404));
+    render(<Users token="t" />);
+    await screen.findByText(other.email);
+    fireEvent.click(
+      within(rowOf(other.email)).getByRole("button", { name: "無効にする" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "見つかりません",
+    );
+    expect(screen.getByText(other.email)).toBeTruthy();
+    expect(screen.getByLabelText("メールアドレス")).toBeTruthy();
+  });
+
+  it("操作のあとの一覧の読み直しが 403・404 なら、前の一覧を残さない", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    for (const status of [403, 404]) {
+      let reads = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_input, init) => {
+          if ((init?.method ?? "GET") !== "GET") return json(other);
+          reads += 1;
+          return reads === 1 ? json(supplier) : json({}, status);
+        }),
+      );
+      const { unmount } = render(<Users token="t" />);
+      await screen.findByText(other.email);
+      fireEvent.click(
+        within(rowOf(other.email)).getByRole("button", { name: "無効にする" }),
+      );
+      await screen.findByRole("alert");
+      expect(screen.queryByText(other.email)).toBeNull();
+      unmount();
+    }
   });
 
   it("断られたら理由を出し、一覧は残す", async () => {

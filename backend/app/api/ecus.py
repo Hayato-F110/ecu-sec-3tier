@@ -73,8 +73,15 @@ def latest_approved(db: Session, ecu_id: int) -> Assessment | None:
 
 
 def saved_by(db: Session, assessment: Assessment, user: User) -> bool:
-    """この版を1回でも保存した人か（役割が承認者に変わっても、自分の書いた中身は承認できない）"""
+    """この版を1回でも保存・申請した人か（役割が承認者に変わっても、自分の関わった中身は
+    承認できない）"""
     return db.get(AssessmentEditor, (assessment.id, user.id)) is not None
+
+
+def record_editor(db: Session, assessment: Assessment, user: User) -> None:
+    """保存・申請した人を残す（ECU の行をロックしているので、同じ人の二重の追加は起きない）"""
+    if not saved_by(db, assessment, user):
+        db.add(AssessmentEditor(assessment_id=assessment.id, user_id=user.id))
 
 
 def can_review(db: Session, assessment: Assessment | None, user: User | None) -> bool:
@@ -290,9 +297,7 @@ def write_draft(
         row.evidence = entry.evidence
         row.planned_date = entry.planned_date
 
-    # 保存した人を残す（ECU の行をロックしているので、同じ人の二重の追加は起きない）
-    if not saved_by(db, draft, user):
-        db.add(AssessmentEditor(assessment_id=draft.id, user_id=user.id))
+    record_editor(db, draft, user)
     db.add(AuditLog(user_id=user.id, action=action, target=f"assessment:{draft.id}", ip=ip))
     return draft
 
@@ -361,14 +366,14 @@ def is_complete(db: Session, assessment: Assessment) -> bool:
 
 
 def not_own_work(db: Session, assessment: Assessment, user: User) -> None:
-    """職務分離：申請者本人と、その版を保存した人は、承認も差し戻しもできない（SC3-14・SC3-16）"""
+    """職務分離：申請者本人と、その版を保存・申請した人は、承認も差し戻しもできない（SC3-14・SC3-16）"""
     if assessment.submitted_by == user.id:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, detail="申請者本人は承認・差し戻しできません"
         )
     if saved_by(db, assessment, user):
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="この版を保存した人は承認・差し戻しできません"
+            status.HTTP_403_FORBIDDEN, detail="この版を保存・申請した人は承認・差し戻しできません"
         )
 
 
@@ -402,6 +407,8 @@ def submit(
     current = locked_open_version(db, ecu, user, "draft", "申請できるのは下書きの版だけです")
     if not is_complete(db, current):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="未入力の項目があります")
+    # 申請者の欄は再申請で書き直されるので、保存せずに申請だけした人もここに残す
+    record_editor(db, current, user)
     current.status = "pending"
     current.submitted_by = user.id
     current.submitted_at = datetime.now(UTC)

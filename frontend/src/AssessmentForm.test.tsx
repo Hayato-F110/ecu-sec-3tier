@@ -503,7 +503,7 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
     renderAs("approver");
     expect(
       await screen.findByText(
-        "未入力の項目があるか、自分の申請のため、この版は承認できません",
+        "未入力の項目があるか、自分が申請・保存した版のため、承認できません",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "承認" })).toBeNull();

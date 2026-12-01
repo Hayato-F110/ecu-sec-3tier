@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import {
+  ApiError,
   createUser,
   isHidden,
   listUsers,
@@ -24,11 +25,15 @@ import { ErrorMessage } from "./ErrorMessage";
 const AddUser = ({
   token,
   companies,
+  busy,
+  setBusy,
   onDone,
   onError,
 }: {
   token: string;
   companies: UsersView["companies"];
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onDone: () => Promise<void>;
   onError: (error: unknown) => void;
 }) => {
@@ -36,7 +41,6 @@ const AddUser = ({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role | null>(null);
-  const [busy, setBusy] = useState(false);
   // システム管理者の一覧には、メーカーの会社が入っている
   const chooses = companies.some((c) => c.type === "oem");
   const company = companies.find((c) => c.id === companyId);
@@ -51,7 +55,7 @@ const AddUser = ({
     onError(null);
     try {
       await createUser(token, {
-        email,
+        email: email.trim(), // 貼り付けた前後の空白は、画面では見えない
         password,
         role: selected,
         ...(chooses ? { company_id: companyId } : {}),
@@ -138,27 +142,37 @@ const AddUser = ({
 export const Users = ({ token }: { token: string }) => {
   const [view, setView] = useState<UsersView | null>(null);
   const [error, setError] = useState<unknown>(null);
+  // 追加と表の操作で1つ（重なると、片方の失敗の文をもう片方が消すため）
   const [busy, setBusy] = useState(false);
 
-  // 見る権限がなくなったら、前に読んだ一覧を残さない
+  // 見る権限がなくなったら、前に読んだ一覧を残さない。1人への操作の 404（その人がいない）では残す
   const fail = useCallback((e: unknown) => {
-    if (isHidden(e instanceof ReloadError ? e.reason : e)) setView(null);
+    const lost =
+      e instanceof ReloadError
+        ? isHidden(e.reason)
+        : e instanceof ApiError && e.status === 403;
+    if (lost) setView(null);
     setError(e);
   }, []);
 
+  const started = useRef(0);
   useEffect(() => {
     let active = true; // ログインした人が変わったとき、前の応答で上書きしない
+    started.current += 1; // 前の人の操作のあとの読み直しも捨てる
     listUsers(token).then(
       (v) => active && setView(v),
-      (e: unknown) => active && fail(e),
+      (e: unknown) => {
+        if (!active) return;
+        if (isHidden(e)) setView(null);
+        setError(e);
+      },
     );
     return () => {
       active = false;
     };
   }, [token, fail]);
 
-  // 重なった読み直しは、最後に始めたものだけを表示する（古い一覧で上書きしない）
-  const started = useRef(0);
+  // 読み直しは、最後に始めたものだけを表示する（古い一覧で上書きしない）
   const reload = async () => {
     const mine = ++started.current;
     try {
@@ -269,6 +283,8 @@ export const Users = ({ token }: { token: string }) => {
       <AddUser
         token={token}
         companies={view.companies}
+        busy={busy}
+        setBusy={setBusy}
         onDone={reload}
         onError={(e) => (e === null ? setError(null) : fail(e))}
       />

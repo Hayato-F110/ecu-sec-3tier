@@ -52,7 +52,7 @@
 | ecus | id, supplier_id, name, part_no, vehicle_model |
 | measure_items | id, code, title, description, sort_order |
 | assessments（申請の単位） | id, ecu_id, version, status, submitted_by, approved_by, submitted_at, approved_at, reject_reason, review_status, reviewed_by, reviewed_at |
-| assessment_editors | assessment_id, user_id（版を1回でも保存した人。2026-11-30 にオーナーが承認。SC3-16） |
+| assessment_editors | assessment_id, user_id（版を1回でも保存・申請した人。2026-11-30 にオーナーが承認。SC3-16） |
 | assessment_entries | id, assessment_id, item_id, status, evidence, planned_date |
 | audit_logs | id, user_id, action, target, ip, created_at |
 | comments | id, assessment_id, item_id（任意）, parent_id, author_id, kind（質問 / 回答 / 修正依頼）, body, created_at |
@@ -80,7 +80,7 @@ stateDiagram-v2
 - 通知は画面内の未読表示だけとし、メール送信は使わない（費用と設定の手間を避けるため）
 - 状態の変更は必ず API 側でチェックする（例：承認済みの版は編集できない、申請者本人は承認できない）。すべての状態変更とコメントを監査ログに残す
 - 申請者本人は、承認だけでなく差し戻しもできない（2026-11-26 にオーナーが決めた。自分で差し戻して直すと、承認者の確かめを経ずに下書きに戻せるため）
-- 申請者本人に加えて、その版を1回でも保存した人も、承認・差し戻しができない（2026-11-30 にオーナーが決めた。SC3-16。入力者が保存したあと役割を承認者に変えると、自分の書いた中身を承認できるため）
+- 申請者本人に加えて、その版を1回でも保存した人も、承認・差し戻しができない（2026-11-30 にオーナーが決めた。SC3-16。保存せずに申請だけした人も、同じ記録に入れる：再申請で申請者が書き直されると承認できてしまうため。2026-12-01 の `/code-review` の指摘。入力者が保存したあと役割を承認者に変えると、自分の書いた中身を承認できるため）
 - 申請できるのは、全部の対策項目が入力済みの版だけ。入力済み＝状態が選ばれている・根拠が空白だけでない・対応中と未対応なら対応予定日がある（2026-11-26・27 にオーナーが決めた。未入力のまま承認されると、メーカーのマトリクスに空のセルや根拠のない項目が出るため）
 - 再申請では、申請者・申請日時を今の人・今の時刻に書き直す（2026-11-26 にオーナーが承認した設計案。SC3-25。前の申請者のままだと、再申請した本人が承認できてしまうため）
 - 2回目に差し戻したときは、理由を上書きして最後の理由だけを残す。差し戻した事実と日時は監査ログに残る。理由の本文は監査ログに入れない（2026-11-27 にオーナーが決めた。入力者が見るべきなのは最新の理由のため）
