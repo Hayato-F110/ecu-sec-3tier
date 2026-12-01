@@ -1,10 +1,17 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   createUser,
   isHidden,
   listUsers,
   patchUser,
+  ReloadError,
   type Role,
   ROLE_LABELS,
   ROLES_OF,
@@ -135,7 +142,7 @@ export const Users = ({ token }: { token: string }) => {
 
   // 見る権限がなくなったら、前に読んだ一覧を残さない
   const fail = useCallback((e: unknown) => {
-    if (isHidden(e)) setView(null);
+    if (isHidden(e instanceof ReloadError ? e.reason : e)) setView(null);
     setError(e);
   }, []);
 
@@ -150,7 +157,17 @@ export const Users = ({ token }: { token: string }) => {
     };
   }, [token, fail]);
 
-  const reload = async () => setView(await listUsers(token));
+  // 重なった読み直しは、最後に始めたものだけを表示する（古い一覧で上書きしない）
+  const started = useRef(0);
+  const reload = async () => {
+    const mine = ++started.current;
+    try {
+      const latest = await listUsers(token);
+      if (mine === started.current) setView(latest);
+    } catch (e) {
+      if (mine === started.current) throw new ReloadError(e);
+    }
+  };
 
   const change = async (
     user: UserRow,
@@ -174,6 +191,8 @@ export const Users = ({ token }: { token: string }) => {
     return error === null ? <p>読み込み中…</p> : <ErrorMessage error={error} />;
 
   const typeOf = new Map(view.companies.map((c) => [c.id, c.type]));
+  const rolesOf = (u: UserRow) =>
+    ROLES_OF[typeOf.get(u.company_id) ?? "supplier"];
   return (
     <>
       {error !== null && <ErrorMessage error={error} />}
@@ -209,13 +228,17 @@ export const Users = ({ token }: { token: string }) => {
                       );
                     }}
                   >
-                    {ROLES_OF[typeOf.get(u.company_id) ?? "supplier"].map(
-                      (r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABELS[r]}
-                        </option>
-                      ),
+                    {/* 会社の種類と合わない役割は、今の役割として見せるだけ（選べない） */}
+                    {!rolesOf(u).includes(u.role) && (
+                      <option value={u.role} disabled>
+                        {ROLE_LABELS[u.role]}
+                      </option>
                     )}
+                    {rolesOf(u).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
                   </select>
                 )}
               </td>

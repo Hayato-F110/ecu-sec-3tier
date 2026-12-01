@@ -109,7 +109,7 @@
 - compose の設定の検査（3層は起動しない）：`node --test tests/compose/`
 - CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci`・`uv run ruff format --check . ../tools ../tests/ci`
 - CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら `--min-tests`・`--require` の件数を上げる
-- API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations` を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
+- API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）

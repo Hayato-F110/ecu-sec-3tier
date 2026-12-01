@@ -134,7 +134,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=984 --require test_other_company_data_is_404_on_every_route_with_ids=10 --require test_other_company_looks_the_same_as_missing=10 --require test_permission_table=75 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=1010 --require test_other_company_data_is_404_on_every_route_with_ids=10 --require test_other_company_looks_the_same_as_missing=10 --require test_permission_table=75 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -190,7 +190,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=193"
+          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=196"
         },
         {
           "uses": "actions/upload-artifact",

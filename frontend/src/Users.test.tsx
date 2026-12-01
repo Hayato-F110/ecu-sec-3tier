@@ -89,6 +89,58 @@ describe("ユーザー管理の一覧", () => {
     ).toBe("editor");
   });
 
+  it("会社の種類と合わない役割の人は、その役割のまま出て、正しい役割に変えられる", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wrong = { ...other, role: "reviewer" as const };
+    const calls = stubApi([{ ...supplier, users: [wrong] }], () => json(other));
+    render(<Users token="t" />);
+    const select = await screen.findByLabelText<HTMLSelectElement>(
+      `${other.email} の役割`,
+    );
+    expect(select.selectedOptions[0]!.textContent).toBe("確認者");
+    expect(select.selectedOptions[0]!.disabled).toBe(true);
+    fireEvent.change(select, { target: { value: "supplier_admin" } });
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]!.body).toEqual({ role: "supplier_admin" });
+  });
+
+  it("操作が重なっても、あとから始めた読み直しの一覧が残る", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const reads: ((r: Response) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((_input, init) =>
+        (init?.method ?? "GET") !== "GET"
+          ? Promise.resolve(json(other))
+          : new Promise<Response>((r) => reads.push(r)),
+      ),
+    );
+    render(<Users token="t" />);
+    await waitFor(() => expect(reads).toHaveLength(1));
+    reads[0]!(json(supplier));
+    await screen.findByText(other.email);
+    fill("n@example.com", "a long password here");
+    fireEvent.click(screen.getByRole("button", { name: "追加" }));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    fireEvent.click(
+      within(rowOf(other.email)).getByRole("button", { name: "無効にする" }),
+    );
+    await waitFor(() => expect(reads).toHaveLength(3));
+    const off = {
+      ...supplier,
+      users: [{ ...other, is_active: false }],
+    };
+    reads[2]!(json(off));
+    await waitFor(() =>
+      expect(rowOf(other.email).textContent).toContain("無効"),
+    );
+    reads[1]!(json(supplier));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(rowOf(other.email)).getByRole("button").textContent).toBe(
+      "有効にする",
+    );
+  });
+
   it("自分の行は操作できない", async () => {
     stubApi([supplier], () => json({}));
     render(<Users token="t" />);
@@ -357,6 +409,27 @@ describe("役割の変更と無効化", () => {
     fireEvent.click(screen.getByRole("button", { name: "無効にする" }));
     expect(writes(calls)).toHaveLength(0);
     expect(select.value).toBe("editor");
+  });
+
+  it("操作は終わったが一覧を読み直せないときは、失敗と区別して伝える", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let reads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if ((init?.method ?? "GET") !== "GET") return json(other);
+        reads += 1;
+        return reads === 1 ? json(supplier) : json({}, 502);
+      }),
+    );
+    render(<Users token="t" />);
+    await screen.findByText(other.email);
+    fireEvent.click(
+      within(rowOf(other.email)).getByRole("button", { name: "無効にする" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "操作は終わりました。一覧を読み直せませんでした",
+    );
   });
 
   it("断られたら理由を出し、一覧は残す", async () => {

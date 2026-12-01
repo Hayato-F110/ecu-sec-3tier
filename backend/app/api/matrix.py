@@ -14,7 +14,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, commit_with_log
-from app.deps import Db, OemUser, reviewer_of_ecu
+from app.deps import Db, OemUser, recheck_user, reviewer_of_ecu
 from app.models import (
     Assessment,
     AssessmentEntry,
@@ -117,6 +117,7 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
     ecu, user = target
     # ECU の行と版をロックしてから状態を確かめる（同時の確認を1つずつにする）
     db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    recheck_user(db, user)
     current = db.scalars(
         select(Assessment)
         .where(Assessment.ecu_id == ecu.id, Assessment.status == "approved")

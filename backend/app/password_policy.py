@@ -14,6 +14,8 @@ from pathlib import Path
 from app.schemas import has_visible
 from app.security import MAX_PASSWORD_BYTES, normalize
 
+# 設定で変えられるようにしない（画面の「15文字以上」の文とずれるため）
+MIN_CHARS = 15
 # よく使われるパスワードの、ハッシュの先頭だけの一覧（作り方と許諾は data/README.md）
 COMMON_FILE = Path(__file__).parent / "data" / "common_passwords.sha256"
 DIGEST_CHARS = 16
@@ -41,7 +43,7 @@ def common_digests() -> frozenset[str]:
     return frozenset(COMMON_FILE.read_text(encoding="ascii").split())
 
 
-def problem_with(password: str, min_length: int, email: str, company_name: str) -> str | None:
+def problem_with(password: str, email: str, company_name: str) -> str | None:
     """断る理由（画面に出す文）。問題がなければ None。送られた値は文に入れない。"""
     too_long = f"パスワードは{MAX_PASSWORD_BYTES}バイトまでです（日本語は1文字3バイト）"
     if len(password) > MAX_INPUT_CHARS:  # 行をロックしている間に、大きな入力を処理しない
@@ -49,8 +51,8 @@ def problem_with(password: str, min_length: int, email: str, company_name: str) 
     if "\x00" in password or any(0xD800 <= ord(c) <= 0xDFFF for c in password):
         return "使えない文字が含まれています"
     value = normalize(password)
-    if len(value) < min_length:
-        return f"パスワードは{min_length}文字以上にしてください"
+    if len(value) < MIN_CHARS:
+        return f"パスワードは{MIN_CHARS}文字以上にしてください"
     if len(value.encode("utf-8")) > MAX_PASSWORD_BYTES:
         return too_long
     if not has_visible(value):

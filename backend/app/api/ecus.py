@@ -17,7 +17,14 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.deps import Db, OwnEcu, SupplierUser, approver_of_own_ecu, editor_of_own_ecu
+from app.deps import (
+    Db,
+    OwnEcu,
+    SupplierUser,
+    approver_of_own_ecu,
+    editor_of_own_ecu,
+    recheck_user,
+)
 from app.models import (
     OPEN_STATUSES,
     Assessment,
@@ -224,6 +231,7 @@ def save_draft(
     ecu, user = target
     # 同じ ECU への同時の保存を1つずつにする（版の番号の重複を防ぐ）
     db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    recheck_user(db, user)
 
     # 調べる順番：入力の誤り（422）→ 状態（409）。docs/test-plans/SC3-9.md
     known = set(db.scalars(select(MeasureItem.id)))
@@ -322,9 +330,12 @@ Editor = Annotated[tuple[Ecu, User], Depends(editor_of_own_ecu)]
 Approver = Annotated[tuple[Ecu, User], Depends(approver_of_own_ecu)]
 
 
-def locked_open_version(db: Session, ecu: Ecu, expected: str, detail: str) -> Assessment:
+def locked_open_version(
+    db: Session, ecu: Ecu, user: User, expected: str, detail: str
+) -> Assessment:
     """ECU の行と作業中の版をロックしてから状態を確かめる（同時の操作を1つずつにする）"""
     db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    recheck_user(db, user)
     current = open_version(db, ecu.id, lock=True)
     if current is None or current.status != expected:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=detail)
@@ -388,7 +399,7 @@ def submit(
 ) -> AssessmentView:
     """承認申請。申請者・申請日時は、いつも今の人・今の時刻に書き直す（SC3-25）"""
     ecu, user = target
-    current = locked_open_version(db, ecu, "draft", "申請できるのは下書きの版だけです")
+    current = locked_open_version(db, ecu, user, "draft", "申請できるのは下書きの版だけです")
     if not is_complete(db, current):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="未入力の項目があります")
     current.status = "pending"
@@ -404,7 +415,7 @@ def approve(
 ) -> AssessmentView:
     """承認。メーカーの確認状況は「未確認」から始める"""
     ecu, user = target
-    current = locked_open_version(db, ecu, "pending", "承認待ちの版がありません")
+    current = locked_open_version(db, ecu, user, "pending", "承認待ちの版がありません")
     not_own_work(db, current, user)
     # 承認待ちのあいだに対策項目が増えることがあるので、承認でも確かめ直す
     # （空のセルのまま承認しない）。職務分離（403）のあと
@@ -422,7 +433,7 @@ def approve(
 def reject(body: RejectIn, target: Approver, db: Db, request: Request) -> AssessmentView:
     """差し戻し。理由は最後のものだけを残す（決めたこと4）。理由は監査ログに入れない"""
     ecu, user = target
-    current = locked_open_version(db, ecu, "pending", "承認待ちの版がありません")
+    current = locked_open_version(db, ecu, user, "pending", "承認待ちの版がありません")
     not_own_work(db, current, user)
     current.status = "rejected"
     current.reject_reason = body.reason

@@ -1,5 +1,6 @@
 """ユーザー管理とパスワードの変更の API のテスト（docs/test-plans/SC3-16.md）。"""
 
+import json
 import threading
 import time
 import unicodedata
@@ -9,7 +10,7 @@ import pytest
 from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, func, select, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import password_policy
@@ -21,7 +22,12 @@ from app.models import Assessment, AssessmentEditor, AuditLog, Company, User
 from app.security import hash_password, verify_password
 from app.seed import seed
 from tests.api_helpers import Api
-from tests.conftest import TEST_DB, alembic_config, recreate_test_database
+from tests.conftest import (
+    TEST_DB,
+    alembic_config,
+    drop_test_database,
+    recreate_test_database,
+)
 from tests.permissions_table import (
     A_ADMIN,
     A_USERS,
@@ -31,7 +37,9 @@ from tests.permissions_table import (
     NEW_PASSWORD,
     OEM_ADMIN,
     OEM_ROLES,
+    ROUTES,
     SUPPLIER_ROLES,
+    Route,
     company_named_like,
     draft_body,
     make_inactive_user,
@@ -303,6 +311,7 @@ def concurrent_engine() -> Iterator[Engine]:
         s.commit()
     yield eng
     eng.dispose()
+    drop_test_database(f"{TEST_DB}_concurrent")
 
 
 def wait_for_lock_waiters(eng: Engine, count: int) -> None:
@@ -489,6 +498,95 @@ def test_user_deactivated_while_waiting_cannot_change_password(
         assert s.scalar(select(func.count()).select_from(AuditLog)) == logged
 
 
+REVIEWER = "oem-reviewer@example.com"
+# ECU の行を待つ操作（承認フロー・メーカーの確認・コメント）と、その操作ができる人
+WAITING = [
+    (r, {"editor": A_EDITOR, "approver": A_APPROVER, "reviewer": REVIEWER}[role])
+    for r in ROUTES
+    if r.writes and "{ecu_id}" in r.path and not r.path.endswith("/read")
+    for role, status in r.allowed.items()
+    if status == 200
+]
+
+
+def start_call(eng: Engine, route: Route, email: str) -> tuple[threading.Thread, list, int, int]:
+    """要求を別の糸で送る。（糸、結果、利用者の番号、ECU の番号）"""
+    client = client_on(eng)
+    with sessionmaker(eng)() as s:
+        user = s.scalars(select(User).where(User.email == email)).one()
+        user.is_active = True
+        user.role = {A_EDITOR: "editor", A_APPROVER: "approver", REVIEWER: "reviewer"}[email]
+        s.commit()
+        headers = Api(client, s).headers(email)
+        params = route.own(s)
+        body = route.body(s) if route.body else None
+        user_id = user.id
+    results: list[int] = []
+
+    def run() -> None:
+        res = client.request(route.method, route.url(params), json=body, headers=headers)
+        results.append(res.status_code)
+
+    return threading.Thread(target=run), results, user_id, params["ecu_id"]
+
+
+def test_waiting_routes_are_listed() -> None:
+    """ECU に書く API を足したら、下の2つのテストに入る"""
+    assert {r.path.rsplit("/", 1)[1] for r, _ in WAITING} == {
+        "draft", "submit", "approve", "reject", "review", "comments",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["deactivated", "demoted"])
+@pytest.mark.parametrize(("route", "email"), WAITING, ids=lambda v: getattr(v, "path", ""))
+def test_user_changed_while_waiting_cannot_write(
+    concurrent_engine: Engine, route: Route, email: str, kind: str
+) -> None:
+    """ECU の行を待つ間に無効・役割変更になった人の操作は、通らない"""
+    thread, results, user_id, ecu_id = start_call(concurrent_engine, route, email)
+    other = "sys_admin" if email == REVIEWER else "supplier_admin"
+    change = {"is_active": False} if kind == "deactivated" else {"role": other}
+    with sessionmaker(concurrent_engine)() as s:
+        logged = s.scalar(select(func.count()).select_from(AuditLog))
+    with sessionmaker(concurrent_engine)() as holder:
+        holder.execute(text("SELECT 1 FROM ecus WHERE id = :i FOR UPDATE"), {"i": ecu_id})
+        thread.start()
+        wait_for_lock_waiters(concurrent_engine, 1)
+        # 別の接続で確定する（ECU を押さえたまま）
+        with concurrent_engine.begin() as conn:
+            conn.execute(update(User).where(User.id == user_id).values(**change))
+        holder.rollback()
+    thread.join(timeout=30)
+    assert results == [401 if kind == "deactivated" else 403]
+    with sessionmaker(concurrent_engine)() as s:
+        assert s.scalar(select(func.count()).select_from(AuditLog)) == logged
+
+
+@pytest.mark.parametrize(
+    ("route", "email"),
+    [(r, e) for r, e in WAITING if not r.path.endswith(("/comments", "/reject"))],
+    ids=lambda v: getattr(v, "path", ""),
+)
+def test_user_cannot_be_deactivated_in_the_middle(
+    concurrent_engine: Engine, route: Route, email: str
+) -> None:
+    """確かめたあと確定するまでの間は、その人の無効化・役割変更を待たせる（先に操作、あとに無効化）"""
+    thread, results, user_id, ecu_id = start_call(concurrent_engine, route, email)
+    with sessionmaker(concurrent_engine)() as holder:
+        # 版の行を押さえ、確かめが済んだところで待たせる
+        holder.execute(
+            text("SELECT 1 FROM assessments WHERE ecu_id = :i FOR UPDATE"), {"i": ecu_id}
+        )
+        thread.start()
+        wait_for_lock_waiters(concurrent_engine, 1)
+        with pytest.raises(OperationalError), concurrent_engine.begin() as conn:
+            conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            conn.execute(update(User).where(User.id == user_id).values(is_active=False))
+        holder.rollback()
+    thread.join(timeout=30)
+    assert results == [200]
+
+
 # ---- #9 監査ログ ----
 
 
@@ -575,6 +673,11 @@ def test_duplicate_email_is_same_409(api: Api, existing: str) -> None:
         "<b>@example.com",
         "x@.example.com",
         "x@example..com",
+        # ログイン画面（type=email）が受け付けない形。作ると、画面からログインできない
+        "x@-example.com",
+        "x@example-.com",
+        "x@example.com-",
+        "x@" + "a" * 64 + ".com",
     ],
 )
 def test_bad_email_is_422(api: Api, email: str) -> None:
@@ -900,16 +1003,58 @@ def test_change_password(api: Api) -> None:
     assert login(api, A_EDITOR, NEW_PASSWORD) == 200
 
 
-@pytest.mark.parametrize("current", ["", "wrong", CURRENT_PASSWORD + "x", "あ" * 40])
+@pytest.mark.parametrize(
+    "current", ["", "wrong", CURRENT_PASSWORD + "x", "あ" * 40, "a" * 1025, "\ud800"]
+)
 def test_wrong_current_password_changes_nothing(api: Api, current: str) -> None:
     with_current_passwords(api.session)
     user = api.user(A_EDITOR)
     old, start = user.password_hash, len(logs(api))
-    res = api.put(ME, {"current_password": current, "new_password": NEW_PASSWORD}, A_EDITOR)
+    # 片割れのサロゲートは、JSON の中の \\ud800 という書き方で送る
+    raw = json.dumps({"current_password": current, "new_password": NEW_PASSWORD})
+    res = api.client.put(
+        ME,
+        content=raw,
+        headers=api.headers(A_EDITOR) | {"Content-Type": "application/json"},
+    )
     assert res.status_code == 422 and res.json() == {"detail": "今のパスワードが違います"}
     api.session.expire_all()
     assert api.user(A_EDITOR).password_hash == old
     assert logs(api)[start:] == [(user.id, "password_change_failed", f"user:{user.id}")]
+
+
+def test_too_long_current_password_is_not_computed(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """長すぎる今のパスワードは、NFC・bcrypt の計算に渡さない（行をロックしたまま待たせない）"""
+    seen: list[int] = []
+
+    def verify(password: str, _hash: str | None) -> bool:
+        seen.append(len(password))
+        return False
+
+    monkeypatch.setattr("app.security.verify_password", verify)
+    for length in (1024, 1025):
+        body = {"current_password": "a" * length, "new_password": NEW_PASSWORD}
+        assert api.put(ME, body, A_EDITOR).status_code == 422
+    assert seen == [1024]
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
+def test_same_password_is_422(api: Api, form: str) -> None:
+    """今と同じパスワードには変えられない（管理者の知る初めのパスワードのままになる）"""
+    password = unicodedata.normalize("NFC", "がぎぐげご secret words")
+    user = api.user(A_EDITOR)
+    user.password_hash = hash_password(password)
+    api.session.commit()
+    old, start = user.password_hash, len(logs(api))
+    body = {"current_password": password, "new_password": unicodedata.normalize(form, password)}
+    res = api.put(ME, body, A_EDITOR)
+    assert res.status_code == 422
+    assert res.json() == {"detail": "今と違うパスワードにしてください"}
+    api.session.expire_all()
+    assert api.user(A_EDITOR).password_hash == old
+    assert len(logs(api)) == start
 
 
 def test_locked_user_cannot_change(api: Api) -> None:
