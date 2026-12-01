@@ -83,7 +83,8 @@
         {
           "uses": "actions/checkout",
           "with": {
-            "persist-credentials": false
+            "persist-credentials": false,
+            "fetch-depth": 0
           }
         },
         {
@@ -116,13 +117,19 @@
           "name": "静的解析",
           "if": "${{ !cancelled() }}",
           "working-directory": "backend",
-          "run": "uv run ruff check . ../tools ../tests/ci\nuv run ruff format --check . ../tools ../tests/ci\n"
+          "run": "uv run ruff check . ../tools ../tests/ci ../tests/docs\nuv run ruff format --check . ../tools ../tests/ci ../tests/docs\n"
         },
         {
           "name": "CI の決まりのテスト",
           "if": "${{ !cancelled() }}",
           "working-directory": "backend",
           "run": "uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml > ../test-results/ci.txt 2>&1"
+        },
+        {
+          "name": "品質保証の論証（docs/assurance）のリンク・テストの名前・コミットの検査",
+          "if": "${{ !cancelled() }}",
+          "working-directory": "backend",
+          "run": "uv run pytest ../tests/docs -v --junit-xml=../test-results/docs.xml > ../test-results/docs.txt 2>&1"
         },
         {
           "name": "API のテスト",
@@ -134,7 +141,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=752 --require test_other_company_data_is_404_on_every_route_with_ids=9 --require test_other_company_looks_the_same_as_missing=9 --require test_permission_table=55 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=752 --require test_other_company_data_is_404_on_every_route_with_ids=9 --require test_other_company_looks_the_same_as_missing=9 --require test_permission_table=55 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
