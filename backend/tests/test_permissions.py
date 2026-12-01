@@ -31,6 +31,7 @@ from tests.permissions_table import (
     ROUTES,
     SUPPLIER,
     SUPPLIER_ROLES,
+    SYSADMIN,
     Route,
     company_named_like,
     ecu_by_part_no,
@@ -260,7 +261,8 @@ def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) 
     ("route", "email"),
     [(r, A_USERS[0]) for r in ROUTES if not r.writes and r.kind in (SUPPLIER, BOTH)]
     + [(r, OEM_USERS[1]) for r in ROUTES if not r.writes and r.kind in (OEM, BOTH)]
-    + [(r, A_ADMIN) for r in ROUTES if not r.writes and r.kind == ADMIN],
+    + [(r, A_ADMIN) for r in ROUTES if not r.writes and r.kind == ADMIN]
+    + [(r, OEM_USERS[0]) for r in ROUTES if not r.writes and r.kind == SYSADMIN],
     ids=lambda v: v.path if isinstance(v, Route) else v,
 )
 def test_extra_headers_do_not_change_anything(api: Api, route: Route, email: str) -> None:
@@ -325,6 +327,8 @@ def test_extra_fields_in_other_write_bodies_are_422(api: Api, route) -> None:
     url = route.url(route.own(api.session))
     before = snapshot(api.session)
     for extra in ({"ecu_id": b_ecu.id}, {"supplier_id": b.id}, {"company_id": b.id}):
+        if extra.keys() <= base.keys():
+            continue  # その API の正しい欄（ECU の登録の supplier_id）
         res = api.client.request(route.method, url, json=base | extra, headers=api.headers(email))
         assert res.status_code == 422, (extra, res.text)
     assert snapshot(api.session) == before
