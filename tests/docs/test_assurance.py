@@ -19,11 +19,15 @@ LINK = re.compile(r"\]\(([^)]*)\)")
 # 書いてよい形は「test_x.py::test_y」と「test_y」だけ。ほかの形（フォルダ・[場合] つきなど）は落とす
 TEST_NAME = re.compile(r"(?:(test_\w+)\.py::)?(test_\w+)")
 CODE = re.compile(r"`([^`\n]+)`")
-# 64文字（ファイルの SHA-256）は別物なので、40文字まで。短い数字だけの値（実行の番号・日付）は見ない
+# 64文字（ファイルの SHA-256）は別物なので、40文字まで
 HASH = re.compile(r"`([0-9a-f]{7,40})`")
 PINNED = re.compile(
     r"\| コミット \| `([0-9a-f]{40})`.*\n\| `backend` のハッシュ \| `([0-9a-f]{40})`"
 )
+
+
+# 数字だけの、コミットでない値：日付（8桁）と CI の実行の番号（11桁）
+NOT_COMMIT = re.compile(r"[0-9]{8}|[0-9]{11}")
 
 
 def git(*args: str) -> str:
@@ -38,13 +42,30 @@ def git(*args: str) -> str:
 
 
 def broken_links(doc: Path, text: str) -> list[str]:
-    """http と # は見ない。題名つき・<> の形は、その名前のファイルがないので落ちる"""
+    """http の先は見ない。題名つき・<> の形は、その名前のファイルがないので落ちる"""
     return [
         target
         for target in LINK.findall(text)
-        if not target.startswith(("http://", "https://", "#"))
-        and not (doc.parent / target.split("#")[0]).is_file()
+        if not target.startswith(("http://", "https://")) and not link_works(doc, target)
     ]
+
+
+def link_works(doc: Path, target: str) -> bool:
+    """Git に入っている、リポジトリの中のファイル（# があれば、その見出しもある）"""
+    name, _, anchor = target.partition("#")
+    path = (doc.parent / name).resolve() if name else doc
+    if not path.is_file():
+        return False
+    # リポジトリの外のファイルも、ここで落ちる
+    if path != doc and not git("ls-files", "--", str(path)):
+        return False
+    return not anchor or anchor in anchors(path.read_text(encoding="utf-8"))
+
+
+def anchors(text: str) -> set[str]:
+    """GitHub の見出しの番地（小文字にし、記号を消し、空白を - にする）"""
+    heads = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in heads}
 
 
 def functions() -> dict[str, set[str]]:
@@ -85,11 +106,22 @@ def rows_without_test(text: str) -> list[str]:
     return [r for r in rows if not any(TEST_NAME.fullmatch(c) for c in CODE.findall(r))]
 
 
+def requirements_without_test(text: str) -> list[str]:
+    """「要求」の表にあって、「要求とテスト」のどの行にもない要求"""
+    wanted = text.split("\n## 要求\n")[1].split("\n## ")[0]
+    tested = text.split("\n## 要求とテスト\n")[1].split("\n## ")[0]
+    covered = set()
+    for line in tested.splitlines():
+        if line.startswith("| R"):
+            covered |= set(re.findall(r"R[0-9]+", line.split("|")[1]))
+    return [r for r in re.findall(r"^\| (R[0-9]+) \|", wanted, re.MULTILINE) if r not in covered]
+
+
 def missing_objects(text: str) -> list[str]:
     """この版の履歴にないコミット。履歴の外（マージしていないブランチ・作り直す前のコミット）も落とす。
     「実施」のフォルダのハッシュは、コミットとの組を別に確かめる"""
     trees = {tree for _, tree in PINNED.findall(text)}
-    hashes = [h for h in HASH.findall(text) if len(h) == 40 or not h.isdigit()]
+    hashes = [h for h in HASH.findall(text) if not NOT_COMMIT.fullmatch(h)]
     return [h for h in hashes if h not in trees and not in_history(h)]
 
 
@@ -148,7 +180,9 @@ def test_claim_has_every_section(doc: Path) -> None:
 
 @pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
 def test_every_requirement_row_names_a_test(doc: Path) -> None:
-    assert rows_without_test(doc.read_text(encoding="utf-8")) == []
+    text = doc.read_text(encoding="utf-8")
+    assert rows_without_test(text) == []
+    assert requirements_without_test(text) == []
 
 
 @pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
@@ -165,10 +199,28 @@ def test_folder_hash_belongs_to_commit(doc: Path) -> None:
 
 def test_detects_broken_link() -> None:
     doc = DOCS[0]
-    text = "[a](no-such.md) [b](https://example.com/x) [c](#x) [d](README.md#枠)"
-    assert broken_links(doc, text) == ["no-such.md"]
+    text = "[a](no-such.md) [b](https://example.com/x) [c](#x) [d](README.md#主張の一覧)"
+    assert broken_links(doc, text) == ["no-such.md", "#x"]
+    assert broken_links(doc, "[a](README.md#枠) [b](../../../x.md)") == [
+        "README.md#枠",
+        "../../../x.md",
+    ]
     text = '[a](no-such.md "題") [b](<no-such.md>)'
     assert broken_links(doc, text) == ['no-such.md "題"', "<no-such.md>"]
+
+
+def test_detects_link_to_file_not_in_git(tmp_path: Path) -> None:
+    """手元にだけあるファイル（Git に入っていない・リポジトリの外）は、GitHub では開けない"""
+    untracked = ROOT / "backend" / ".venv" / "pyvenv.cfg"
+    assert untracked.is_file()  # uv が作る、Git の対象外のファイル
+    (tmp_path / "x.md").write_text("", encoding="utf-8")
+    doc = DOCS[0]
+    assert not link_works(doc, "../../backend/.venv/pyvenv.cfg")
+    assert not link_works(doc, (tmp_path / "x.md").as_posix())
+
+
+def test_anchor_of_github() -> None:
+    assert anchors("# A b（c）\n\n## `x`・y-z\n") == {"a-bc", "xy-z"}
 
 
 def test_detects_missing_test() -> None:
@@ -190,23 +242,33 @@ def test_detects_row_without_test() -> None:
     assert rows_without_test(head) == ["表に行がない"]
 
 
+def test_detects_requirement_without_test() -> None:
+    text = "\n## 要求\n\n| R1 | a |\n| R2 | b |\n| R3 | c |\n\n## 要求とテスト\n\n"
+    assert requirements_without_test(text + "| R1・R2 | `test_a` | R3 は見ない |\n") == ["R3"]
+
+
 def test_detects_missing_commit() -> None:
     head = git("rev-parse", "HEAD")
     assert missing_objects(f"`{head}` `{'0' * 40}`") == ["0" * 40]
 
 
-def test_detects_object_outside_history() -> None:
+def test_detects_object_outside_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Git の置き場にあっても、この版の履歴のコミットでなければ落とす"""
+    # 作るコミットは使い捨ての置き場に書く（手元のリポジトリを増やさない）
+    real = ROOT / git("rev-parse", "--git-path", "objects")
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(real))
     tree = git("rev-parse", "HEAD:backend")
     # どのブランチにもないコミット（名前は CI のサーバーにないので、ここで渡す）
     who = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
     alone = git(*who, "commit-tree", tree, "-m", "x")
-    assert len(alone) == 40
+    assert git("cat-file", "-t", alone) == "commit"
     assert missing_objects(f"`{tree}` `{alone}`") == [tree, alone]
 
 
 def test_ignores_run_number_and_date() -> None:
     assert missing_objects("`46608656086` `20261201`") == []
+    assert missing_objects("`1234567`") == ["1234567"]
 
 
 def test_ignores_file_digest() -> None:

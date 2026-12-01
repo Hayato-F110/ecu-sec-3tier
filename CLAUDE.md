@@ -25,7 +25,7 @@
 
 - アプリのコードはほぼそのままで、動かす場所だけを変える。各層の役割はどの環境でも同じ
 - DB の変更は Alembic、テストは pytest（API）と Vitest（画面）、インフラは Terraform、CI は GitHub Actions、課題は Jira
-- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
+- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tests/docs/`（論証の文書の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
 - Python の依存は `uv` で管理し、`uv.lock` をコミット。npm は `save-exact` と lockfile。版は最新の安定版でよい（公開からの日数の制限なし）。入れる前に公式の変更履歴とセキュリティ情報を確かめる
 - 秘密情報（DB のパスワード、JWT の鍵）はローカルでは `.env`（Git の対象外。見本は `env.example`）、AWS 上では **SSM Parameter Store（標準）**。Secrets Manager は使わない（有料）
 - シェルは Windows の PowerShell 7 と Git Bash（どちらも使える）
