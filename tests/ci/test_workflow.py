@@ -22,6 +22,44 @@ PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 USES_WITH_VERSION = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
 
 
+# 検査のコマンド（CLAUDE.md）が、どの job でどう流れるか。空白をそろえて、全体が同じことを見る
+NODE_TEST = "node --test --test-reporter=spec --test-reporter-destination=stdout"
+JUNIT = "--test-reporter=junit --test-reporter-destination"
+EXPECTED: dict[str, list[str]] = {
+    "hooks": [
+        f"{NODE_TEST} {JUNIT}=test-results/hooks.xml tests/hooks/ > test-results/hooks.txt 2>&1",
+        f"{NODE_TEST} {JUNIT}=test-results/compose.xml tests/compose/"
+        " > test-results/compose.txt 2>&1",
+        "python3 tools/ci/report.py test-results --min-tests 155",
+    ],
+    "api": [
+        "uv sync --locked",
+        "uv run ruff check . ../tools ../tests/ci"
+        " uv run ruff format --check . ../tools ../tests/ci",
+        "uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml"
+        " > ../test-results/ci.txt 2>&1",
+        "uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1",
+        "python3 tools/ci/report.py test-results --min-tests 830"
+        " --require test_other_company_data_is_404_on_every_route_with_ids=9"
+        " --require test_other_company_looks_the_same_as_missing=9"
+        " --require test_permission_table=55"
+        " --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY",
+    ],
+    "web": [
+        "npm ci",
+        "npm run lint npm run build",
+        "npm test -- --reporter=default --reporter=junit"
+        " --outputFile.junit=../test-results/web.xml > ../test-results/web.txt 2>&1",
+        "python3 tools/ci/report.py test-results --min-tests 160",
+    ],
+    GATE: ["""echo "$RESULTS" | jq -e 'length == 3 and all(.[]; .result == "success")'"""],
+}
+
+
+def plain(run: str) -> str:
+    return " ".join(run.split())
+
+
 def steps_of(flow: dict) -> list[dict]:
     return [s for job in flow["jobs"].values() for s in job.get("steps", [])]
 
@@ -35,13 +73,17 @@ def problems(flow: dict, text: str) -> list[str]:
         found.append("きっかけは、絞り込みなしの pull_request と main への push だけ")
     if flow.get("permissions") != {"contents": "read"}:
         found.append("全体の権限は contents: read だけ")
-    if flow.get("concurrency", {}).get("cancel-in-progress") != (
-        "${{ github.event_name == 'pull_request' }}"
-    ):
+    pr = "github.event_name == 'pull_request'"
+    if flow.get("concurrency") != {
+        # main は1回ごとに別の組にする（同じ組だと、待っている実行が次の実行に取り消される）
+        "group": f"ci-${{{{ {pr} && github.ref || github.run_id }}}}",
+        "cancel-in-progress": f"${{{{ {pr} }}}}",
+    }:
         found.append("PR の古い実行だけを止める（main は止めない）")
     if flow.get("defaults") != {"run": {"shell": "bash"}}:
         found.append("パイプの途中の失敗も失敗にする（shell: bash）")
-    if "secrets." in text or "secrets[" in text:
+    body = "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines())
+    if re.search(r"\bsecrets\b|github\.token|GITHUB_TOKEN", body):
         found.append("秘密情報の設定を使わない")
     for line in text.splitlines():
         if re.match(r"\s*(- )?uses:", line) and not USES_WITH_VERSION.search(line):
@@ -55,17 +97,32 @@ def problems(flow: dict, text: str) -> list[str]:
             found.append(f"{name}：時間の上限を 30 分までで置く")
         if job.get("continue-on-error"):
             found.append(f"{name}：失敗を見のがさない")
+        if "defaults" in job:
+            found.append(f"{name}：シェルの決まりを job で変えない")
+        runs = [plain(s["run"]) for s in job.get("steps", []) if "run" in s]
+        if name not in EXPECTED:
+            found.append(f"{name}：決めていない job")
+        for command in EXPECTED.get(name, []):
+            if runs.count(command) != 1:
+                found.append(f"{name}：決めた検査がない：{command}")
         if name != GATE and "if" in job:
             found.append(f"{name}：job を条件で飛ばさない")
     gate = flow["jobs"].get(GATE, {})
     if sorted(gate.get("needs", [])) != sorted(n for n in flow["jobs"] if n != GATE):
         found.append("集計の job は、ほかの全部の job を待つ")
+    results = [s.get("env") for s in gate.get("steps", [])]
+    if results != [{"RESULTS": "${{ toJSON(needs) }}"}]:
+        found.append("集計の job は、ほかの job の結果だけを見る")
     if gate.get("if") != "always()":
         found.append("集計の job は、ほかが落ちても必ず動く")
     for step in steps_of(flow):
         uses, label = step.get("uses"), step.get("name") or step.get("uses")
         if "run" in step and "${{" in step["run"]:
             found.append(f"{label}：式を run に埋めず、環境変数で渡す")
+        if "shell" in step or re.search(r"\|\||set \+", step.get("run", "")):
+            found.append(f"{label}：失敗を成功に変えない")
+        if "report.py" in step.get("run", "") and step.get("if") != "always()":
+            found.append(f"{label}：検査が落ちても、漏れの確かめをする")
         if step.get("continue-on-error"):
             found.append(f"{label}：失敗を見のがさない")
         if step.get("if") not in (None, "always()"):
@@ -99,25 +156,6 @@ def test_there_is_a_workflow() -> None:
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
 def test_workflow_follows_the_rules(path: Path) -> None:
     assert problems(*load(path)) == []
-
-
-def test_every_check_is_in_ci() -> None:
-    """検査のコマンド（CLAUDE.md）が、どれも CI で流れる"""
-    runs = "\n".join(s.get("run", "") for s in steps_of(load(CI)[0]))
-    for command in (
-        "node --test",
-        "tests/hooks/",
-        "tests/compose/",
-        "uv run pytest",
-        "uv run ruff check .",
-        "uv run ruff format --check .",
-        "uv run pytest ../tests/ci",
-        "npm ci",
-        "npm run lint",
-        "npm run build",
-        "npm test",
-    ):
-        assert command in runs, command
 
 
 def checkout(flow: dict) -> dict:
@@ -164,6 +202,19 @@ LOOSEN: dict[str, Callable[[dict], None]] = {
     "集計の job を消す": lambda f: f["jobs"].pop(GATE),
     "成功のときだけ上げる": lambda f: upload(f).pop("if"),
     "なくても失敗にしない": lambda f: upload(f)["with"].pop("if-no-files-found"),
+    "main の実行を1つの組にする": lambda f: put(f["concurrency"], "group", "ci"),
+    "手順のシェルを変える": lambda f: put(run_step(f), "shell", "sh"),
+    "job のシェルを変える": lambda f: put(first_job(f), "defaults", {"run": {"shell": "sh"}}),
+    "失敗を成功に変える": lambda f: put(run_step(f), "run", run_step(f)["run"] + " || true"),
+    "パイプの失敗を見ない": lambda f: put(
+        run_step(f), "run", "set +o pipefail\n" + run_step(f)["run"]
+    ),
+    "集計が結果を受け取らない": lambda f: f["jobs"][GATE]["steps"][0].pop("env"),
+    "集計の見方を変える": lambda f: put(f["jobs"][GATE]["steps"][0], "run", 'echo "$RESULTS"'),
+    "決めていない job を足す": lambda f: put(f["jobs"], "other", copy.deepcopy(first_job(f))),
+    "まとめを成功のときだけにする": lambda f: next(
+        s for s in steps_of(f) if "report.py" in s.get("run", "")
+    ).pop("if"),
     "残す日数を減らす": lambda f: put(upload(f)["with"], "retention-days", 1),
 }
 
@@ -177,11 +228,30 @@ def test_loosening_is_found(name: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("job", "index"), [(job, i) for job, commands in EXPECTED.items() for i in range(len(commands))]
+)
+def test_removing_or_changing_a_check_is_found(job: str, index: int) -> None:
+    command = EXPECTED[job][index]
+    for change in ("消す", "弱める"):
+        flow, text = load(CI)
+        steps = flow["jobs"][job]["steps"]
+        step = next(s for s in steps if plain(s.get("run", "")) == command)
+        if change == "消す":
+            steps.remove(step)
+        else:
+            step["run"] = step["run"].rsplit(" ", 1)[0]
+        assert problems(flow, text) != [], change
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "      - uses: actions/checkout@v7.0.1",
         "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "        env: { X: '${{ secrets.GITHUB_TOKEN }}' }",
+        "        env: { X: '${{ secrets.ANY }}' }",
+        "        env: { X: '${{ toJSON(secrets) }}' }",
+        "    secrets: inherit",
+        "        env: { X: '${{ github.token }}' }",
     ],
 )
 def test_loosening_in_text_is_found(line: str) -> None:

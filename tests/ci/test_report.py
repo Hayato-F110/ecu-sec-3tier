@@ -73,6 +73,8 @@ def test_missing_or_broken_file_is_red(tmp_path: Path) -> None:
         [sys.executable, str(REPORT), str(empty), "--min-tests", "1"],
         check=False,
         capture_output=True,
+        # 本物のまとめ（GITHUB_STEP_SUMMARY）に書かない
+        env={},
     )
     assert res.returncode != 0
 
@@ -152,3 +154,23 @@ def test_leak_is_checked_even_if_xml_is_broken(tmp_path: Path) -> None:
     log = "someone@real-company.co.jp"
     assert run(tmp_path, "<testsuites>", "--min-tests", "1", log=log).returncode != 0
     assert not (tmp_path / "log.txt").exists()
+
+
+def test_clean_log_is_printed_after_the_scan(tmp_path: Path) -> None:
+    """検査の出力は、漏れを確かめてから公開の記録（画面）に出す"""
+    res = run(tmp_path, PASSED, "--min-tests", "1", log="2 passed")
+    assert "2 passed" in res.stdout
+
+
+def test_leaked_log_is_not_printed(tmp_path: Path) -> None:
+    log = "2 passed\nsomeone@real-company.co.jp"
+    assert "2 passed" not in run(tmp_path, PASSED, "--min-tests", "1", log=log).stdout
+
+
+def test_log_cannot_give_commands_to_the_runner(tmp_path: Path) -> None:
+    """記録の中の「::命令::」を、GitHub の命令として動かさせない"""
+    out = run(tmp_path, PASSED, "--min-tests", "1", log="::add-path::/tmp/x").stdout.splitlines()
+    stop = next(i for i, line in enumerate(out) if line.startswith("::stop-commands::"))
+    word = out[stop].removeprefix("::stop-commands::")
+    assert len(word) >= 32
+    assert stop < out.index("::add-path::/tmp/x") < out.index(f"::{word}::")

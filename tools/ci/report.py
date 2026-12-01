@@ -9,6 +9,7 @@
 import argparse
 import os
 import re
+import secrets
 import sys
 import xml.etree.ElementTree as ET  # この実行の中で作ったファイルだけを読む
 from pathlib import Path
@@ -51,6 +52,13 @@ def main() -> int:
         problems += [f"{path.name} に{name}がある（上げずに消した）" for name in found]
         if found:
             path.unlink()
+        elif path.suffix == ".txt":
+            # 検査の出力は、漏れがないと分かってから公開の記録（画面）に出す。
+            # 中の「::命令::」を GitHub に実行させないよう、その間だけ命令を止める
+            word = secrets.token_hex(16)
+            print(
+                f"::group::{path.name}\n::stop-commands::{word}\n{text}\n::{word}::\n::endgroup::"
+            )
 
     cases = []
     for path in sorted(args.folder.rglob("*.xml")):

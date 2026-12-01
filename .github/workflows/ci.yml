@@ -12,7 +12,8 @@ permissions:
   contents: read # リポジトリを読むだけ。ほかの権限は全部なし
 
 concurrency:
-  group: ci-${{ github.ref }} # 同じ PR の実行を1つの組にする
+  # PR は同じ PR の実行を1つの組にし、main は1回ごとに別の組にする（待っている実行も取り消されない）
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }} # PR では古い実行を止める。main は全部残す
 
 defaults:
@@ -38,20 +39,25 @@ jobs:
       - name: 記録（コミットと版）
         run: |
           mkdir -p test-results
+          # 値を先に変数に入れる（取れなければ、空のまま記録せずに失敗にする）
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:.claude/hooks)
+          node=$(node --version)
+          compose=$(docker compose version)
           {
-            echo "- PR の先頭 $HEAD_SHA、検査した版 $(git rev-parse HEAD)"
-            echo "- .claude/hooks $(git rev-parse HEAD:.claude/hooks)、Node $(node --version)、$(docker compose version)"
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- .claude/hooks $tree、Node $node、$compose"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Hook のテスト
         run: >-
           node --test --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=test-results/hooks.xml
-          tests/hooks/ 2>&1 | tee test-results/hooks.txt
+          tests/hooks/ > test-results/hooks.txt 2>&1
       - name: compose の設定の検査
         run: >-
           node --test --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=junit --test-reporter-destination=test-results/compose.xml
-          tests/compose/ 2>&1 | tee test-results/compose.txt
+          tests/compose/ > test-results/compose.txt 2>&1
       - name: 結果のまとめ
         if: always() # 検査が落ちても、件数と漏れの確かめをする
         run: python3 tools/ci/report.py test-results --min-tests 155
@@ -94,9 +100,13 @@ jobs:
         run: uv sync --locked
       - name: 記録（コミットと版）
         run: |
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:backend)
+          python=$(uv run --directory backend python --version)
+          db=$(docker compose exec -T db postgres --version)
           {
-            echo "- PR の先頭 $HEAD_SHA、検査した版 $(git rev-parse HEAD)"
-            echo "- backend $(git rev-parse HEAD:backend)、$(uv run --directory backend python --version)、$(docker compose exec -T db postgres --version)"
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- backend $tree、$python、$db"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 静的解析
         working-directory: backend
@@ -105,14 +115,14 @@ jobs:
           uv run ruff format --check . ../tools ../tests/ci
       - name: CI の決まりのテスト
         working-directory: backend
-        run: uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml 2>&1 | tee ../test-results/ci.txt
+        run: uv run pytest ../tests/ci -v --junit-xml=../test-results/ci.xml > ../test-results/ci.txt 2>&1
       - name: API のテスト
         working-directory: backend
-        run: uv run pytest --junit-xml=../test-results/api.xml 2>&1 | tee ../test-results/api.txt
+        run: uv run pytest --junit-xml=../test-results/api.xml > ../test-results/api.txt 2>&1
       - name: 結果のまとめ（他社のデータは 404 のテストの件数も見る）
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests 800
+          python3 tools/ci/report.py test-results --min-tests 830
           --require test_other_company_data_is_404_on_every_route_with_ids=9
           --require test_other_company_looks_the_same_as_missing=9
           --require test_permission_table=55
@@ -139,9 +149,12 @@ jobs:
       - name: 記録（コミットと版）
         run: |
           mkdir -p test-results
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:frontend)
+          node=$(node --version)
           {
-            echo "- PR の先頭 $HEAD_SHA、検査した版 $(git rev-parse HEAD)"
-            echo "- frontend $(git rev-parse HEAD:frontend)、Node $(node --version)"
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- frontend $tree、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（package-lock.json のとおり）
         working-directory: frontend
@@ -155,7 +168,7 @@ jobs:
         working-directory: frontend
         run: >-
           npm test -- --reporter=default --reporter=junit --outputFile.junit=../test-results/web.xml
-          2>&1 | tee ../test-results/web.txt
+          > ../test-results/web.txt 2>&1
       - name: 結果のまとめ
         if: always()
         run: python3 tools/ci/report.py test-results --min-tests 160
