@@ -236,3 +236,23 @@ def test_log_cannot_give_commands_to_the_runner(tmp_path: Path) -> None:
     word = out[stop].removeprefix("::stop-commands::")
     assert len(word) >= 32
     assert stop < out.index("::add-path::/tmp/x") < out.index(f"::{word}::")
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [f"'{SECRET[:12]}...{SECRET[-13:]}'", f"x{SECRET[5:15]}x", f"{SECRET[:20]}\n{SECRET[20:]}"],
+    ids=["both-ends", "middle", "two-lines"],
+)
+def test_pieces_of_a_secret_are_removed(tmp_path: Path, shown: str) -> None:
+    """pytest は長い値を「先頭...末尾」に縮めて出す（CI で実際に残った形）"""
+    args = ("--min-tests", "junit.xml=1", "--secret-env", "MADE_SECRET")
+    res = run(tmp_path, PASSED, *args, env={"MADE_SECRET": SECRET}, log=f"a {shown} b")
+    assert res.returncode == 1
+    left = (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert not any(SECRET[i : i + 10] in left + res.stdout for i in range(len(SECRET) - 9))
+
+
+def test_short_common_pieces_are_not_removed(tmp_path: Path) -> None:
+    args = ("--min-tests", "junit.xml=1", "--secret-env", "MADE_SECRET")
+    res = run(tmp_path, PASSED, *args, env={"MADE_SECRET": SECRET}, log=f"a {SECRET[:9]} b")
+    assert res.returncode == 0

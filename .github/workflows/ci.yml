@@ -129,7 +129,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=88 --min-tests api.xml=752
+          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests api.xml=752
           --require test_other_company_data_is_404_on_every_route_with_ids=9
           --require test_other_company_looks_the_same_as_missing=9
           --require test_permission_table=55

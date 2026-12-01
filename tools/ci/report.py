@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET  # この実行の中で作ったファイル
 from pathlib import Path
 
 MIN_SECRET = 16
+PIECE = 10  # 秘密の値の断片と見なす長さ（短すぎると、関係のない文字に当たる）
 # 見本のドメイン（RFC 2606）だけを許す
 ADDRESS = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[A-Za-z]{2,})")
 DUMMY = re.compile(r"(^|\.)(example\.(com|org|net)|example|invalid|test)$", re.IGNORECASE)
@@ -32,9 +33,12 @@ def redact(text: str, values: list[str]) -> tuple[str, list[str]]:
         if count:
             found.append(name)
     for value in values:
-        if value in text:
+        # pytest は長い値を「先頭...末尾」に縮めて出すので、断片も長い順に消す
+        sizes = range(len(value), PIECE - 1, -1)
+        pieces = [value[i : i + n] for n in sizes for i in range(len(value) - n + 1)]
+        text, count = re.subn("|".join(map(re.escape, pieces)), "（秘密の値を消した）", text)
+        if count:
             found.append("この実行で作った秘密の値")
-            text = text.replace(value, "（秘密の値を消した）")
     real = [m.group(0) for m in ADDRESS.finditer(text) if not DUMMY.search(m.group(1))]
     for address in real:
         text = text.replace(address, "（メールアドレスを消した）")
