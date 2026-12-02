@@ -197,7 +197,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=222"
+          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=223"
         },
         {
           "uses": "actions/upload-artifact",
