@@ -993,3 +993,23 @@ describe("ユーザー管理とパスワードの変更の入口（SC3-16 の画
     expect(await screen.findByLabelText("今のパスワード")).toBeTruthy();
   });
 });
+
+describe("マスタ管理の入口（SC3-16 ② の画面 M1）", () => {
+  const everyone = [
+    ["oem-sys_admin@example.com", true],
+    ["oem-reviewer@example.com", false],
+    ["a-supplier_admin@example.com", false],
+    ["a-editor@example.com", false],
+    ["a-approver@example.com", false],
+  ] as const;
+
+  it.each(everyone)("%s：マスタ管理のリンクは %s", async (email, shown) => {
+    stubApi((url) => json(url.startsWith("/api/matrix") ? MATRIX : []));
+    renderAt("/login");
+    await logIn(email);
+    await screen.findByRole("link", { name: "パスワードの変更" });
+    const link = screen.queryByRole("link", { name: "マスタ管理" });
+    expect(link !== null).toBe(shown);
+    // 直接開いたときの 403 は Master.test.tsx（「403 なら一覧を出さず…」）で確かめる
+  });
+});

@@ -1,0 +1,250 @@
+[
+  {
+    "id": 201,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "ゲートウェイ",
+    "part_no": "DMY-A001",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 202,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "ボディ制御",
+    "part_no": "DMY-A002",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 203,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "パワートレイン制御",
+    "part_no": "DMY-A003",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 204,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "ブレーキ制御",
+    "part_no": "DMY-A004",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 205,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "ステアリング制御",
+    "part_no": "DMY-A005",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 206,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "メーター",
+    "part_no": "DMY-A006",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 207,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "車載情報機器",
+    "part_no": "DMY-A007",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 208,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "テレマティクス",
+    "part_no": "DMY-A008",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 209,
+    "supplier_id": 301,
+    "supplier_name": "架空電装 A 社",
+    "name": "新しい ECU",
+    "part_no": "DMY-A999",
+    "vehicle_model": "架空セダン"
+  },
+  {
+    "id": 210,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "ゲートウェイ",
+    "part_no": "DMY-B001",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 211,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "ボディ制御",
+    "part_no": "DMY-B002",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 212,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "パワートレイン制御",
+    "part_no": "DMY-B003",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 213,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "ブレーキ制御",
+    "part_no": "DMY-B004",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 214,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "ステアリング制御",
+    "part_no": "DMY-B005",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 215,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "メーター",
+    "part_no": "DMY-B006",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 216,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "車載情報機器",
+    "part_no": "DMY-B007",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 217,
+    "supplier_id": 302,
+    "supplier_name": "架空電装 B 社",
+    "name": "テレマティクス",
+    "part_no": "DMY-B008",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 218,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "ゲートウェイ",
+    "part_no": "DMY-C001",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 219,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "ボディ制御",
+    "part_no": "DMY-C002",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 220,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "パワートレイン制御",
+    "part_no": "DMY-C003",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 221,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "ブレーキ制御",
+    "part_no": "DMY-C004",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 222,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "ステアリング制御",
+    "part_no": "DMY-C005",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 223,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "メーター",
+    "part_no": "DMY-C006",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 224,
+    "supplier_id": 303,
+    "supplier_name": "架空電装 C 社",
+    "name": "車載情報機器",
+    "part_no": "DMY-C007",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 225,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "ゲートウェイ",
+    "part_no": "DMY-D001",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 226,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "ボディ制御",
+    "part_no": "DMY-D002",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 227,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "パワートレイン制御",
+    "part_no": "DMY-D003",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 228,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "ブレーキ制御",
+    "part_no": "DMY-D004",
+    "vehicle_model": "架空車 Alpha"
+  },
+  {
+    "id": 229,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "ステアリング制御",
+    "part_no": "DMY-D005",
+    "vehicle_model": "架空車 Beta"
+  },
+  {
+    "id": 230,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "メーター",
+    "part_no": "DMY-D006",
+    "vehicle_model": "架空車 Gamma"
+  },
+  {
+    "id": 231,
+    "supplier_id": 304,
+    "supplier_name": "架空電装 D 社",
+    "name": "車載情報機器",
+    "part_no": "DMY-D007",
+    "vehicle_model": "架空車 Alpha"
+  }
+]

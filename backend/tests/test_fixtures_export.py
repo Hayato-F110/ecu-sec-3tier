@@ -101,6 +101,17 @@ LISTS = {
     "matrix": ("/api/matrix", OEM_REVIEWER),
     "users-supplier-admin": ("/api/users", A_ADMIN),
     "users-sys-admin": ("/api/users", OEM_ADMIN),
+    # マスタ管理（SC3-16 ②。システム管理者だけ）
+    "companies": ("/api/companies", OEM_ADMIN),
+    "ecus-master": ("/api/ecus-master", OEM_ADMIN),
+    "measure-items": ("/api/measure-items", OEM_ADMIN),
+}
+# 見本の名前 → 一覧の1件の「id」の種類
+ROOT_KINDS = {
+    "ecus": "ecu",
+    "companies": "supplier",
+    "ecus-master": "ecu",
+    "measure-items": "item",
 }
 NAMES = [*BY_ECU, *LISTS]
 
@@ -115,7 +126,7 @@ def response_of(api: Api, name: str) -> object:
         path, email = LISTS[name]
         res = api.get(path, email)
     assert res.status_code == 200, res.text
-    return stable_ids(res.json(), {}, "ecu" if name == "ecus" else "")
+    return stable_ids(res.json(), {}, ROOT_KINDS.get(name, ""))
 
 
 def check(path: Path, real: object, update: str | None) -> None:

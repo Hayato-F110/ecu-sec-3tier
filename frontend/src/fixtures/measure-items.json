@@ -1,0 +1,72 @@
+[
+  {
+    "id": 101,
+    "code": "SECURE_BOOT",
+    "title": "セキュアブート",
+    "description": "起動時にソフトの署名を確かめ、改ざんされたソフトを動かさない",
+    "sort_order": 1
+  },
+  {
+    "id": 102,
+    "code": "SECOC",
+    "title": "メッセージ認証（SecOC）",
+    "description": "車内ネットワークのメッセージに認証子を付け、なりすましを防ぐ",
+    "sort_order": 2
+  },
+  {
+    "id": 103,
+    "code": "DEBUG_PORT",
+    "title": "デバッグポートの無効化",
+    "description": "出荷品で JTAG などのデバッグ用の口を閉じる",
+    "sort_order": 3
+  },
+  {
+    "id": 104,
+    "code": "KEY_MGMT",
+    "title": "鍵管理",
+    "description": "鍵を安全な領域に置き、書き込み・更新の手順を決める",
+    "sort_order": 4
+  },
+  {
+    "id": 105,
+    "code": "UPDATE_SIG",
+    "title": "更新ソフトの署名検証",
+    "description": "書き換えるソフトの署名を確かめてから更新する",
+    "sort_order": 5
+  },
+  {
+    "id": 106,
+    "code": "VULN_MON",
+    "title": "脆弱性の監視",
+    "description": "使っている部品の脆弱性情報を集めて評価する",
+    "sort_order": 6
+  },
+  {
+    "id": 107,
+    "code": "DIAG_AUTH",
+    "title": "診断アクセスの認証",
+    "description": "診断機からの書き換え・読み出しの前に認証する",
+    "sort_order": 7
+  },
+  {
+    "id": 108,
+    "code": "IDS",
+    "title": "侵入検知",
+    "description": "車内ネットワークの異常な通信を見つけて記録する",
+    "sort_order": 8
+  },
+  {
+    "id": 109,
+    "code": "SEC_LOG",
+    "title": "セキュリティログ",
+    "description": "セキュリティに関わる出来事を記録し、改ざんを防ぐ",
+    "sort_order": 9
+  },
+  {
+    "id": 110,
+    "code": "CRYPTO",
+    "title": "暗号の実装",
+    "description": "推奨される暗号の方式と鍵の長さを使う",
+    "sort_order": 10
+  }
+]

@@ -344,6 +344,61 @@ export const changePassword = (
     new_password,
   });
 
+/** マスタ管理（SC3-16 ②）。API はシステム管理者だけに 200 を返す */
+export type CompanyRow = { id: number; name: string; type: "oem" | "supplier" };
+export type EcuMasterRow = {
+  id: number;
+  supplier_id: number;
+  supplier_name: string;
+  name: string;
+  part_no: string;
+  vehicle_model: string;
+};
+export type MeasureItemRow = {
+  id: number;
+  code: string;
+  title: string;
+  description: string;
+  sort_order: number;
+};
+export type MasterView = {
+  companies: CompanyRow[];
+  ecus: EcuMasterRow[];
+  items: MeasureItemRow[];
+};
+
+/** マスタ管理の画面を出す役割（API は毎回 DB の役割で判断する） */
+export const MASTER_ROLES = new Set(["sys_admin"]);
+
+/** 3つの一覧をまとめて読む。1つでも失敗したら、その失敗にする（一部だけの表示をしない） */
+export const getMaster = async (token: string): Promise<MasterView> => {
+  const [companies, ecus, items] = await Promise.all([
+    request<CompanyRow[]>(token, "/api/companies"),
+    request<EcuMasterRow[]>(token, "/api/ecus-master"),
+    request<MeasureItemRow[]>(token, "/api/measure-items"),
+  ]);
+  return { companies, ecus, items };
+};
+
+/** 種類は送らない（API がサプライヤに決める） */
+export const createCompany = (token: string, company: { name: string }) =>
+  postJson<CompanyRow>(token, "/api/companies", company);
+
+export const createEcu = (
+  token: string,
+  ecu: {
+    supplier_id: number;
+    name: string;
+    part_no: string;
+    vehicle_model: string;
+  },
+) => postJson<EcuMasterRow>(token, "/api/ecus-master", ecu);
+
+export const createMeasureItem = (
+  token: string,
+  item: Omit<MeasureItemRow, "id">,
+) => postJson<MeasureItemRow>(token, "/api/measure-items", item);
+
 /** 操作は終わったが、そのあとの読み直しに失敗した（操作の失敗と区別して伝える） */
 export class ReloadError extends Error {
   constructor(public readonly reason: unknown) {
