@@ -120,10 +120,17 @@ def prepare(api: Api, who: str, part_no: str | None, increased: bool) -> tuple[E
     return ecu, email
 
 
-def approve_refusal(who: str, part_no: str | None) -> int:
-    """承認できないときの状態コード（200 でなければ何でもよい、にしない。500 を見逃さないため）。
-    承認者でない役割・職務分離は 403、承認待ちでない版と、項目が増えた承認待ちの版は 409"""
-    return 409 if who == A_APPROVER else 403
+NOT_PENDING = "承認待ちの版がありません"
+
+
+def approve_refusal(who: str, part_no: str | None) -> tuple[int, str | None]:
+    """承認できないときの（状態コード、理由）。
+    200 でなければ何でもよい、にしない（500 を見逃さないため）。
+    承認者でない役割・職務分離は 403（理由は見ない）。承認者には、承認待ちでない版は「承認待ちの版が
+    ありません」、項目が増えた承認待ちの版は「未入力の項目があります」の 409（レビュー2回目）"""
+    if who != A_APPROVER:
+        return 403, None
+    return 409, INCOMPLETE if part_no == PENDING else NOT_PENDING
 
 
 CASES = [
@@ -150,9 +157,10 @@ def test_flags_agree_with_the_api(api: Api, who: str, part_no: str | None, incre
     # 承認できないときは何も変わらないので、続けて差し戻しも呼べる
     if not can_approve:
         res = approve(api, ecu, email)
-        assert res.status_code == approve_refusal(who, part_no), res.text
-        if ok:
-            assert res.json()["detail"] == INCOMPLETE
+        code, detail = approve_refusal(who, part_no)
+        assert res.status_code == code, res.text
+        if detail is not None:
+            assert res.json()["detail"] == detail
         assert (reject(api, ecu, email=email).status_code == 200) is can_reject
     else:
         assert approve(api, ecu, email).status_code == 200
@@ -167,8 +175,12 @@ def test_complete_pending_can_be_rejected(api: Api) -> None:
 
 @pytest.mark.parametrize("path", ["draft", "submit", "approve", "reject"])
 def test_writing_responses_have_both_flags(api: Api, path: str) -> None:
-    """保存・申請・承認・差し戻しの応答でも、同じ2つの値を返す"""
+    """保存・申請・承認・差し戻しの応答でも2つの値を返し、直後に同じ人が読んだ値と一致する。
+    書いた人が承認・差し戻しできる版は応答に来ない（入力者は承認者でなく、承認・差し戻しのあとは
+    承認待ちでない）ので、値はどれも False。
+    True の組は上の表と test_reject_then_fill_then_approve で確かめる（レビュー2回目）"""
     ecu = api.ecu(DRAFT if path in ("draft", "submit") else PENDING)
+    caller = A_EDITOR if path in ("draft", "submit") else A_APPROVER
     res = {
         "draft": lambda: api.put(draft_url(ecu), full_body(api.session, "done"), A_EDITOR),
         "submit": lambda: submit(api, ecu),
@@ -178,3 +190,4 @@ def test_writing_responses_have_both_flags(api: Api, path: str) -> None:
     assert res.status_code == 200
     assert res.json()["can_approve"] is False and res.json()["can_reject"] is False
     assert "can_review" not in res.json()
+    assert flags(api, ecu, caller) == (res.json()["can_approve"], res.json()["can_reject"])
