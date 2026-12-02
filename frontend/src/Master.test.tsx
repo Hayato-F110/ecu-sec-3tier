@@ -169,9 +169,23 @@ describe("会社の登録", () => {
     fireEvent.click(button);
     await waitFor(() => expect(button.disabled).toBe(true));
     fireEvent.click(button);
+    // Enter キーなど、ボタンを通らない送信でも2回送らない
+    fireEvent.submit(button.closest("form")!);
+    await new Promise((r) => setTimeout(r, 20));
     expect(posts(calls)).toHaveLength(1);
     finish(json({ id: 998, name: "新しい会社", type: "supplier" }));
     await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it("登録が 403 なら（途中で権限がなくなった）、前に読んだ一覧を消す", async () => {
+    stubApi(() => json({ detail: "x" }, 403));
+    render(<Master token="t" />);
+    await screen.findByRole("button", { name: "会社を登録" });
+    set("会社の名前", "新しい会社");
+    fireEvent.click(screen.getByRole("button", { name: "会社を登録" }));
+    expect(await screen.findByText("この操作の権限がありません")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText(items[0]!.code)).toBeNull();
   });
 });
 
