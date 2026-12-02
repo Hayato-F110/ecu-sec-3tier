@@ -507,12 +507,12 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
     renderAs("approver");
     expect(
       await screen.findByText(
-        "自分が申請・保存した版のため、承認・差し戻しできません",
+        "この版は承認・差し戻しできません（自分が申請・保存した版など）",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
     expect(screen.queryByRole("button", { name: "差し戻し" })).toBeNull();
-    expect(screen.queryByText(/対策項目が増えた/)).toBeNull();
+    expect(screen.queryByText(/未入力の項目があるため/)).toBeNull();
   });
 
   it("対策項目が増えた版（差し戻せるが承認できない）は、差し戻しだけできて、理由が出る（SC3-53）", async () => {
@@ -527,7 +527,7 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
     renderAs("approver");
     expect(
       await screen.findByText(
-        "対策項目が増えたので承認できません。差し戻してください",
+        "未入力の項目があるため、承認できません。差し戻してください",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "承認" })).toBeNull();

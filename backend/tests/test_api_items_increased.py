@@ -78,7 +78,8 @@ def test_approve_is_409_then_can_reject(api: Api) -> None:
 
 
 @pytest.mark.parametrize("email", [B_EDITOR, B_APPROVER, B_ADMIN])
-def test_other_company_looks_the_same_as_missing(api: Api, email: str) -> None:
+def test_other_company_increased_version_is_404(api: Api, email: str) -> None:
+    # 名前を test_permissions.py の全部の API の確かめと分ける（CI の --require は名前で数えるため）
     ecu = api.ecu(PENDING)
     make_incomplete(api, ecu, INCREASED)
     before = snapshot(api.session)
@@ -119,6 +120,12 @@ def prepare(api: Api, who: str, part_no: str | None, increased: bool) -> tuple[E
     return ecu, email
 
 
+def approve_refusal(who: str, part_no: str | None) -> int:
+    """承認できないときの状態コード（200 でなければ何でもよい、にしない。500 を見逃さないため）。
+    承認者でない役割・職務分離は 403、承認待ちでない版と、項目が増えた承認待ちの版は 409"""
+    return 409 if who == A_APPROVER else 403
+
+
 CASES = [
     *[
         (email, part_no)
@@ -142,7 +149,10 @@ def test_flags_agree_with_the_api(api: Api, who: str, part_no: str | None, incre
     assert can_approve is (ok and not increased)
     # 承認できないときは何も変わらないので、続けて差し戻しも呼べる
     if not can_approve:
-        assert approve(api, ecu, email).status_code != 200
+        res = approve(api, ecu, email)
+        assert res.status_code == approve_refusal(who, part_no), res.text
+        if ok:
+            assert res.json()["detail"] == INCOMPLETE
         assert (reject(api, ecu, email=email).status_code == 200) is can_reject
     else:
         assert approve(api, ecu, email).status_code == 200

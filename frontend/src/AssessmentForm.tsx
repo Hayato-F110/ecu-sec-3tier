@@ -426,7 +426,7 @@ export const AssessmentForm = ({
               承認
             </button>
           ) : (
-            <p>対策項目が増えたので承認できません。差し戻してください</p>
+            <p>未入力の項目があるため、承認できません。差し戻してください</p>
           )}
           <label>
             差し戻しの理由
@@ -450,7 +450,7 @@ export const AssessmentForm = ({
         </div>
       )}
       {cannotReview && (
-        <p>自分が申請・保存した版のため、承認・差し戻しできません</p>
+        <p>この版は承認・差し戻しできません（自分が申請・保存した版など）</p>
       )}
       {actionError !== null && actionError.target === target && (
         <ErrorMessage error={actionError.error} />
