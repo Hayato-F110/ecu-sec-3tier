@@ -1,4 +1,4 @@
-# backend/ の外の Python（tools/ci・tests/ci）も、backend と同じ決まりで検査する。
+# backend/ の外の Python（tools/ci・tests/ci・tests/docs）も、backend と同じ決まりで検査する。
 # backend/ の中では backend/pyproject.toml がそのまま使われる（ruff はいちばん近い設定を使う）。
 # 出典：https://docs.astral.sh/ruff/configuration/#config-file-discovery
 extend = "backend/pyproject.toml"
@@ -10,3 +10,4 @@ extend = "backend/pyproject.toml"
 [lint.per-file-ignores]
 # テスト：assert（S101）、見本の秘密の値（S105）、決めた引数だけの起動（S603）
 "tests/ci/**" = ["S101", "S105", "S603"]
+"tests/docs/**" = ["S101"]

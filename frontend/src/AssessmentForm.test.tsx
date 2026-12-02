@@ -361,10 +361,14 @@ describe("対策状況の入力", () => {
 });
 
 describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
-  const pending = (canReview: boolean): AssessmentView =>
+  const pending = (
+    canReject: boolean,
+    canApprove = canReject,
+  ): AssessmentView =>
     view({
       assessment: { id: 7, version: 2, status: "pending" },
-      can_review: canReview,
+      can_approve: canApprove,
+      can_reject: canReject,
     });
   const renderAs = (role: string) =>
     render(<AssessmentForm token="5" ecuId={12} role={role} />);
@@ -503,11 +507,69 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
     renderAs("approver");
     expect(
       await screen.findByText(
-        "未入力の項目があるか、自分の申請のため、この版は承認できません",
+        "この版は承認・差し戻しできません（自分が申請・保存した版など）",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
     expect(screen.queryByRole("button", { name: "差し戻し" })).toBeNull();
+    expect(screen.queryByText(/未入力の項目があるため/)).toBeNull();
+  });
+
+  it("対策項目が増えた版（差し戻せるが承認できない）は、差し戻しだけできて、理由が出る（SC3-53）", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(
+      { status: 200, body: pending(true, false) },
+      {
+        status: 200,
+        body: view({ assessment: { id: 7, version: 2, status: "rejected" } }),
+      },
+    );
+    renderAs("approver");
+    expect(
+      await screen.findByText(
+        "未入力の項目があるため、承認できません。差し戻してください",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+    expect(screen.queryByText(/自分が申請・保存した版/)).toBeNull();
+    await user.type(screen.getByLabelText("差し戻しの理由"), "項目を足して");
+    await user.click(screen.getByRole("button", { name: "差し戻し" }));
+    expect(await screen.findByText("版 2：差し戻し")).toBeTruthy();
+    expect(call(fetchMock, 1)).toEqual({
+      url: "/api/ecus/12/reject",
+      method: "POST",
+    });
+  });
+
+  it("開いたあとに対策項目が増えて承認が 409 なら、読み直して承認ボタンを消し、差し戻しを促す（SC3-53）", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(
+      { status: 200, body: pending(true) },
+      { status: 409, body: { detail: "未入力の項目があります" } },
+      { status: 200, body: pending(true, false) },
+    );
+    renderAs("approver");
+    await user.click(await screen.findByRole("button", { name: "承認" }));
+    expect(
+      await screen.findByText(
+        "未入力の項目があるため、承認できません。差し戻してください",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+    expect(screen.getByRole("button", { name: "差し戻し" })).toBeTruthy();
+    expect(screen.getByText("未入力の項目があります")).toBeTruthy();
+    expect(call(fetchMock, 2)).toEqual({
+      url: "/api/ecus/12/assessment",
+      method: undefined,
+    });
+  });
+
+  it("両方できる版では、できない理由を出さない（SC3-53）", async () => {
+    stubFetch({ status: 200, body: pending(true) });
+    renderAs("approver");
+    expect(await screen.findByRole("button", { name: "承認" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "差し戻し" })).toBeTruthy();
+    expect(screen.queryByText(/承認できません|差し戻しできません/)).toBeNull();
   });
 
   it("入力者に承認・差し戻しのボタン、承認者に申請のボタンは出ない", async () => {
@@ -590,6 +652,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
     stubFetch(
       { status: 200, body: view() },
       { status: 409, body: { detail: "未入力の項目があります" } },
+      { status: 200, body: view() }, // 409 のあとの読み直し（SC3-53）
       { status: 200, body: view() },
     );
     renderAs("editor");
@@ -667,7 +730,8 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
     render(<AssessmentForm token="5" ecuId={12} role={role} />);
   const pendingReview = view({
     assessment: { id: 7, version: 2, status: "pending" },
-    can_review: true,
+    can_approve: true,
+    can_reject: true,
   });
   /** 1回目の取得だけすぐ返し、2回目からは手で返す fetch */
   const manualFetch = (first: AssessmentView) => {

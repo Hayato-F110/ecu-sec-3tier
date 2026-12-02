@@ -25,7 +25,7 @@
 
 - アプリのコードはほぼそのままで、動かす場所だけを変える。各層の役割はどの環境でも同じ
 - DB の変更は Alembic、テストは pytest（API）と Vitest（画面）、インフラは Terraform、CI は GitHub Actions、課題は Jira
-- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
+- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tests/docs/`（論証の文書の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
 - Python の依存は `uv` で管理し、`uv.lock` をコミット。npm は `save-exact` と lockfile。版は最新の安定版でよい（公開からの日数の制限なし）。入れる前に公式の変更履歴とセキュリティ情報を確かめる
 - 秘密情報（DB のパスワード、JWT の鍵）はローカルでは `.env`（Git の対象外。見本は `env.example`）、AWS 上では **SSM Parameter Store（標準）**。Secrets Manager は使わない（有料）
 - シェルは Windows の PowerShell 7 と Git Bash（どちらも使える）
@@ -107,7 +107,8 @@
 
 - Hook のテスト：`node --test tests/hooks/`
 - compose の設定の検査（3層は起動しない）：`node --test tests/compose/`
-- CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci`・`uv run ruff format --check . ../tools ../tests/ci`
+- CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci ../tests/docs`・`uv run ruff format --check . ../tools ../tests/ci ../tests/docs`
+- 品質保証の論証（`docs/assurance/`）のリンク・テストの名前・コミット：`cd backend && uv run pytest ../tests/docs`
 - CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら `--min-tests`・`--require` の件数を上げる
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う

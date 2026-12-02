@@ -222,9 +222,11 @@ class EntryOut(BaseModel):
 class AssessmentView(BaseModel):
     assessment: AssessmentOut | None
     entries: list[EntryOut]
-    # ログインした人がこの版を承認・差し戻しできるか（承認者で、申請者本人でなく、承認待ち）。
+    # ログインした人がこの版を差し戻せるか（承認者で、申請者・保存した人でなく、承認待ち）と、
+    # 承認できるか（それに加えて全項目が入力済み。SC3-53）。
     # 画面はこの欄でボタンを出し分ける（決まりを API の1か所に置く）
-    can_review: bool = False
+    can_approve: bool = False
+    can_reject: bool = False
 
 
 # ---- 一括確認マトリクス（メーカー用）。返す欄はここで決めたものだけ ----
