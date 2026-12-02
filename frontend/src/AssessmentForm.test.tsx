@@ -541,6 +541,29 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
     });
   });
 
+  it("開いたあとに対策項目が増えて承認が 409 なら、読み直して承認ボタンを消し、差し戻しを促す（SC3-53）", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(
+      { status: 200, body: pending(true) },
+      { status: 409, body: { detail: "未入力の項目があります" } },
+      { status: 200, body: pending(true, false) },
+    );
+    renderAs("approver");
+    await user.click(await screen.findByRole("button", { name: "承認" }));
+    expect(
+      await screen.findByText(
+        "未入力の項目があるため、承認できません。差し戻してください",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+    expect(screen.getByRole("button", { name: "差し戻し" })).toBeTruthy();
+    expect(screen.getByText("未入力の項目があります")).toBeTruthy();
+    expect(call(fetchMock, 2)).toEqual({
+      url: "/api/ecus/12/assessment",
+      method: undefined,
+    });
+  });
+
   it("両方できる版では、できない理由を出さない（SC3-53）", async () => {
     stubFetch({ status: 200, body: pending(true) });
     renderAs("approver");
@@ -629,6 +652,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
     stubFetch(
       { status: 200, body: view() },
       { status: 409, body: { detail: "未入力の項目があります" } },
+      { status: 200, body: view() }, // 409 のあとの読み直し（SC3-53）
       { status: 200, body: view() },
     );
     renderAs("editor");

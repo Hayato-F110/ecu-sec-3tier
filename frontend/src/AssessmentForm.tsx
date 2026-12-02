@@ -292,6 +292,18 @@ export const AssessmentForm = ({
     } catch (e: unknown) {
       if (currentTarget.current !== sentFor) return;
       setActionError({ target: sentFor, error: e });
+      // 409 は、開いたあとに版や対策項目が変わったとき。読み直して、出すボタンと案内を今の状態にする
+      // （項目が増えた承認待ちの版で、承認ボタンが残り続けないように。SC3-53 のレビュー2回目）
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const latest = await getAssessment(token, ecuId);
+          if (currentTarget.current !== sentFor) return;
+          setView(latest);
+          setRows(rowsOf(latest));
+        } catch {
+          // 読み直しの失敗は出さない（409 の理由はすでに出している）
+        }
+      }
     } finally {
       setActing(false);
     }
