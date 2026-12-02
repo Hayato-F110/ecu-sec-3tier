@@ -8,11 +8,13 @@ API を変えて落ちたら、`UPDATE_FIXTURES=1` を付けて流して書き�
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
-from app.models import Ecu
+from app.models import AuditLog, Ecu
 from tests.api_helpers import Api
 from tests.test_api_ecus import (
     A_ADMIN,
@@ -30,7 +32,15 @@ FIXTURES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "fixtures"
 UPDATE = "UPDATE_FIXTURES"
 
 # 番号の種類 → 最初の番号。種類ごとに離し、別の種類の番号と取り違えたら分かるようにする
-FIRST = {"item": 101, "ecu": 201, "supplier": 301, "version": 401, "comment": 501, "user": 601}
+FIRST = {
+    "item": 101,
+    "ecu": 201,
+    "supplier": 301,
+    "version": 401,
+    "comment": 501,
+    "user": 601,
+    "log": 701,
+}
 # 欄の名前 → 番号の種類
 # 会社の番号は、マトリクスの supplier_id と同じ種類
 ID_KINDS = {
@@ -38,6 +48,7 @@ ID_KINDS = {
     "ecu_id": "ecu",
     "supplier_id": "supplier",
     "company_id": "supplier",
+    "next_before_id": "log",
 }
 # 親の欄の名前 → その中の「id」の種類
 PARENT_KINDS = {
@@ -47,6 +58,7 @@ PARENT_KINDS = {
     "answers": "comment",
     "users": "user",
     "companies": "supplier",
+    "user": "user",
 }
 
 
@@ -105,6 +117,8 @@ LISTS = {
     "companies": ("/api/companies", OEM_ADMIN),
     "ecus-master": ("/api/ecus-master", OEM_ADMIN),
     "measure-items": ("/api/measure-items", OEM_ADMIN),
+    # 監査ログ（SC3-16 ③。システム管理者だけ）。中身は audit_rows で決まった行だけにする
+    "audit-logs": ("/api/audit-logs", OEM_ADMIN),
 }
 # 見本の名前 → 一覧の1件の「id」の種類
 ROOT_KINDS = {
@@ -116,8 +130,45 @@ ROOT_KINDS = {
 NAMES = [*BY_ECU, *LISTS]
 
 
+def audit_rows(api: Api) -> None:
+    """監査ログを決まった3行にする（日時は流すたびに変わるので決めて入れる）。
+    した人がいる行・いない行・画面が知らない action の行"""
+    s = api.session
+    s.execute(text("DELETE FROM audit_logs"))
+    editor = api.user(A_EDITOR)
+    at = datetime(2026, 12, 2, 1, 2, 3, tzinfo=UTC)
+    s.add_all(
+        [
+            AuditLog(user_id=None, action="login_failed", target="user:unknown", created_at=at),
+            AuditLog(
+                user_id=editor.id,
+                action="save_draft",
+                target="assessment:1",
+                ip="203.0.113.7",
+                created_at=at,
+            ),
+            AuditLog(user_id=editor.id, action="future_action", target="x:1", created_at=at),
+        ]
+    )
+    s.flush()
+
+
+def audit_page(body: dict) -> object:
+    """監査ログの1ページ。「items」は対策項目の欄と同じ名前なので、行ごとに置きかえる"""
+    seen: dict[tuple[str, int], int] = {}
+    items = [stable_ids(row, seen, "log") for row in body["items"]]
+    before = stable_ids({"next_before_id": body["next_before_id"]}, seen)
+    assert isinstance(before, dict)
+    return {"items": items, **before}
+
+
 def response_of(api: Api, name: str) -> object:
     ecu = new_ecu(api)
+    if name == "audit-logs":
+        audit_rows(api)
+        res = api.get(LISTS[name][0], LISTS[name][1])
+        assert res.status_code == 200, res.text
+        return audit_page(res.json())
     if name in BY_ECU:
         part_no, tail, email = BY_ECU[name]
         target = ecu if part_no is None else api.ecu(part_no)
