@@ -328,7 +328,7 @@ class UsersView(BaseModel):
 class PasswordChangeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    current_password: Annotated[str, Field(max_length=1024)]
+    current_password: str  # 長さは API の中で見る（長すぎる値も、失敗として記録する）
     new_password: str
 
 

@@ -345,8 +345,18 @@ export const changePassword = (
     new_password,
   });
 
+/** 操作は終わったが、そのあとの読み直しに失敗した（操作の失敗と区別して伝える） */
+export class ReloadError extends Error {
+  constructor(public readonly reason: unknown) {
+    super(
+      `操作は終わりました。一覧を読み直せませんでした（${messageOf(reason)}）`,
+    );
+  }
+}
+
 /** 失敗をオーナーに見せる文言。画面で隠すのではなく、API の判断をそのまま伝える */
 export const messageOf = (error: unknown): string => {
+  if (error instanceof ReloadError) return error.message;
   if (!(error instanceof ApiError))
     return "通信に失敗しました。API が動いているか確かめてください";
   switch (error.status) {

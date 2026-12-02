@@ -11,16 +11,14 @@
 """
 
 import re
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import password_policy, security
 from app.api.ecus import client_ip
-from app.config import Settings
 from app.deps import (
     OEM_ROLES,
     SUPPLIER_ROLES,
@@ -29,7 +27,7 @@ from app.deps import (
     ManagedUser,
     MemberUser,
     current_user_error,
-    get_settings_dep,
+    recheck_user,
 )
 from app.models import AuditLog, Company, User
 from app.schemas import (
@@ -45,9 +43,11 @@ from app.schemas import (
 router = APIRouter(prefix="/api", tags=["users"])
 
 # 見やすい文字だけの、ふつうの形（実在するかは確かめない。メールを送らないため）
-EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# @ の後ろは、ログイン画面の type=email が受け付ける形（HTML の決まり。点で区切った1つは
+# 63文字まで、ハイフンで始まらず終わらない）。受け付けない形で作ると、画面からログインできない
+LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+EMAIL = re.compile(rf"[A-Za-z0-9._%+'-]+@{LABEL}(?:\.{LABEL})+")
 EMAIL_MAX = 254  # users.email と同じ
-AppSettings = Annotated[Settings, Depends(get_settings_dep)]
 
 
 def unprocessable(detail: str) -> HTTPException:
@@ -82,12 +82,8 @@ def lock_company_and_recheck(db: Session, admin: User, company_id: int) -> Compa
         .order_by(Company.id)
         .with_for_update(key_share=True)
     ).all()
-    role = admin.role
-    db.refresh(admin)  # ロックを待つ間の変更を読み直す
-    if not admin.is_active:
-        raise current_user_error()
-    if admin.role != role:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
+    # 無効化・役割変更は会社の行を先にロックするので、ここで利用者の行を押さえなくてよい
+    recheck_user(db, admin, lock=False)
     return next((c for c in companies if c.id == company_id), None)
 
 
@@ -113,9 +109,7 @@ def list_users(admin: AdminUser, db: Db) -> UsersView:
 
 
 @router.post("/users", response_model=UserOut)
-def create_user(
-    body: UserCreateIn, admin: AdminUser, db: Db, request: Request, settings: AppSettings
-) -> UserOut:
+def create_user(body: UserCreateIn, admin: AdminUser, db: Db, request: Request) -> UserOut:
     if admin.role == "sys_admin":
         if body.company_id is None:
             raise unprocessable("会社を選んでください")
@@ -130,9 +124,7 @@ def create_user(
     check_role(body.role, company)
     if len(body.email) > EMAIL_MAX or not EMAIL.fullmatch(body.email):
         raise unprocessable("メールアドレスの形が正しくありません")
-    problem = password_policy.problem_with(
-        body.password, settings.password_min_length, body.email, company.name
-    )
+    problem = password_policy.problem_with(body.password, body.email, company.name)
     if problem:
         raise unprocessable(problem)
 
@@ -184,7 +176,7 @@ def patch_user(
 
 @router.put("/me/password", response_model=PasswordChangedOut)
 def change_password(
-    body: PasswordChangeIn, user: MemberUser, db: Db, request: Request, settings: AppSettings
+    body: PasswordChangeIn, user: MemberUser, db: Db, request: Request
 ) -> PasswordChangedOut:
     """自分のパスワードを変える。今のパスワードの誤りは 422（403 だと画面が「権限がない」と読み、
     401 だとログアウトになる）。失敗の回数の制限はまだない（SC3-36）"""
@@ -192,16 +184,19 @@ def change_password(
     db.refresh(user, with_for_update={"key_share": True})
     if not user.is_active:  # 待つ間に無効になった
         raise current_user_error()
-    if not security.verify_password(body.current_password, user.password_hash):
+    # 長すぎる値も「違う」として記録を残す（本文の検査で断ると、記録を残さずに試せる）
+    too_long = len(body.current_password) > password_policy.MAX_INPUT_CHARS
+    if too_long or not security.verify_password(body.current_password, user.password_hash):
         log(db, request, user, "password_change_failed", f"user:{user.id}")
         db.commit()
         raise unprocessable("今のパスワードが違います")
     company = db.get_one(Company, user.company_id)
-    problem = password_policy.problem_with(
-        body.new_password, settings.password_min_length, user.email, company.name
-    )
+    problem = password_policy.problem_with(body.new_password, user.email, company.name)
     if problem:
         raise unprocessable(problem)
+    # 管理者が決めた初めのパスワードのままで「変えた」ことにしない
+    if security.verify_password(body.new_password, user.password_hash):
+        raise unprocessable("今と違うパスワードにしてください")
     user.password_hash = security.hash_password(body.new_password)
     log(db, request, user, "password_changed", f"user:{user.id}")
     db.commit()
