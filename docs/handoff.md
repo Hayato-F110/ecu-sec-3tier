@@ -1,57 +1,54 @@
 # 引き継ぎ
 
-最終更新：2026-12-01 18:48（5時間の使用量 94% で止め、`/end-day` を行った）
+最終更新：2026-12-02 18:20（オーナーの指示で、キリのよいところで `/end-day` を行った）
 
 ## いまの状態
 
-- スプリント4（11/30 17:43〜12/3 23:00）。今日の完了：SC3-40・SC3-68。マージ：[PR #68](https://github.com/Hayato-F110/ecu-sec-3tier/pull/68)（CI）・#69〜#72・[PR #73](https://github.com/Hayato-F110/ecu-sec-3tier/pull/73)（SC3-58 の論証の文書。リリースへの添付は**オーナーの承認待ち**なので SC3-58 はまだ完了にしない）
-- **SC3-16 ①**：[PR #74](https://github.com/Hayato-F110/ecu-sec-3tier/pull/74)（`feature/SC3-16-users`、元の作業場所）。レビュー2回で終了、直しの証拠の表あり。**最後のレビューのあとに直したので、マージはオーナーが決める**（まだ聞いていない）。CI の結果を PR の `@@CI@@` に書く（説明のファイル `tmp/pr-16-1.md`）
-- **SC3-53**：`feature/SC3-53-reject`（`b718fdf`、push 済み、`.claude/worktrees/SC3-53`）。赤51件→緑294件、API 10通り・画面5通りを外して全部落ちた（`tmp/run53-1201.txt`・`tmp/mut53w.mjs`）。① の後の版ではないので、① のマージのあと main を取り込む（`own_work` と ① の文「保存・申請した人」・`record_editor`、画面の文が食い違う）→ CI の件数を上げる → レビュー → PR
-- **SC3-16 ②（マスタ管理）**：`feature/SC3-16-master`（`f55d998`、push 済み、`.claude/worktrees/SC3-16m`）。API のテストと実装を書いた途中。**テストは1回も流していない。実装を赤より先に書いた**ので、`tmp/red16m.mjs` で実装を外した赤を見る（途中で止めると `app` の4ファイルが外れたまま残る。戻すのは `tmp/restore16m.py` と移行の `.off`）。M8 のテストは SC3-53 の `can_reject` を使う。画面・文書（`docs/test-plans/SC3-16.md` に ②③ と決定 E〜J）はまだ
-- 決定 O（SHA 固定の必須、main に `ci-ok` の必須）：オーナーが設定し、効いていることを確かめた。**文書だけの PR も CI の緑を待つ**
+- スプリント4（11/30 17:43〜12/3 23:00）。ゴール「管理機能と CI が完成。AWS 上に RDS ができる」。**範囲とゴールは変えない**（12/2 にオーナーが決めた。終わらなかった分はふりかえりで扱う）
+- **作業の順番**（12/2 にオーナーが変えた）：SC3-16 ②③ → SC3-27 → SC3-18 → SC3-17 B・C と SC3-57
+- **SC3-16 ②（マスタ管理）**：[PR #81](https://github.com/Hayato-F110/ecu-sec-3tier/pull/81)（`feature/SC3-16-master`、`4e37c4d`、`.claude/worktrees/SC3-16m`）。全体の検査は全部通過（API 1205・画面 223 など）。守りを外す確かめは API 16件・画面8件がすべて落ちた。**最後のレビューのあとに 4e37c4d（CI の件数）があるので、マージはオーナーが決める**（CI の結果と直しの証拠の表を添えて聞く）
+- **SC3-16 ③（監査ログ）**：`feature/SC3-16-audit`（push していない、`.claude/worktrees/SC3-16a`）。② のマージのあと main を取り込み → CI の件数 → 全体の検査 → レビュー2回 → PR
+- **SC3-27（API 用の DB ユーザー）**：`feature/SC3-27-db-roles`（push 済み、PR はまだ、`.claude/worktrees/SC3-27`）。関係するテストは通過。残り：② ③ のマージのあと main を取り込み、マスタ・監査ログの表の権限を確かめる（`db_roles.GRANTS`）→ CI の件数 → 守りを外す確かめ（`tmp/mut-27-1202.py`）→ 全体の検査 → レビュー2回 → PR。**オーナーの作業**（下）が要る
+- SC3-53：PR #77 をマージ済み。Jira はまだ「進行中」。完了条件の表を書いて閉じる
+- SC3-70（CI の件数を書く道具）：スプリント5
 
 ## 確かめ用の使い捨て DB
 
-`tmp/testdb.sh up <番号>`・`run <番号> <コマンド>`（`MSYS_NO_PATHCONV=1` を付ける）。並べて流せる。全部止めた。`test_api_users` など全体は手元で約9分、CI では約3分
+`tmp/testdb.sh up <番号>`・`run <番号> <コマンド>`（`MSYS_NO_PATHCONV=1` を付ける）。1番と2番が動いている。**止めたら、処理の一覧で pytest が残っていないか確かめる**（PowerShell の `Get-CimInstance Win32_Process`）
 
 ## 次にやること
 
-1. PR #74 の CI を見て、オーナーにマージを聞く → SC3-53 → SC3-16 ②③（期限 12/2）
-2. SC3-17 B（差分・SC3-57）→ C（CSV・XSS）→ SC3-27 → SC3-18（PostgreSQL の版を決めてから）
-3. 12/2 の終わりに SC3-16 が閉じていなければ、版の差分表示を外すかを相談。12/3 はふりかえり（japanese-reply の回数、test-plan-reviewer の質、残りのポイント、`tmp/` の片付け）
-4. 片付け：マージ済みの worktree（SC3-17・SC3-16-tmp・SC3-68・SC3-58）とブランチ、手元の main の `git pull --ff-only`
-5. `aws-mcp` の道具の一覧が読めない（12/3 までに確かめる）
-6. 出力の乱れ（「では。」の行が並ぶ）：要約のあと再発していない。また起きたら記録する
+1. PR #81 の CI を確かめ、オーナーにマージを聞く（PR の番号を書いて、直しの証拠の表つきで）
+2. SC3-53 を閉じる（完了条件の表）
+3. ② のマージ後：③ → SC3-16 を閉じる → SC3-27 → SC3-18（PostgreSQL の版を決めてから。`/aws-session 開始`）→ SC3-17 B・C と SC3-57
+4. 12/3 の終わり：`/design-decisions`・`/retro`（見積もりと実際の差、1件の PR の時間、止めた処理が残った件）・`/end-day`
+5. 片付け：マージ済みの worktree とブランチ（SC3-53・SC3-16 の元の場所など）。`tmp/` の片付けは `/retro` で承認をもらう
 
 ## オーナーにお願いすること
 
-- PR #74 のマージの決定（CI が緑になってから、証拠の表つきで聞く）
+- PR（②）のマージの決定（PR を出したら、番号を書いて聞く）
+- SC3-27：`.env` に2行を足す（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）。**API 用の名前は、今の `POSTGRES_USER` と違う名前にする**（古い見本の持ち主の名前は `ecu_sec_app` なので、そのときは `ecu_sec_api` など）。同じ名前なら `db_roles` が止める。手順は PR で渡す
 - SC3-58：CI の結果をリリースに付ける承認
-- SC3-27 の環境変数2行、SC3-18 の AWS の画面の作業（手順はこれから）
+- SC3-18：AWS の画面の作業（手順はこれから）
 
 ## 申し送り
 
-- `frontend/src/api.ts` の先頭の注記（「Day 7 以降に自動生成を見直す」）は古い。SC3-30 で別の方法に決めた。SC3-47 で直す
+- `frontend/src/api.ts` の先頭の注記（「Day 7 以降に自動生成を見直す」）は古い。SC3-47 で直す
 - 承認・差し戻し・確認のロックは、外しても落ちるテストがない（SC3-55）
-- 残るリスク（SC3-30）：ログインと書き込みの応答の見本は手書き、マトリクスの見本の未読は0件
+- ② の残るリスク：重複の比べ方（`lower()`）は DB の言語の設定に頼る（RDS で確かめる、SC3-18）。登録の本文に受け取る段階の長さの上限がない。守りの決まり7のマスタへの当てはめ方をオーナーに確かめてもらう
 
 ## つまずき防止のメモ
 
-- **画面のテスト（Vitest）は、作業フォルダのドライブ名が小文字の `c:` だと全部落ちる**（「Vitest failed to find the current suite」）。Bash では `cd /c/...` してから流す。11/27 も、作業場所が `c:\` に変わった直後に起きた。11/28 には、`C:` でもバックグラウンドで流したときに1回だけ同じエラーが出た（前で流し直すと通った。原因は分からない）
-- `python` は `backend/.venv` を指す。python-pptx などはシステムの Python 3.14 に入っている
-- worktree には `.env` がないので、API のテストは元の作業場所で `git checkout --detach <ブランチ>` して流す
+- **画面のテスト（Vitest）は、作業フォルダのドライブ名が小文字の `c:` だと全部落ちる**（「failed to find the current suite」）。PowerShell で `Set-Location 'C:\…\frontend'` してから流す
+- **全体の検査は push の直前に1回**。流している間はその作業場所のファイルを変えない（`/story`）
+- **`/code-review` の結果は、受け取ったらすぐ `tmp/review-SC3-xx-<回>-MMDD.md` に保存する**
+- 同時の操作のテストを含む確かめ（守りを外す確かめなど）と、ほかの重いテストを同時に流さない（PC が重いと結果に響く）
+- コマンドや追記の文に `.env` の文字があると、Hook `protect-secrets` が止める（文書の追記は編集の道具で）
+- worktree には `.env` がないので、API のテストは `tmp/testdb.sh run <番号>` で使い捨ての DB に流す
 - GitHub はマージのときにリモートのブランチを消す。`git push origin --delete` の「remote ref does not exist」は失敗ではない
 - Jira の遷移は `transitionId`（31 完了・21 進行中）。開始日（customfield_10015）は遷移と別に `editJiraIssue` で
-- Docker Desktop が起動していないと、テストは DB に接続できず全部止まる（`$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe`）
-- compose のネットワークを変えたら `docker compose down`（`-v` なし）→ `up -d`。起動直後は数秒待つ（`tmp/recreate-and-test.sh`）
-- nginx は 127.0.0.1・localhost の Host にだけ応答する（SC3-29）
-- 検査の出力はパイプにつながず、`tmp/` のファイルに書いてから読む（Hook が止める）
+- Docker Desktop が起動していないと、テストは DB に接続できず全部止まる
+- 検査の出力はパイプにつながず、`tmp/` のファイルに書いてから読む
 - Git Bash で `origin/main:パス` を使うときは `MSYS_NO_PATHCONV=1`
-- `node -e` に正規表現のバックスラッシュを書くと Hook が止める。スクリプトは `tmp/` のファイルに
-- コマンドの中に `.env` の文字があると、Hook `protect-secrets` が止める
-- `tests/web/nginx.test.mjs` に `prettier --write` をかけない
-- FastAPI 0.165 の API の一覧は `tests/test_auth.py` の `api_routes` でたどる
-- 作業時間：前回の `/end-day` のコミットの時刻から `node tmp/worktime-since.mjs <時刻> < /dev/null`
-- Starlette の公式サイトが引けないときは `backend/.venv/Lib/site-packages/starlette/` のソースで確かめる
-- 前の会話で `/code-review` を済ませた PR も、Hook `review-before-pr` が数える（SC3-48。同じ場所・同じブランチ・最後のコミットのあと）
-- 判断を外す確かめ（`tmp/mut-sprint3.mjs`）のように元の場所のコードを書き換える処理の間は、元の場所で git の切り替えをしない
+- 元の場所のコードを書き換える確かめ（`tmp/mut-*.py`）の間は、その作業場所で git の切り替えをしない
+- 前の会話で `/code-review` を済ませた PR も、Hook `review-before-pr` が数える（SC3-48）
