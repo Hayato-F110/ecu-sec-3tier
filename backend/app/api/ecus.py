@@ -111,7 +111,10 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
     # 版がまだない ECU でも同じ。空の一覧を返すと、画面に入力欄が出ず、最初の下書きを作れない
     rows: Sequence[tuple[MeasureItem, AssessmentEntry | None]]
     if assessment is None:
-        items = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order)).all()
+        # 並びの番号が同じ項目は番号の順（登録で同じ値ができる。ほかの API と同じ順にする）
+        items = db.scalars(
+            select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)
+        ).all()
         rows = [(m, None) for m in items]
     else:
         rows = (
@@ -124,7 +127,7 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
                         AssessmentEntry.assessment_id == assessment.id,
                     ),
                 )
-                .order_by(MeasureItem.sort_order)
+                .order_by(MeasureItem.sort_order, MeasureItem.id)
             )
             .tuples()
             .all()

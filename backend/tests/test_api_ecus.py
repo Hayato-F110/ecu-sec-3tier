@@ -19,6 +19,7 @@ from app.models import (
     AuditLog,
     Comment,
     CommentRead,
+    Company,
     Ecu,
     MeasureItem,
     User,
@@ -102,7 +103,17 @@ def snapshot(s: Session) -> tuple:
     editors = sorted(
         s.execute(select(AssessmentEditor.assessment_id, AssessmentEditor.user_id)).tuples()
     )
-    return vs, es, logs, cs, reads, us, editors
+    # 会社・ECU・対策項目も比べる（断られた登録で、何も増えないこと。SC3-16 ②）
+    masters = [
+        (c.id, c.name, c.type) for c in s.scalars(select(Company).order_by(Company.id))
+    ] + [
+        (e.id, e.supplier_id, e.name, e.part_no, e.vehicle_model)
+        for e in s.scalars(select(Ecu).order_by(Ecu.id))
+    ] + [
+        (i.id, i.code, i.title, i.description, i.sort_order)
+        for i in s.scalars(select(MeasureItem).order_by(MeasureItem.id))
+    ]  # fmt: skip
+    return vs, es, logs, cs, reads, us, editors, masters
 
 
 def item_ids(s: Session) -> list[int]:

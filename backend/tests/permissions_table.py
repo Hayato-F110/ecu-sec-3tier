@@ -25,6 +25,7 @@ SUPPLIER = "supplier"
 OEM = "oem"
 BOTH = "both"
 ADMIN = "admin"  # サプライヤ管理者（自社）とシステム管理者（全社）だけ
+SYSADMIN = "sysadmin"  # システム管理者だけ（マスタ管理・監査ログ）
 SUPPLIER_ROLES = ("editor", "approver", "supplier_admin")
 OEM_ROLES = ("sys_admin", "reviewer")
 
@@ -195,6 +196,23 @@ def new_user_body(s: Session) -> dict:
     return {"email": "new-user@example.com", "password": NEW_PASSWORD, "role": "editor"}
 
 
+def company_body(_s: Session) -> dict:
+    return {"name": "架空新設電装"}
+
+
+def ecu_master_body(s: Session) -> dict:
+    return {
+        "supplier_id": company_named_like(s, SUPPLIER, "a").id,
+        "name": "新しい ECU",
+        "part_no": "DMY-NEW1",
+        "vehicle_model": "架空セダン",
+    }
+
+
+def item_body(_s: Session) -> dict:
+    return {"code": "NEW_ITEM", "title": "新しい対策", "description": "説明", "sort_order": 500}
+
+
 def patch_body(_s: Session) -> dict:
     return {"is_active": False}
 
@@ -242,6 +260,10 @@ SUPPLIER_READ = dict.fromkeys(SUPPLIER_ROLES, 200) | dict.fromkeys(OEM_ROLES, 40
 # 管理者の行は、サプライヤ管理者を先頭にする（余計な欄のテストが、先頭の役割で呼ぶ）
 ADMIN_ONLY = {"supplier_admin": 200, "sys_admin": 200} | dict.fromkeys(
     ("editor", "approver", "reviewer"), 403
+)
+
+SYSADMIN_ONLY = {"sys_admin": 200} | dict.fromkeys(
+    ("supplier_admin", "editor", "approver", "reviewer"), 403
 )
 
 ROUTES: tuple[Route, ...] = (
@@ -375,6 +397,13 @@ ROUTES: tuple[Route, ...] = (
         probes=lambda s: [with_current_passwords(s)],
         body=password_body,
     ),
+    # マスタ管理（SC3-16 ②）
+    Route("GET", "/api/companies", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/companies", SYSADMIN, SYSADMIN_ONLY, body=company_body),
+    Route("GET", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY, body=ecu_master_body),
+    Route("GET", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY, body=item_body),
 )
 
 # だれでも呼べる API（権限の表の対象外。test_api_auth.py で確かめる）

@@ -319,6 +319,52 @@ class CompanyOut(BaseModel):
     type: str
 
 
+# ---- マスタ管理（SC3-16 ②）。文字の値は、理由を日本語の文で返すため API の中で調べる ----
+
+
+class CompanyCreateIn(BaseModel):
+    """種類は選べない（いつもサプライヤ。メーカーの会社を増やすと、全社を見られる人が増えるため）"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+class EcuCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    supplier_id: RowId
+    name: str
+    part_no: str
+    vehicle_model: str
+
+
+class MeasureItemCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    title: str
+    description: str
+    sort_order: Annotated[int, Field(strict=True, ge=0, le=100_000)]
+
+
+class EcuMasterOut(BaseModel):
+    id: int
+    supplier_id: int
+    supplier_name: str
+    name: str
+    part_no: str
+    vehicle_model: str
+
+
+class MeasureItemOut(BaseModel):
+    id: int
+    code: str
+    title: str
+    description: str
+    sort_order: int
+
+
 class UsersView(BaseModel):
     users: list[UserOut]
     # 追加のときに選べる会社（サプライヤ管理者には自社だけ）

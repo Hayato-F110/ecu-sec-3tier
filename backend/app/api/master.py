@@ -1,0 +1,162 @@
+"""マスタ管理：会社・ECU・対策項目の一覧と登録（システム管理者だけ。SC3-16 ②）。
+
+守りの決まり（docs/test-plans/SC3-16.md）：
+- 登録できる会社はサプライヤだけ（メーカーの会社を増やすと、全社を見られる人が増えるため）
+- 重複の決まりは DB の一意の索引の1つだけ。API は NFC にして保存し、索引の違反を 409 にする
+- 変更・取り消しは作らない。登録は監査ログに残す（名前・品番は残さない）
+
+調べる順番：401 → 役割と会社の種類（403）→ 本文の形（422）→ 待つ間に管理者でなくなったか
+（401・403）→ 会社があるか・種類（422）→ 文字の値（422）→ 重複（409）
+"""
+
+import unicodedata
+
+from fastapi import APIRouter, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.users import lock_company_and_recheck, log, unprocessable
+from app.deps import Db, SysAdminUser
+from app.models import Company, Ecu, MeasureItem, User
+from app.schemas import (
+    CompanyCreateIn,
+    CompanyOut,
+    EcuCreateIn,
+    EcuMasterOut,
+    MeasureItemCreateIn,
+    MeasureItemOut,
+    has_visible,
+)
+from app.security import normalize
+
+router = APIRouter(prefix="/api", tags=["master"])
+
+# 制御文字・見えない書式の文字・片割れのサロゲート・行と段落の区切り
+FORBIDDEN = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+
+
+def clean(value: str, label: str, limit: int, *, lines: bool = False) -> str:
+    """NFC にした値。断るときは、項目の名前を入れた日本語の理由（送られた値は入れない）。
+
+    前後の空白・連続した空白・半角以外の空白を断るのは、同じに見える名前の重複を防ぐため。
+    lines（説明の欄）では改行だけを許す。
+    """
+    # NFC の計算の前に大きさを止める（1文字が NFC で減っても4文字ぶんまで）
+    if len(value) > limit * 4:
+        raise unprocessable(f"{label}は{limit}文字までです")
+    value = normalize(value)
+    if not has_visible(value):
+        raise unprocessable(f"{label}を入れてください")
+    if len(value) > limit:
+        raise unprocessable(f"{label}は{limit}文字までです")
+    for line in value.split("\n") if lines else [value]:
+        if any(
+            unicodedata.category(c) in FORBIDDEN or (unicodedata.category(c) == "Zs" and c != " ")
+            for c in line
+        ):
+            raise unprocessable(f"{label}に使えない文字が含まれています")
+        if line != line.strip(" ") or "  " in line:
+            raise unprocessable(f"{label}の前後の空白と、連続した空白は使えません")
+    return value
+
+
+def save(
+    db: Session, request: Request, admin: User, row: Company | Ecu | MeasureItem, kind: str
+) -> None:
+    """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない"""
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="同じものがすでに登録されています"
+        ) from exc
+    log(db, request, admin, f"{kind}_created", f"{kind}:{row.id}")
+    db.commit()
+
+
+@router.get("/companies", response_model=list[CompanyOut])
+def list_companies(_admin: SysAdminUser, db: Db) -> list[CompanyOut]:
+    rows = db.scalars(select(Company).order_by(Company.id))
+    return [CompanyOut(id=c.id, name=c.name, type=c.type) for c in rows]
+
+
+@router.post("/companies", response_model=CompanyOut)
+def create_company(
+    body: CompanyCreateIn, admin: SysAdminUser, db: Db, request: Request
+) -> CompanyOut:
+    lock_company_and_recheck(db, admin, admin.company_id)
+    company = Company(name=clean(body.name, "会社の名前", 100), type="supplier")
+    save(db, request, admin, company, "company")
+    return CompanyOut(id=company.id, name=company.name, type=company.type)
+
+
+@router.get("/ecus-master", response_model=list[EcuMasterOut])
+def list_ecus(_admin: SysAdminUser, db: Db) -> list[EcuMasterOut]:
+    rows = db.execute(
+        select(Ecu, Company)
+        .join(Company, Company.id == Ecu.supplier_id)
+        .order_by(Company.id, Ecu.part_no, Ecu.id)
+    )
+    return [ecu_out(ecu, company) for ecu, company in rows]
+
+
+def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
+    return EcuMasterOut(
+        id=ecu.id,
+        supplier_id=company.id,
+        supplier_name=company.name,
+        name=ecu.name,
+        part_no=ecu.part_no,
+        vehicle_model=ecu.vehicle_model,
+    )
+
+
+@router.post("/ecus-master", response_model=EcuMasterOut)
+def create_ecu(body: EcuCreateIn, admin: SysAdminUser, db: Db, request: Request) -> EcuMasterOut:
+    company = lock_company_and_recheck(db, admin, body.supplier_id)
+    if company is None:
+        raise unprocessable("会社がありません")
+    if company.type != "supplier":
+        raise unprocessable("ECU を登録できるのは、サプライヤの会社だけです")
+    ecu = Ecu(
+        supplier_id=company.id,
+        name=clean(body.name, "ECU の名前", 100),
+        part_no=clean(body.part_no, "品番", 50),
+        vehicle_model=clean(body.vehicle_model, "車種", 100),
+    )
+    save(db, request, admin, ecu, "ecu")
+    return ecu_out(ecu, company)
+
+
+@router.get("/measure-items", response_model=list[MeasureItemOut])
+def list_items(_admin: SysAdminUser, db: Db) -> list[MeasureItemOut]:
+    rows = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id))
+    return [item_out(i) for i in rows]
+
+
+def item_out(item: MeasureItem) -> MeasureItemOut:
+    return MeasureItemOut(
+        id=item.id,
+        code=item.code,
+        title=item.title,
+        description=item.description,
+        sort_order=item.sort_order,
+    )
+
+
+@router.post("/measure-items", response_model=MeasureItemOut)
+def create_item(
+    body: MeasureItemCreateIn, admin: SysAdminUser, db: Db, request: Request
+) -> MeasureItemOut:
+    lock_company_and_recheck(db, admin, admin.company_id)
+    item = MeasureItem(
+        code=clean(body.code, "番号", 30),
+        title=clean(body.title, "名前", 100),
+        description=clean(body.description, "説明", 4000, lines=True),
+        sort_order=body.sort_order,
+    )
+    save(db, request, admin, item, "measure_item")
+    return item_out(item)
