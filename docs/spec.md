@@ -90,6 +90,33 @@ stateDiagram-v2
 - 無効化・役割変更が先に確定したら、その人の待っていた操作（保存・申請・承認・差し戻し・確認・コメント）は通さない（401・403）。操作が先なら、無効化・役割変更のほうを待たせる。新しいパスワードは、今と違うものにする（どちらも 2026-12-01 の `/code-review` の指摘。SC3-16）
 - 本人確認は JWT（トークンの有効期限は既定 30 分）。トークンは画面のメモリーだけに置き、ブラウザの保存場所には書かない。期限が切れたらログインし直す。API の説明のページ（`/docs`）は手元では見せたまま、AWS に出す前に公開するかを決める（SC3-37）
 
+## マスタ管理（SC3-16。2026-11-30 にオーナーがおすすめどおりに決めた。詳しくは `docs/test-plans/SC3-16.md`）
+
+| API | できる人 | すること |
+| --- | --- | --- |
+| `GET/POST /api/companies` | システム管理者 | 会社の一覧・登録（名前） |
+| `GET/POST /api/ecus-master` | システム管理者 | 全社の ECU の一覧・登録（会社・名前・品番・車種） |
+| `GET/POST /api/measure-items` | システム管理者 | 対策項目の一覧・登録（番号・名前・説明・並び順） |
+
+- 登録できる会社の種類はサプライヤだけ。本文で種類を指定すると 422（E。メーカーの会社に付く役割は全社を見られるので、画面から2社目のメーカーを作れると、分離の範囲が広がるため）
+- 重複は 409：会社の名前は全体で、品番は同じ会社の中で、対策項目の番号は全体で一意。大文字・小文字と NFC の違いだけでも重複とみなす。比べる決まりは DB の一意の索引（`lower(値)`）の1つだけにし、API は NFC にして保存する（F。API でも比べると、Python と PostgreSQL で大文字・小文字の決まりがずれるため）
+- 登録の取り消し・変更は作らない。対策項目は、登録すると全部の ECU の次の申請・承認に効くので、画面で確かめの表示を出す（G）。承認待ちの版は、項目が増えると承認は 409 になり、差し戻しはできる（SC3-53）
+
+## 監査ログの action（SC3-16 の時点）
+
+した人（`user_id`）・action・対象（`target`）・IP・日時を残す。名前・メールアドレス・パスワード・コメントや理由の本文は残さない。並びは番号の順だけを正とする（J。日時は操作を始めた時刻なので、番号と前後することがある）。
+
+| 操作 | action | target |
+| --- | --- | --- |
+| ログイン | `login_succeeded`・`login_failed` | `user:<番号>`（いない利用者なら `user:unknown` で、した人は空） |
+| 下書きの保存 | `create_draft_version`（新しい版）・`save_draft`・`reopen_rejected`（差し戻しの版を下書きに戻す） | `assessment:<番号>` |
+| 申請・承認・差し戻し | `submit`・`approve`・`reject` | `assessment:<番号>` |
+| メーカーの確認 | `confirm`・`request_change` | `assessment:<番号>` |
+| コメント | `comment_question`・`comment_answer`・`comment_change_request` | `comment:<番号>` |
+| 利用者 | `user_created`・`user_role_changed`・`user_activated`・`user_deactivated` | `user:<番号>`（役割の変更は `user:<番号>:<前の役割>-><後の役割>`） |
+| パスワード | `password_changed`・`password_change_failed` | `user:<番号>` |
+| マスタ | `company_created`・`ecu_created`・`measure_item_created` | `company:<番号>`・`ecu:<番号>`・`measure_item:<番号>` |
+
 ## 会社ごとのデータ分離（計画書 第4章。この題材で一番重要）
 
 画面で隠すだけでなく、すべての API でログインユーザーの会社で絞り込む。他社のデータには 403 ではなく 404 を返し、存在も分からないようにする。
