@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, latest_approved
-from app.deps import Db, MemberUser, VisibleEcu, commenter_of_ecu
+from app.deps import Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
 from app.models import Assessment, AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
 from app.schemas import (
     AnswerIn,
@@ -100,6 +100,7 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
     # ECU の行をロックしてから版を決める（新しい版の承認と同時でも、前の版に付けない）
     db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    recheck_user(db, user)
     current = latest_approved(db, ecu.id)
     if current is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認済みの版がありません")

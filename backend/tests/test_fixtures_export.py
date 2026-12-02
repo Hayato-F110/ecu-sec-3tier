@@ -15,10 +15,12 @@ import pytest
 from app.models import Ecu
 from tests.api_helpers import Api
 from tests.test_api_ecus import (
+    A_ADMIN,
     A_APPROVER,
     A_EDITOR,
     APPROVED_ONLY,
     DRAFT,
+    OEM_ADMIN,
     OEM_REVIEWER,
     PENDING,
     REJECTED,
@@ -28,15 +30,23 @@ FIXTURES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "fixtures"
 UPDATE = "UPDATE_FIXTURES"
 
 # 番号の種類 → 最初の番号。種類ごとに離し、別の種類の番号と取り違えたら分かるようにする
-FIRST = {"item": 101, "ecu": 201, "supplier": 301, "version": 401, "comment": 501}
+FIRST = {"item": 101, "ecu": 201, "supplier": 301, "version": 401, "comment": 501, "user": 601}
 # 欄の名前 → 番号の種類
-ID_KINDS = {"item_id": "item", "ecu_id": "ecu", "supplier_id": "supplier"}
+# 会社の番号は、マトリクスの supplier_id と同じ種類
+ID_KINDS = {
+    "item_id": "item",
+    "ecu_id": "ecu",
+    "supplier_id": "supplier",
+    "company_id": "supplier",
+}
 # 親の欄の名前 → その中の「id」の種類
 PARENT_KINDS = {
     "items": "item",
     "assessment": "version",
     "threads": "comment",
     "answers": "comment",
+    "users": "user",
+    "companies": "supplier",
 }
 
 
@@ -86,7 +96,12 @@ BY_ECU: dict[str, tuple[str | None, str, str]] = {
     "comments-change-request": (REJECTED, "comments", A_APPROVER),
 }
 # 見本の名前 → （API、だれの応答か）
-LISTS = {"ecus": ("/api/ecus", A_EDITOR), "matrix": ("/api/matrix", OEM_REVIEWER)}
+LISTS = {
+    "ecus": ("/api/ecus", A_EDITOR),
+    "matrix": ("/api/matrix", OEM_REVIEWER),
+    "users-supplier-admin": ("/api/users", A_ADMIN),
+    "users-sys-admin": ("/api/users", OEM_ADMIN),
+}
 NAMES = [*BY_ECU, *LISTS]
 
 

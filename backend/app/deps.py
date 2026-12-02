@@ -45,6 +45,15 @@ Db = Annotated[Session, Depends(get_db)]
 bearer = HTTPBearer(auto_error=False)
 
 
+def current_user_error() -> HTTPException:
+    """本人確認に失敗したときの、理由を明かさない 401"""
+    return HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        detail="ログインが必要です",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 def current_user(
     db: Db,
     settings: Annotated[Settings, Depends(get_settings_dep)],
@@ -54,11 +63,7 @@ def current_user(
 
     期限切れ・署名の誤り・利用者がいない・無効な利用者を区別しない（理由を明かさない）。
     """
-    unauthorized = HTTPException(
-        status.HTTP_401_UNAUTHORIZED,
-        detail="ログインが必要です",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    unauthorized = current_user_error()
     if credentials is None:
         raise unauthorized
     user_id = user_id_from_token(credentials.credentials, settings)
@@ -68,6 +73,20 @@ def current_user(
     if user is None or not user.is_active:
         raise unauthorized
     return user
+
+
+def recheck_user(db: Session, user: User, *, lock: bool = True) -> None:
+    """行のロックを待つ間に、呼んだ人が無効・別の役割になっていないかを確かめ直す。
+
+    lock（FOR SHARE）：この操作が確定するまで、その人の無効化・役割変更を待たせる。
+    確かめた直後に無効になった人の操作が、無効化のあとに確定しないように。
+    """
+    role = user.role
+    db.refresh(user, with_for_update={"read": True} if lock else None)
+    if not user.is_active:
+        raise current_user_error()
+    if user.role != role:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
 
 
 def supplier_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
@@ -119,6 +138,34 @@ def member_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
 
 
 MemberUser = Annotated[User, Depends(member_user)]
+
+
+def admin_user(user: MemberUser) -> User:
+    """ユーザー管理。サプライヤ管理者とシステム管理者だけ（会社の種類との組は member_user が見る）。
+    それ以外の利用者は、対象の利用者を探す前に 403（利用者の有無を明かさない）"""
+    if user.role not in ("supplier_admin", "sys_admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
+    return user
+
+
+AdminUser = Annotated[User, Depends(admin_user)]
+UserId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
+
+
+def managed_user(user_id: UserId, admin: AdminUser, db: Db) -> User:
+    """サプライヤ管理者は自社の利用者だけ、システム管理者は全社の利用者。
+    他社の利用者も、存在しない番号も、同じ 404（守りの決まり2・7）"""
+    query = select(User).where(User.id == user_id)
+    # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
+    if admin.role != "sys_admin":
+        query = query.where(User.company_id == admin.company_id)
+    found = db.scalars(query).one_or_none()
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
+    return found
+
+
+ManagedUser = Annotated[User, Depends(managed_user)]
 
 
 def visible_ecu(ecu_id: EcuId, user: MemberUser, db: Db) -> Ecu:

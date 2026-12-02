@@ -64,7 +64,7 @@
 ### 安全
 
 - 会社の情報・実在の ECU の情報を、リポジトリにも AI サービスにも入れない。ダミーデータは架空の会社名・品番だけを使う
-- 人の名前を、リポジトリ・コミット・PR・Jira に書かない（「オーナー」と書く）
+- 人の名前を、リポジトリ・コミット・PR・Jira に書かない（「オーナー」と書く）。例外：外の部品のライセンスが求める著作権の表示（2026-11-30 にオーナーが決めた。SC3-16）
 - 既定の動作（公開・非公開、権限など）は、実行する前に確かめる
 - Jira の MCP は**作成・更新まで**。削除系（`executeDestructive`。スプリントの作成・開始・終了も含む）は使わない（deny）。まとめて作る前に1件で試す、作る前に同じ要約の課題がないか確かめる、間違えた課題は削除せず「完了」＋ラベルで閉じる
 
@@ -110,7 +110,7 @@
 - CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci ../tests/docs`・`uv run ruff format --check . ../tools ../tests/ci ../tests/docs`
 - 品質保証の論証（`docs/assurance/`）のリンク・テストの名前・コミット：`cd backend && uv run pytest ../tests/docs`
 - CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら `--min-tests`・`--require` の件数を上げる
-- API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations` を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
+- API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）

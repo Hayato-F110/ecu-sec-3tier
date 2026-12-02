@@ -315,7 +315,7 @@ export const AssessmentForm = ({
   const status = view.assessment?.status;
   const canSubmit = role === "editor" && status === "draft";
   const canReview = role === "approver" && view.can_review === true;
-  // 承認者で承認待ちなのに、API が承認できないと言う（自分の申請か、未入力の項目がある）
+  // 承認者で承認待ちなのに、API が承認できないと言う（自分が申請・保存した版か、未入力の項目がある）
   const cannotReview =
     role === "approver" && status === "pending" && view.can_review !== true;
 
@@ -445,7 +445,9 @@ export const AssessmentForm = ({
         </div>
       )}
       {cannotReview && (
-        <p>未入力の項目があるか、自分の申請のため、この版は承認できません</p>
+        <p>
+          未入力の項目があるか、自分が申請・保存した版のため、承認できません
+        </p>
       )}
       {actionError !== null && actionError.target === target && (
         <ErrorMessage error={actionError.error} />

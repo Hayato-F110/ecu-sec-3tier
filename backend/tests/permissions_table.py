@@ -13,15 +13,18 @@ test_foreign_status_is_403_only_for_oem_routes が、403 を OEM の行だけに
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Company, Ecu, MeasureItem
+from app.models import Company, Ecu, MeasureItem, User
+from app.security import hash_password
 
 SUPPLIER = "supplier"
 OEM = "oem"
 BOTH = "both"
+ADMIN = "admin"  # サプライヤ管理者（自社）とシステム管理者（全社）だけ
 SUPPLIER_ROLES = ("editor", "approver", "supplier_admin")
 OEM_ROLES = ("sys_admin", "reviewer")
 
@@ -134,6 +137,80 @@ def no_params(_s: Session) -> Params:
     return {}
 
 
+# ---- 利用者の番号（SC3-16） ----
+
+A_ADMIN = "a-supplier_admin@example.com"
+B_ADMIN = "b-supplier_admin@example.com"
+OEM_ADMIN = "oem-sys_admin@example.com"
+# 権限のテストで使う、今のパスワードと新しいパスワード（テスト用の架空の値）
+CURRENT_PASSWORD = "permission table current"
+NEW_PASSWORD = "permission table new one"
+
+
+@cache
+def current_hash() -> str:
+    return hash_password(CURRENT_PASSWORD)  # bcrypt は遅いので1回だけ計算する
+
+
+def user_by_email(s: Session, email: str) -> User:
+    return s.scalars(select(User).where(User.email == email)).one()
+
+
+def make_inactive_user(s: Session) -> User:
+    email = "a-inactive@example.com"
+    found = s.scalars(select(User).where(User.email == email)).one_or_none()
+    if found is None:
+        a = company_named_like(s, SUPPLIER, "a")
+        found = User(
+            company_id=a.id, email=email, password_hash="!", role="approver", is_active=False
+        )
+        s.add(found)
+        s.commit()
+    return found
+
+
+def user_own(s: Session) -> Params:
+    return {"user_id": user_by_email(s, A_USERS[0]).id}
+
+
+def user_foreign(s: Session) -> list[tuple[str, Params]]:
+    """B 社の管理者 × A 社の利用者（3つの役割・無効）とメーカーの利用者。
+    管理者でない人は、利用者を探す前に 403（test_api_users.py で確かめる）"""
+    ids = [user_by_email(s, e).id for e in A_USERS + OEM_USERS] + [make_inactive_user(s).id]
+    return [(B_ADMIN, {"user_id": i}) for i in ids]
+
+
+def user_missing(s: Session) -> Params:
+    candidate = (s.scalar(select(func.max(User.id))) or 0) + 1000
+    assert s.get(User, candidate) is None
+    return {"user_id": candidate}
+
+
+def user_probes(s: Session) -> list[Params]:
+    return [user_own(s), user_missing(s), {"user_id": user_by_email(s, OEM_ADMIN).id}]
+
+
+def new_user_body(s: Session) -> dict:
+    # システム管理者は会社の番号が必須なので、呼ぶ人ごとに変える（call が company_id を足す）
+    return {"email": "new-user@example.com", "password": NEW_PASSWORD, "role": "editor"}
+
+
+def patch_body(_s: Session) -> dict:
+    return {"is_active": False}
+
+
+def with_current_passwords(s: Session) -> Params:
+    """全員の今のパスワードを CURRENT_PASSWORD にする（snapshot の前に呼ばれる）"""
+    for user in s.scalars(select(User)):
+        user.password_hash = current_hash()
+    s.commit()
+    return {}
+
+
+def password_body(_s: Session) -> dict:
+    return {"current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD}
+
+
 @dataclass(frozen=True)
 class Route:
     method: str
@@ -161,6 +238,11 @@ class Route:
 
 
 SUPPLIER_READ = dict.fromkeys(SUPPLIER_ROLES, 200) | dict.fromkeys(OEM_ROLES, 403)
+
+# 管理者の行は、サプライヤ管理者を先頭にする（余計な欄のテストが、先頭の役割で呼ぶ）
+ADMIN_ONLY = {"supplier_admin": 200, "sys_admin": 200} | dict.fromkeys(
+    ("editor", "approver", "reviewer"), 403
+)
 
 ROUTES: tuple[Route, ...] = (
     Route("GET", "/api/ecus", SUPPLIER, SUPPLIER_READ),
@@ -269,6 +351,29 @@ ROUTES: tuple[Route, ...] = (
         missing=ecu_missing,
         probes=ecu_probes,
         body=read_body,
+    ),
+    # ユーザー管理（SC3-16）。サプライヤ管理者は自社だけ、システム管理者は全社
+    Route("GET", "/api/users", ADMIN, ADMIN_ONLY),
+    Route("POST", "/api/users", ADMIN, ADMIN_ONLY, body=new_user_body),
+    Route(
+        "PATCH",
+        "/api/users/{user_id}",
+        ADMIN,
+        ADMIN_ONLY,
+        own=user_own,
+        foreign=user_foreign,
+        missing=user_missing,
+        probes=user_probes,
+        body=patch_body,
+    ),
+    Route(
+        "PUT",
+        "/api/me/password",
+        BOTH,
+        dict.fromkeys(SUPPLIER_ROLES + OEM_ROLES, 200),
+        own=with_current_passwords,
+        probes=lambda s: [with_current_passwords(s)],
+        body=password_body,
     ),
 )
 

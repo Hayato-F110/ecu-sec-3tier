@@ -49,7 +49,15 @@ const stubApi = (
         access_token: `tok-${issued}`,
         token_type: "bearer",
         expires_in: 1800,
-        role: email.startsWith("oem-") ? "reviewer" : "editor",
+        role: email.includes("sys_admin")
+          ? "sys_admin"
+          : email.includes("supplier_admin")
+            ? "supplier_admin"
+            : email.startsWith("oem-")
+              ? "reviewer"
+              : email.includes("approver")
+                ? "approver"
+                : "editor",
       });
     }
     // 入力の画面が一緒に読むコメント（このファイルのテストでは、コメントなしにする）
@@ -952,5 +960,36 @@ describe("承認フローのボタン（SC3-14 #12）", () => {
     expect(
       await screen.findByRole("button", { name: "承認申請" }),
     ).toBeTruthy();
+  });
+});
+
+describe("ユーザー管理とパスワードの変更の入口（SC3-16 の画面 1・5）", () => {
+  const usersView = { users: [], companies: [] };
+  const everyone = [
+    ["oem-sys_admin@example.com", true],
+    ["oem-reviewer@example.com", false],
+    ["a-supplier_admin@example.com", true],
+    ["a-editor@example.com", false],
+    ["a-approver@example.com", false],
+  ] as const;
+
+  it.each(everyone)("%s：ユーザー管理のリンクは %s", async (email, shown) => {
+    stubApi((url) =>
+      json(
+        url === "/api/users"
+          ? usersView
+          : url.startsWith("/api/matrix")
+            ? MATRIX
+            : [],
+      ),
+    );
+    renderAt("/login");
+    await logIn(email);
+    await screen.findByRole("link", { name: "パスワードの変更" });
+    const link = screen.queryByRole("link", { name: "ユーザー管理" });
+    expect(link !== null).toBe(shown);
+    // パスワードの変更は、全部の役割で開ける
+    fireEvent.click(screen.getByRole("link", { name: "パスワードの変更" }));
+    expect(await screen.findByLabelText("今のパスワード")).toBeTruthy();
   });
 });

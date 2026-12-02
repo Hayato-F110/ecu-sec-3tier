@@ -17,8 +17,11 @@ from app.seed import LOCKED_PASSWORD
 from tests.api_helpers import Api
 from tests.conftest import TEST_JWT_SECRET_KEY
 from tests.permissions_table import (
+    A_ADMIN,
     A_SHAPES,
     A_USERS,
+    ADMIN,
+    B_ADMIN,
     B_USERS,
     BOTH,
     OEM,
@@ -40,11 +43,14 @@ PARAM_ROUTES = [r for r in ROUTES if "{" in r.path]
 PARAM_IDS = [f"{r.method} {r.path}" for r in PARAM_ROUTES]
 
 
-def call(api: Api, route: Route, params: dict, headers: dict):
+def call(api: Api, route: Route, params: dict, headers: dict, company_id: int | None = None):
+    """company_id：利用者の追加で、システム管理者が選ぶ会社"""
     url = route.url(params)
     if route.method == "GET":
         return api.client.get(url, headers=headers)
     body = route.body(api.session) if route.body else {}
+    if (route.method, route.path) == ("POST", "/api/users") and company_id is not None:
+        body = body | {"company_id": company_id}
     return api.client.request(route.method, url, json=body, headers=headers)
 
 
@@ -61,7 +67,9 @@ def test_permission_table(api: Api, route: Route, email: str) -> None:
     expected = route.allowed[role_of(api, email)]
     params = route.own(api.session)
     before = snapshot(api.session)
-    res = call(api, route, params, api.headers(email))
+    a = api.user(A_USERS[0]).company_id
+    company_id = a if role_of(api, email) == "sys_admin" else None
+    res = call(api, route, params, api.headers(email), company_id)
     assert res.status_code == expected, res.text
     if route.writes and expected >= 400:
         assert snapshot(api.session) == before
@@ -73,7 +81,7 @@ def test_permission_table(api: Api, route: Route, email: str) -> None:
 def test_every_route_is_in_permission_table(api: Api) -> None:
     registered = api_routes(api.client.app.routes)
     assert registered, "登録された API が 0件（たどり方が外れている）"
-    in_table = {(r.method, r.path.replace("{ecu_id}", "{ecu}")) for r in ROUTES}
+    in_table = {(r.method, r.path) for r in ROUTES}
     assert registered - PUBLIC == in_table
     # 表の役割は、アプリの全部の役割（DB の制約と同じ一覧）をちょうど持つ。役割を足したら表も直す
     assert set(SUPPLIER_ROLES + OEM_ROLES) == set(ROLES)
@@ -97,6 +105,11 @@ def test_routes_with_ids_say_how_to_reach_other_company_data(api: Api, route: Ro
         assert caller.company_id != api.user(A_USERS[0]).company_id
         # 対象は DB に本当にあり、持ち主は呼ぶ人と別のサプライヤ
         # （存在しない番号どうしの比べで空回りしない）
+        if "user_id" in params:
+            target = api.session.get(User, params["user_id"])
+            assert target is not None, (route.path, params)
+            assert target.company_id != caller.company_id, (route.path, params)
+            continue
         ecu = api.session.get(Ecu, params["ecu_id"])
         assert ecu is not None, (route.path, params)
         assert ecu.supplier_id != caller.company_id, (route.path, params)
@@ -108,12 +121,12 @@ def test_routes_with_ids_say_how_to_reach_other_company_data(api: Api, route: Ro
         assert set(params) == names, (route.path, params)
 
 
-def test_routes_with_ids_use_ecu_id() -> None:
-    """#3 の前提の確かめ（A 社の ECU の全部の形）は ECU の番号の形だけ。
+def test_routes_with_ids_use_known_ids() -> None:
+    """#3 の前提の確かめは、ECU の番号と利用者の番号の形だけ。
     ほかの番号（コメントの番号など）の API を足したら、#3 にその形の前提の確かめを足す。
     """
     for route in PARAM_ROUTES:
-        assert set(re.findall(r"{(\w+)}", route.path)) == {"ecu_id"}, route.path
+        assert set(re.findall(r"{(\w+)}", route.path)) in ({"ecu_id"}, {"user_id"}), route.path
 
 
 def test_there_are_routes_with_ids() -> None:
@@ -127,6 +140,32 @@ def test_there_are_routes_with_ids() -> None:
 @pytest.mark.parametrize("route", PARAM_ROUTES, ids=PARAM_IDS)
 def test_other_company_data_is_404_on_every_route_with_ids(api: Api, route: Route) -> None:
     cases = route.foreign(api.session)  # type: ignore[misc]
+    if "{user_id}" in route.path:
+        assert_user_cases(api, cases)
+    else:
+        assert_ecu_cases(api, cases)
+    before = snapshot(api.session)
+    for email, params in cases:
+        res = call(api, route, params, api.headers(email))
+        assert res.status_code == route.foreign_status, (email, params, res.text)
+    assert snapshot(api.session) == before
+    if "{user_id}" in route.path:
+        # 同じ本文で自社の利用者なら 200（404 が本文の誤りのせいではない）
+        own = {"user_id": api.user(B_USERS[0]).id}
+        assert call(api, route, own, api.headers(B_ADMIN)).status_code == 200
+
+
+def assert_user_cases(api: Api, cases: list) -> None:
+    """前提：A 社の全部の役割と無効の利用者、メーカーの全部の役割がある"""
+    users = [api.session.get(User, p["user_id"]) for _, p in cases]
+    a = api.user(A_USERS[0]).company_id
+    assert {u.role for u in users if u.company_id == a} == set(SUPPLIER_ROLES)
+    assert {u.role for u in users if u.company_id != a} == set(OEM_ROLES)
+    assert any(not u.is_active for u in users)
+    assert {e for e, _ in cases} == {B_ADMIN}
+
+
+def assert_ecu_cases(api: Api, cases: list) -> None:
     # 前提：A 社の ECU の全部の形（版なしを含む）と、B 社の全部の役割がある
     assert len({p["ecu_id"] for _, p in cases}) == len(A_SHAPES) + 1
     assert {e for e, _ in cases} == set(B_USERS)
@@ -141,11 +180,6 @@ def test_other_company_data_is_404_on_every_route_with_ids(api: Api, route: Rout
         ).first()
         latest.add(newest.status if newest else None)
     assert latest == {"approved", "pending", "rejected", "draft", None}
-    before = snapshot(api.session)
-    for email, params in cases:
-        res = call(api, route, params, api.headers(email))
-        assert res.status_code == route.foreign_status, (email, params, res.text)
-    assert snapshot(api.session) == before
 
 
 def test_foreign_status_is_403_only_for_oem_routes() -> None:
@@ -189,6 +223,7 @@ def test_other_company_looks_the_same_as_missing(api: Api, route: Route) -> None
 @pytest.mark.parametrize(
     ("path", "part_no"),
     [
+        ("/api/users", "DMY-A004"),
         ("/api/ecus", "DMY-A004"),
         # 下書きだけの ECU と、承認済みの版がある ECU
         ("/api/ecus/{ecu_id}/assessment", "DMY-A004"),
@@ -200,7 +235,8 @@ def test_other_company_looks_the_same_as_missing(api: Api, route: Route) -> None
 def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) -> None:
     b = company_named_like(api.session, SUPPLIER, "b")
     url = path.format(ecu_id=ecu_by_part_no(api.session, part_no).id)
-    plain = api.get(url, A_USERS[0])
+    email = A_ADMIN if path == "/api/users" else A_USERS[0]
+    plain = api.get(url, email)
     assert plain.status_code == 200
     if path == "/api/ecus":
         # 比べる元の応答そのものが自社の ECU だけ（全社の一覧どうしの比べで通らない）
@@ -212,7 +248,7 @@ def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) 
         f"?supplier_id={b.id}",
         f"?company_id={b.id}&supplier_id={b.id}",
     ):
-        tampered = api.get(url + query, A_USERS[0])
+        tampered = api.get(url + query, email)
         assert tampered.status_code == 200
         assert tampered.json() == plain.json(), query
 
@@ -223,7 +259,8 @@ def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) 
 @pytest.mark.parametrize(
     ("route", "email"),
     [(r, A_USERS[0]) for r in ROUTES if not r.writes and r.kind in (SUPPLIER, BOTH)]
-    + [(r, OEM_USERS[1]) for r in ROUTES if not r.writes and r.kind in (OEM, BOTH)],
+    + [(r, OEM_USERS[1]) for r in ROUTES if not r.writes and r.kind in (OEM, BOTH)]
+    + [(r, A_ADMIN) for r in ROUTES if not r.writes and r.kind == ADMIN],
     ids=lambda v: v.path if isinstance(v, Route) else v,
 )
 def test_extra_headers_do_not_change_anything(api: Api, route: Route, email: str) -> None:

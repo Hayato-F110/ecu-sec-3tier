@@ -269,6 +269,71 @@ class LoginIn(BaseModel):
     password: Annotated[str, Field(max_length=1024), AfterValidator(storable_text)]
 
 
+# ---- ユーザー管理（SC3-16） ----
+
+Role = Literal["sys_admin", "reviewer", "supplier_admin", "editor", "approver"]
+
+
+class UserCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # 形と中身は API の中で調べる（理由を日本語の文で返すため）
+    email: str
+    password: str
+    role: Role
+    company_id: RowId | None = None
+
+
+class UserPatchIn(BaseModel):
+    """役割と有効・無効だけ。null は「変えない」と読み違えないよう断る"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role | None = None
+    is_active: Annotated[bool, Field(strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def has_values(self) -> UserPatchIn:
+        if not self.model_fields_set or any(
+            getattr(self, name) is None for name in self.model_fields_set
+        ):
+            raise ValueError("役割か、有効・無効を指定してください")
+        return self
+
+
+class UserOut(BaseModel):
+    id: int
+    company_id: int
+    company_name: str
+    email: str
+    role: str
+    is_active: bool
+    is_me: bool
+
+
+class CompanyOut(BaseModel):
+    id: int
+    name: str
+    type: str
+
+
+class UsersView(BaseModel):
+    users: list[UserOut]
+    # 追加のときに選べる会社（サプライヤ管理者には自社だけ）
+    companies: list[CompanyOut]
+
+
+class PasswordChangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str  # 長さは API の中で見る（長すぎる値も、失敗として記録する）
+    new_password: str
+
+
+class PasswordChangedOut(BaseModel):
+    changed: bool
+
+
 class TokenOut(BaseModel):
     access_token: str
     # 種類の名前で、秘密の値ではない

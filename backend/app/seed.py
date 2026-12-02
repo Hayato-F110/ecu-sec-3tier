@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import REPO_ROOT
 from app.models import (
     Assessment,
+    AssessmentEditor,
     AssessmentEntry,
     AuditLog,
     Comment,
@@ -182,13 +183,13 @@ def add_history(
     """
     if pattern == 3:
         draft = Assessment(ecu_id=ecu.id, version=1, status="draft")
-        add_version(session, rng, draft, items)
+        add_version(session, rng, draft, items, su.editor)
         return
 
     # 出来事は「申請 → 承認 → コメント → 確認 → 次の版の申請」の順。
     # 監査ログの日時は、その出来事の日時（submitted_at など）をそのまま使う
     v1 = approved_version(clock, ecu, su)
-    add_version(session, rng, v1, items)
+    add_version(session, rng, v1, items, su.editor)
     audit(session, su.editor, "submit", f"assessment:{v1.id}", v1.submitted_at)
     audit(session, su.approver, "approve", f"assessment:{v1.id}", v1.approved_at)
 
@@ -212,7 +213,7 @@ def add_history(
             submitted_by=su.editor.id,
             submitted_at=clock.tick(),
         )
-        add_version(session, rng, v2, items)
+        add_version(session, rng, v2, items, su.editor)
         audit(session, su.editor, "submit", f"assessment:{v2.id}", v2.submitted_at)
     else:
         request = add_comment(session, clock, v1, reviewer, "change_request", items[1])
@@ -226,7 +227,7 @@ def add_history(
             submitted_at=clock.tick(),
             reject_reason="（ダミー）根拠の説明が足りないため差し戻します",
         )
-        add_version(session, rng, v2, items)
+        add_version(session, rng, v2, items, su.editor)
         audit(session, su.editor, "submit", f"assessment:{v2.id}", v2.submitted_at)
         audit(session, su.approver, "reject", f"assessment:{v2.id}", clock.tick())
 
@@ -254,10 +255,15 @@ def approved_version(clock: Clock, ecu: Ecu, su: SupplierUsers) -> Assessment:
 
 
 def add_version(
-    session: Session, rng: random.Random, version: Assessment, items: list[MeasureItem]
+    session: Session,
+    rng: random.Random,
+    version: Assessment,
+    items: list[MeasureItem],
+    editor: User,
 ) -> None:
     session.add(version)
     session.flush()
+    session.add(AssessmentEditor(assessment_id=version.id, user_id=editor.id))
     for item in items:
         status = rng.choice(ENTRY_STATUSES)
         planned = None

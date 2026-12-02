@@ -50,6 +50,16 @@ def recreate_test_database(name: str) -> URL:
     return settings.database_url(name)
 
 
+def drop_test_database(name: str) -> None:
+    """テスト専用の DB を消す。名前はテストの定数だけ（外から受け取らない）。"""
+    if not name.startswith(f"{TEST_DB}_"):
+        raise ValueError(f"テスト用以外の DB は消さない：{name}")
+    admin = create_engine(get_db_settings().database_url("postgres"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+
 @pytest.fixture(scope="session")
 def test_url() -> URL:
     return recreate_test_database(TEST_DB)

@@ -19,7 +19,7 @@ from tests.permissions_table import PUBLIC, ROUTES
 
 # 完了条件の対象：ログイン以外の全 API（#8 で、登録されたルートと突き合わせる）。
 # 一覧は権限の表（tests/permissions_table.py。SC3-13）だけに置き、ここではそこから作る
-ENDPOINTS = [(r.method, r.path.replace("{ecu_id}", "{ecu}")) for r in ROUTES]
+ENDPOINTS = [(r.method, r.path) for r in ROUTES]
 BODY = {"entries": [{"item_id": 1, "status": "done", "evidence": "根拠"}]}
 NO_SUCH_ECU = 999_999
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,7 +61,8 @@ def bad_headers(api: Api) -> dict[str, dict[str, str]]:
 
 
 def call(api: Api, method: str, path: str, ecu_id: int, headers: dict[str, str]):
-    url = path.format(ecu=ecu_id)
+    # 利用者の番号の API も同じ番号で呼ぶ（401 は番号を見る前なので、どの番号でも同じ）
+    url = path.format(ecu_id=ecu_id, user_id=ecu_id)
     if method == "GET":
         return api.client.get(url, headers=headers)
     # 表のメソッドのまま呼ぶ（POST の API を PUT で呼ぶと 405 になり、認証を確かめたことにならない）
@@ -131,7 +132,7 @@ def api_routes(routes) -> set[tuple[str, str]]:
         if inner is not None:
             found |= api_routes(inner.routes)
         elif isinstance(route, APIRoute) and route.path.startswith("/api/"):
-            found |= {(m, route.path.replace("{ecu_id}", "{ecu}")) for m in route.methods}
+            found |= {(m, route.path) for m in route.methods}
     return found
 
 
@@ -141,7 +142,7 @@ def test_every_api_route_is_covered(api: Api) -> None:
     assert PUBLIC <= registered
     # 公開の仕組み（OpenAPI の一覧）とも一致する（たどり方が FastAPI の変更で外れたら気づく）
     documented = {
-        (method.upper(), path.replace("{ecu_id}", "{ecu}"))
+        (method.upper(), path)
         for path, ops in api.client.app.openapi()["paths"].items()
         for method in ops
     }

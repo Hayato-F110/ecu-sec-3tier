@@ -1,4 +1,4 @@
-"""9つのテーブルの定義（docs/spec.md「データ（テーブル）」）。
+"""10 のテーブルの定義（docs/spec.md「データ（テーブル）」）。
 
 DB の制約は二重の守り。同じ決まりを API でも守る（Phase 4 の DynamoDB には制約がないため）。
 決まりの一覧と、DB では守らず API で守るものは docs/test-plans/SC3-8.md。
@@ -199,6 +199,15 @@ class Assessment(Base):
     reviewed_by: Mapped[int | None] = mapped_column(restrict("users.id"), index=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssessmentEditor(Base):
+    """版を1回でも保存した人（SC3-16）。この人は、役割が承認者に変わっても、その版を承認できない。"""
+
+    __tablename__ = "assessment_editors"
+
+    assessment_id: Mapped[int] = mapped_column(restrict("assessments.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(restrict("users.id"), primary_key=True, index=True)
 
 
 class AssessmentEntry(Base):
