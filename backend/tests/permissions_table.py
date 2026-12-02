@@ -404,6 +404,8 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY, body=ecu_master_body),
     Route("GET", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY),
     Route("POST", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY, body=item_body),
+    # 監査ログ（SC3-16 ③）。読むだけ
+    Route("GET", "/api/audit-logs", SYSADMIN, SYSADMIN_ONLY),
 )
 
 # だれでも呼べる API（権限の表の対象外。test_api_auth.py で確かめる）
