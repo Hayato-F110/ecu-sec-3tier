@@ -128,7 +128,8 @@ describe("API の実際の応答で：対策状況の入力", () => {
   });
 
   it("承認待ちの版は、承認できる承認者に承認と差し戻しのボタンが出る", async () => {
-    expect(pending.can_review).toBe(true);
+    expect(pending.can_approve).toBe(true);
+    expect(pending.can_reject).toBe(true);
     showForm("approver", pending);
     expect(await screen.findByRole("button", { name: "承認" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "差し戻し" })).toBeTruthy();

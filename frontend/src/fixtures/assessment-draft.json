@@ -87,5 +87,6 @@
       "planned_date": "2027-06-21"
     }
   ],
-  "can_review": false
+  "can_approve": false,
+  "can_reject": false
 }

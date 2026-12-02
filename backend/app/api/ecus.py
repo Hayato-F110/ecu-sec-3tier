@@ -84,16 +84,25 @@ def record_editor(db: Session, assessment: Assessment, user: User) -> None:
         db.add(AssessmentEditor(assessment_id=assessment.id, user_id=user.id))
 
 
-def can_review(db: Session, assessment: Assessment | None, user: User | None) -> bool:
-    """承認者で、申請者本人でも保存した人でもなく、承認待ちのときだけ承認・差し戻しできる
-    （画面のボタンの出し分け）"""
+def own_work(db: Session, assessment: Assessment, user: User) -> str | None:
+    """職務分離で承認も差し戻しもできない理由。できるなら None（SC3-14・SC3-16）。
+    画面のボタンの出し分けと、承認・差し戻しの API の両方が、この1つの決まりを使う"""
+    if assessment.submitted_by == user.id:
+        return "申請者本人は承認・差し戻しできません"
+    if saved_by(db, assessment, user):
+        return "この版を保存・申請した人は承認・差し戻しできません"
+    return None
+
+
+def can_reject(db: Session, assessment: Assessment | None, user: User | None) -> bool:
+    """承認者で、申請者本人でも保存・申請した人でもなく、承認待ちのときだけ差し戻せる。
+    承認はこれに加えて、全項目が入力済みのときだけ（SC3-53）"""
     return (
         assessment is not None
         and user is not None
         and user.role == "approver"
         and assessment.status == "pending"
-        and assessment.submitted_by != user.id
-        and not saved_by(db, assessment, user)
+        and own_work(db, assessment, user) is None
     )
 
 
@@ -120,6 +129,7 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
             .tuples()
             .all()
         )
+    rejectable = can_reject(db, assessment, user)
     return AssessmentView(
         assessment=None
         if assessment is None
@@ -129,10 +139,10 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
             status=assessment.status,
             reject_reason=assessment.reject_reason if assessment.status == "rejected" else None,
         ),
-        # 全項目が入力済みでないと承認は 409 になるので、ボタンも出さない（差し戻しで直してもらう）
-        can_review=assessment is not None
-        and can_review(db, assessment, user)
-        and is_complete(db, assessment),
+        # 全項目が入力済みでないと承認は 409 になるので、承認のボタンは出さない
+        # （差し戻しはできるままにし、入力者に足してもらう。SC3-53）
+        can_approve=assessment is not None and rejectable and is_complete(db, assessment),
+        can_reject=rejectable,
         entries=[
             EntryOut(
                 item_id=m.id,
@@ -367,14 +377,9 @@ def is_complete(db: Session, assessment: Assessment) -> bool:
 
 def not_own_work(db: Session, assessment: Assessment, user: User) -> None:
     """職務分離：申請者本人と、その版を保存・申請した人は、承認も差し戻しもできない（SC3-14・SC3-16）"""
-    if assessment.submitted_by == user.id:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="申請者本人は承認・差し戻しできません"
-        )
-    if saved_by(db, assessment, user):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="この版を保存・申請した人は承認・差し戻しできません"
-        )
+    reason = own_work(db, assessment, user)
+    if reason is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=reason)
 
 
 def commit_with_log(

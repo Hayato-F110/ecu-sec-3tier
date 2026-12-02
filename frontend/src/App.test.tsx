@@ -912,7 +912,8 @@ describe("承認したとき（SC3-15 のレビュー1回目）", () => {
             status: approved ? "approved" : "pending",
           },
           entries: [],
-          can_review: !approved,
+          can_approve: !approved,
+          can_reject: !approved,
         });
       }),
     );
@@ -948,7 +949,8 @@ describe("承認フローのボタン（SC3-14 #12）", () => {
         return json({
           assessment: { id: 7, version: 1, status: "draft" },
           entries: [],
-          can_review: false,
+          can_approve: false,
+          can_reject: false,
         });
       return json([]);
     });
