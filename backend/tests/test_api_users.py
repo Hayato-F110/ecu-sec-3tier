@@ -684,10 +684,12 @@ def test_duplicate_email_is_same_409(api: Api, existing: str) -> None:
         "x@.example.com",
         "x@example..com",
         # ログイン画面（type=email）が受け付けない形。作ると、画面からログインできない
-        "x@-example.com",
-        "x@example-.com",
+        # 見本のドメイン（RFC 2606）で終える。テストの名前が CI の結果に残り、CI の検査が
+        # 見本でないメールアドレスを落とすため（PR #74 の CI で落ちた）
+        "x@-a.example.com",
+        "x@a-.example.com",
         "x@example.com-",
-        "x@" + "a" * 64 + ".com",
+        "x@" + "a" * 64 + ".example.com",
     ],
 )
 def test_bad_email_is_422(api: Api, email: str) -> None:
