@@ -114,7 +114,7 @@
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）
-- 画面を開く：`docker compose up -d --build` のあと `http://127.0.0.1:8080` でログイン（メールアドレスは `a-editor@example.com`・`oem-reviewer@example.com` など、パスワードは `.env` の `SEED_USER_PASSWORD`）。`.env` には `JWT_SECRET_KEY`（32バイト以上）が必須。データがすでにある DB にパスワードを入れるのは `docker compose exec api python -m app.seed --set-passwords`
+- 画面を開く：`docker compose up -d --build` のあと `http://127.0.0.1:8080` でログイン（メールアドレスは `a-editor@example.com`・`oem-reviewer@example.com` など、パスワードは `.env` の `SEED_USER_PASSWORD`）。`.env` には `JWT_SECRET_KEY`（32バイト以上）が必須。データがすでにある DB にパスワードを入れるのは `docker compose run --rm migrate python -m app.seed --set-passwords`（API のコンテナは持ち主のパスワードを持たないため。SC3-27）。`.env` には API 用の DB ユーザー（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）も必須
 - 画面のコンテナのテストで、ログインして呼ぶ確かめも流すには、`SEED_USER_PASSWORD` を環境変数で渡す（渡さなければその確かめだけ飛ばす）
 - インフラ：`terraform -chdir=infra/classic fmt -check`・`validate`・`plan`
 - 3層の起動：`docker compose up -d`（止めるのは `docker compose down`。`-v` はデータを消すので確認が要る）

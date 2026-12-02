@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
-import { composeConfig, forwardedProblems, imageProblems, readConfig } from "./config.mjs";
+import { composeConfig, dbUserProblems, forwardedProblems, imageProblems, readConfig } from "./config.mjs";
 
 describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS）", () => {
   it("nginx（web）の固定のアドレス1つだけで、ほかの書き方で上書きしていない", (t) => {
@@ -74,6 +74,62 @@ describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS�
       const config = good();
       change(config);
       assert.notDeepEqual(forwardedProblems(config), []);
+    });
+});
+
+describe("DB のユーザーの分け方（SC3-27）", () => {
+  it("API は API 用のユーザーだけを持ち、migrate が1回だけ準備し、API はその成功を待つ", (t) => {
+    const read = readConfig();
+    if (read.skip) return t.skip(read.skip);
+    assert.deepEqual(dbUserProblems(read.config), []);
+  });
+
+  // 見張りそのものの確かめ：1つずつ崩すと、必ず見つかる
+  const good = () => ({
+    services: {
+      migrate: {
+        restart: "no",
+        command: "sh -c \"alembic upgrade head && python -m app.db_roles && python -m app.seed\"",
+        depends_on: { db: { condition: "service_healthy" } },
+      },
+      api: {
+        environment: {
+          POSTGRES_APP_USER: "${POSTGRES_APP_USER:?x}",
+          POSTGRES_APP_PASSWORD: "${POSTGRES_APP_PASSWORD:?x}",
+        },
+        command: "uvicorn app.main:create_app --factory",
+        depends_on: { migrate: { condition: "service_completed_successfully" } },
+      },
+    },
+  });
+  const breakIt = {
+    "API に持ち主のパスワード": (c) =>
+      (c.services.api.environment.POSTGRES_PASSWORD = "${POSTGRES_PASSWORD}"),
+    "API に持ち主のユーザー": (c) => (c.services.api.environment.POSTGRES_USER = "${POSTGRES_USER}"),
+    "API 用のパスワードを持ち主のものにする": (c) =>
+      (c.services.api.environment.POSTGRES_APP_PASSWORD = "${POSTGRES_PASSWORD}"),
+    "API 用のユーザーを書かない": (c) => delete c.services.api.environment.POSTGRES_APP_USER,
+    "起動のコマンドで持ち主のパスワードを使う": (c) =>
+      (c.services.api.command = "sh -c 'POSTGRES_APP_PASSWORD=$POSTGRES_PASSWORD uvicorn x'"),
+    "migrate がない": (c) => delete c.services.migrate,
+    "migrate を起こし直す": (c) => (c.services.migrate.restart = "unless-stopped"),
+    "migrate が DB を待たない": (c) => delete c.services.migrate.depends_on,
+    "API が migrate の成功を待たない": (c) =>
+      (c.services.api.depends_on = { migrate: { condition: "service_started" } }),
+    "権限の付け直しを流さない": (c) =>
+      (c.services.migrate.command = "sh -c \"alembic upgrade head && python -m app.seed\""),
+    "権限を Alembic の前に流す": (c) =>
+      (c.services.migrate.command =
+        "sh -c \"python -m app.db_roles && alembic upgrade head && python -m app.seed\""),
+  };
+  it("崩していない見本は通る", () => {
+    assert.deepEqual(dbUserProblems(good()), []);
+  });
+  for (const [name, change] of Object.entries(breakIt))
+    it(`崩すと見つかる：${name}`, () => {
+      const config = good();
+      change(config);
+      assert.notDeepEqual(dbUserProblems(config), []);
     });
 });
 

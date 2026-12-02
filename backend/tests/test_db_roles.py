@@ -1,0 +1,386 @@
+"""API 用の DB ユーザー（SC3-27。設計案 tmp/plan-SC3-27.md のテスト 1・2・3・5・7）。
+
+完了条件：API 用のユーザーで audit_logs の UPDATE・DELETE が拒否される。
+専用の DB（ecu_sec_test_roles）と、その場で作るパスワードを使う。ロールは DB をまたいで共有なので、
+開発用の POSTGRES_APP_USER とは別の名前を使い、終わりに消す（R1）。
+"""
+
+import secrets
+from collections.abc import Iterator
+
+import pytest
+from alembic import command
+from sqlalchemy import URL, Connection, Engine, create_engine, text
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
+from sqlalchemy.orm import Session
+
+from app import db_roles
+from app.config import get_db_settings
+from app.models import Base
+from app.seed import seed
+from tests.api_helpers import Api, make_api
+from tests.conftest import alembic_config, drop_test_database, recreate_test_database
+from tests.permissions_table import A_USERS, OEM_USERS, ROUTES, Route
+from tests.test_permissions import ROUTE_IDS, call, role_of
+
+ROLES_DB = "ecu_sec_test_roles"
+APP_ROLE = "ecu_sec_app_test"
+PRIVILEGES = (
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+    "MAINTAIN",
+)
+
+
+def owner_engine(url: URL) -> Engine:
+    return create_engine(url, isolation_level="AUTOCOMMIT")
+
+
+def app_url(url: URL, password: str) -> URL:
+    return url.set(username=APP_ROLE, password=password)
+
+
+def drop_role() -> None:
+    admin = owner_engine(get_db_settings().database_url("postgres"))
+    with admin.connect() as conn:
+        if conn.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": APP_ROLE}):
+            conn.execute(text(f'DROP ROLE "{APP_ROLE}"'))
+    admin.dispose()
+
+
+@pytest.fixture(scope="module")
+def roles_url() -> Iterator[URL]:
+    drop_role()
+    url = recreate_test_database(ROLES_DB)
+    command.upgrade(alembic_config(url), "head")
+    yield url
+    drop_test_database(ROLES_DB)
+    drop_role()
+
+
+@pytest.fixture(scope="module")
+def password(roles_url: URL) -> str:
+    value = secrets.token_urlsafe(32)
+    eng = owner_engine(roles_url)
+    with eng.connect() as conn:
+        db_roles.apply(conn, APP_ROLE, value)
+    eng.dispose()
+    return value
+
+
+@pytest.fixture
+def owner(roles_url: URL) -> Iterator[Connection]:
+    eng = owner_engine(roles_url)
+    with eng.connect() as conn:
+        yield conn
+    eng.dispose()
+
+
+@pytest.fixture
+def app_conn(roles_url: URL, password: str) -> Iterator[Connection]:
+    """API 用のユーザーの接続。テストごとのトランザクションで、終わったら取り消す。"""
+    eng = create_engine(app_url(roles_url, password))
+    with eng.connect() as conn:
+        tx = conn.begin()
+        yield conn
+        tx.rollback()
+    eng.dispose()
+
+
+def granted(owner: Connection) -> dict[str, set[str]]:
+    """表ごとに、API 用のユーザーが持つ権限（8種類のうち）。"""
+    tables = owner.scalars(
+        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")
+    ).all()
+    result = {}
+    for table in tables:
+        result[table] = {
+            p
+            for p in PRIVILEGES
+            if owner.scalar(
+                text("SELECT has_table_privilege(:r, :t, :p)"),
+                {"r": APP_ROLE, "t": f"public.{table}", "p": p},
+            )
+        }
+    return result
+
+
+def refused(conn: Connection, sql: str) -> bool:
+    """文が権限で断られるか。断られたら、その中のトランザクションだけ取り消す。"""
+    savepoint = conn.begin_nested()
+    try:
+        conn.execute(text(sql))
+    except ProgrammingError as exc:
+        savepoint.rollback()
+        return "permission denied" in str(exc.orig) or "must be owner" in str(exc.orig)
+    savepoint.rollback()
+    return False
+
+
+# ---- 1. 完了条件 ----
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE audit_logs SET action = 'x'",
+        "DELETE FROM audit_logs",
+        "TRUNCATE audit_logs",
+        "ALTER TABLE audit_logs DROP COLUMN ip",
+        "DROP TABLE audit_logs",
+    ],
+)
+def test_app_user_cannot_change_audit_logs(app_conn: Connection, sql: str) -> None:
+    assert refused(app_conn, sql)
+
+
+def test_app_user_can_add_and_read_audit_logs(app_conn: Connection) -> None:
+    app_conn.execute(text("INSERT INTO audit_logs (action, target) VALUES ('test_action', 't:1')"))
+    assert (
+        app_conn.scalar(text("SELECT count(*) FROM audit_logs WHERE action = 'test_action'")) == 1
+    )
+
+
+# ---- 2. 表ごとの権限が一覧とちょうど同じ ----
+
+
+def test_table_privileges_match_the_list_exactly(owner: Connection, password: str) -> None:
+    expected = {table: set(privileges) for table, privileges in db_roles.GRANTS.items()}
+    expected["alembic_version"] = set()
+    assert granted(owner) == expected
+
+
+def test_every_model_table_is_in_the_list() -> None:
+    assert set(Base.metadata.tables) == set(db_roles.GRANTS)
+
+
+def test_no_column_privileges(owner: Connection, password: str) -> None:
+    rows = owner.execute(
+        text(
+            "SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND a.attacl IS NOT NULL"
+        )
+    ).all()
+    assert rows == []
+
+
+def test_sequences_are_usage_only(owner: Connection, password: str) -> None:
+    rows = owner.execute(
+        text(
+            "SELECT c.relname, has_sequence_privilege(:r, c.oid, 'USAGE'), "
+            "has_sequence_privilege(:r, c.oid, 'SELECT'), "
+            "has_sequence_privilege(:r, c.oid, 'UPDATE') "
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND c.relkind = 'S'"
+        ),
+        {"r": APP_ROLE},
+    ).all()
+    assert rows
+    assert all(usage and not select and not update for _, usage, select, update in rows), rows
+
+
+# ---- 3. API 用のユーザーの属性 ----
+
+
+def test_app_role_attributes(owner: Connection, password: str) -> None:
+    row = owner.execute(
+        text(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolreplication, "
+            "rolinherit, rolcanlogin FROM pg_roles WHERE rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    ).one()
+    assert tuple(row) == (False, False, False, False, False, False, True)
+
+
+def test_app_role_owns_nothing_and_is_member_of_nothing(owner: Connection, password: str) -> None:
+    owned = owner.scalar(
+        text(
+            "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner "
+            "WHERE r.rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    )
+    member_of = owner.scalar(
+        text(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
+            "WHERE r.rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    )
+    assert (owned, member_of) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE TABLE public.x (id int)",
+        "CREATE TEMP TABLE x (id int)",
+        "CREATE SCHEMA x",
+        "CREATE ROLE x",
+        "ALTER TABLE audit_logs DISABLE ROW LEVEL SECURITY",
+    ],
+)
+def test_app_user_cannot_create(app_conn: Connection, sql: str) -> None:
+    # CREATE DATABASE はトランザクションの中では流せないので、ここでは確かめない。
+    # DB を作れないこと（rolcreatedb）は test_app_role_attributes で確かめる
+    assert refused(app_conn, sql)
+
+
+@pytest.mark.parametrize("grantee", ["PUBLIC", APP_ROLE])
+def test_app_user_cannot_grant_itself_more(app_conn: Connection, grantee: str) -> None:
+    """付ける資格のない GRANT は、誤りではなく警告（何も付けない）になるので、結果で確かめる。"""
+    target = grantee if grantee == "PUBLIC" else f'"{grantee}"'
+    app_conn.execute(text(f"GRANT DELETE, UPDATE ON audit_logs TO {target}"))
+    assert not app_conn.scalar(text("SELECT has_table_privilege('public.audit_logs', 'DELETE')"))
+    assert not app_conn.scalar(text("SELECT has_table_privilege('public.audit_logs', 'UPDATE')"))
+
+
+# ---- 5. 何度流しても同じ・余計な権限を外す・パスワードを変える ----
+
+
+def test_apply_twice_gives_same_privileges(owner: Connection, password: str) -> None:
+    before = granted(owner)
+    db_roles.apply(owner, APP_ROLE, password)
+    assert granted(owner) == before
+
+
+def test_apply_removes_extra_privileges(owner: Connection, password: str) -> None:
+    before = granted(owner)
+    owner.execute(text(f'GRANT DELETE, TRUNCATE ON audit_logs TO "{APP_ROLE}"'))
+    owner.execute(text(f'GRANT UPDATE (action) ON audit_logs TO "{APP_ROLE}"'))
+    owner.execute(text(f'GRANT ALL ON alembic_version TO "{APP_ROLE}"'))
+    owner.execute(text(f'ALTER ROLE "{APP_ROLE}" CREATEDB'))
+    db_roles.apply(owner, APP_ROLE, password)
+    assert granted(owner) == before
+    assert not owner.scalar(
+        text("SELECT rolcreatedb FROM pg_roles WHERE rolname = :r"), {"r": APP_ROLE}
+    )
+    assert not owner.scalar(
+        text("SELECT has_column_privilege(:r, 'public.audit_logs', 'action', 'UPDATE')"),
+        {"r": APP_ROLE},
+    )
+
+
+def test_apply_with_new_password_replaces_old(
+    roles_url: URL, owner: Connection, password: str
+) -> None:
+    new = secrets.token_urlsafe(32)
+    db_roles.apply(owner, APP_ROLE, new)
+    try:
+        with pytest.raises(OperationalError):
+            create_engine(app_url(roles_url, password)).connect().close()
+        create_engine(app_url(roles_url, new)).connect().close()
+    finally:
+        db_roles.apply(owner, APP_ROLE, password)
+
+
+def test_tables_missing_from_the_list_stop_apply(owner: Connection, password: str) -> None:
+    owner.execute(text("CREATE TABLE extra_table (id int)"))
+    try:
+        with pytest.raises(db_roles.UnlistedTableError, match="extra_table"):
+            db_roles.apply(owner, APP_ROLE, password)
+    finally:
+        owner.execute(text("DROP TABLE extra_table"))
+        db_roles.apply(owner, APP_ROLE, password)
+
+
+# ---- 4. 全部の API が、API 用のユーザーの接続で、今と同じ結果になる ----
+
+
+@pytest.fixture(scope="module")
+def seeded(roles_url: URL, password: str) -> None:
+    """ダミーデータは持ち主で入れて確定する（R3）。"""
+    eng = create_engine(roles_url)
+    with Session(eng) as s:
+        seed(s)
+        s.commit()
+    eng.dispose()
+
+
+@pytest.fixture
+def app_api(roles_url: URL, password: str, seeded: None) -> Iterator[Api]:
+    """API 用のユーザーの接続の上で API を呼ぶ。テストごとのトランザクションは終わりに取り消す。"""
+    eng = create_engine(app_url(roles_url, password))
+    with eng.connect() as conn:
+        tx = conn.begin()
+        with Session(bind=conn, join_transaction_mode="create_savepoint") as s:
+            yield make_api(s)
+        tx.rollback()
+    eng.dispose()
+
+
+@pytest.mark.parametrize("route", ROUTES, ids=ROUTE_IDS)
+@pytest.mark.parametrize("email", A_USERS + OEM_USERS)
+def test_every_api_gives_same_result_as_app_user(app_api: Api, route: Route, email: str) -> None:
+    """権限の表（tests/permissions_table.py）のとおりの状態の番号になる。
+    DB の権限が足りないと、500 になって落ちる。"""
+    role = role_of(app_api, email)
+    params = route.own(app_api.session)
+    a = app_api.user(A_USERS[0]).company_id
+    res = call(app_api, route, params, app_api.headers(email), a if role == "sys_admin" else None)
+    assert res.status_code == route.allowed[role], res.text
+
+
+def test_app_api_really_uses_the_app_user(app_api: Api) -> None:
+    assert app_api.session.scalar(text("SELECT current_user")) == APP_ROLE
+
+
+# ---- 持ち主の名前を書いても、持ち主を書き換えない（実装のときに見つけた危険） ----
+
+
+def test_apply_refuses_the_owner_name(owner: Connection, password: str) -> None:
+    me = owner.scalar(text("SELECT current_user"))
+    with pytest.raises(db_roles.RoleError, match="持ち主"):
+        db_roles.apply(owner, me, password)
+    assert owner.scalar(text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user"))
+
+
+@pytest.mark.parametrize("attribute", ["SUPERUSER", "CREATEROLE", "owns_table"])
+def test_apply_refuses_admin_or_owner_roles(
+    owner: Connection, password: str, attribute: str
+) -> None:
+    other = "ecu_sec_test_other_owner"
+    owner.execute(text(f'CREATE ROLE "{other}"'))
+    try:
+        if attribute == "owns_table":
+            owner.execute(
+                text(
+                    # public の外に作る（public だと、一覧にない表として先に止まる）
+                    "CREATE SCHEMA extra_s; CREATE TABLE extra_s.owned (id int); "
+                    f'ALTER TABLE extra_s.owned OWNER TO "{other}"'
+                )
+            )
+        else:
+            owner.execute(text(f'ALTER ROLE "{other}" {attribute}'))
+        with pytest.raises(db_roles.RoleError, match="別の名前"):
+            db_roles.apply(owner, other, password)
+    finally:
+        owner.execute(text("DROP SCHEMA IF EXISTS extra_s CASCADE"))
+        owner.execute(text(f'DROP ROLE "{other}"'))
+
+
+# ---- 7. パスワードが出ない ----
+
+
+def test_password_is_not_in_errors(owner: Connection, password: str) -> None:
+    secret = "do-not-show-" + secrets.token_urlsafe(16)
+    with pytest.raises(db_roles.RoleError) as info:
+        db_roles.apply(owner, 'bad"name', secret)
+    assert secret not in str(info.value)
+    assert secret not in repr(info.value.__cause__)
+    assert info.value.__cause__ is None
+
+
+def test_password_is_not_in_db_errors(roles_url: URL) -> None:
+    """接続の誤り（パスワードの違い）の文にも、パスワードは出ない。"""
+    secret = "do-not-show-" + secrets.token_urlsafe(16)
+    with pytest.raises(DBAPIError) as info:
+        create_engine(app_url(roles_url, secret)).connect().close()
+    assert secret not in str(info.value)

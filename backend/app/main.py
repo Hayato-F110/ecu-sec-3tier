@@ -22,8 +22,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
     )
     app.state.settings = settings
-    # 接続はここでは開かない（最初の問い合わせのときに開く）
-    app.state.session_factory = make_session_factory(make_engine(settings.database_url()))
+    # 接続はここでは開かない（最初の問い合わせのときに開く）。
+    # API 用の DB ユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ。SC3-27）
+    app.state.session_factory = make_session_factory(make_engine(settings.app_database_url()))
     app.include_router(auth.router)
     app.include_router(ecus.router)
     app.include_router(comments.router)
