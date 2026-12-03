@@ -88,6 +88,14 @@ const logIn = async (email = "a-editor@example.com") => {
   fireEvent.click(screen.getByRole("button", { name: "ログイン" }));
 };
 
+/** ログインのあと、役割ごとの最初のページに移り終わるまで待つ。移る前に見出しのリンクを
+ * 押すと、あとから走る移動に上書きされて、押したページが開かないことがある */
+const landed = () =>
+  screen.findByRole("heading", {
+    level: 2,
+    name: /^(一括確認マトリクス|自社 ECU 一覧)$/,
+  });
+
 const authOf = (call: Parameters<typeof fetch>) =>
   new Headers(call[1]?.headers).get("Authorization");
 
@@ -987,7 +995,7 @@ describe("ユーザー管理とパスワードの変更の入口（SC3-16 の画
     );
     renderAt("/login");
     await logIn(email);
-    await screen.findByRole("link", { name: "パスワードの変更" });
+    await landed();
     const link = screen.queryByRole("link", { name: "ユーザー管理" });
     expect(link !== null).toBe(shown);
     // パスワードの変更は、全部の役割で開ける
@@ -1029,7 +1037,7 @@ describe("監査ログの入口（SC3-16 ③ の画面 L1）", () => {
     stubApi((url) => json(url.startsWith("/api/matrix") ? MATRIX : []));
     renderAt("/login");
     await logIn(email);
-    await screen.findByRole("link", { name: "パスワードの変更" });
+    await landed();
     const link = screen.queryByRole("link", { name: "監査ログ" });
     expect(link !== null).toBe(shown);
     // 直接開いたときの 403 は AuditLog.test.tsx（「403 なら一覧を出さず…」）で確かめる
@@ -1047,7 +1055,8 @@ describe("監査ログの入口（SC3-16 ③ の画面 L1）", () => {
     );
     renderAt("/login");
     await logIn("oem-sys_admin@example.com");
-    fireEvent.click(await screen.findByRole("link", { name: "監査ログ" }));
+    await landed();
+    fireEvent.click(screen.getByRole("link", { name: "監査ログ" }));
     expect(await screen.findByText("監査ログはまだありません")).toBeTruthy();
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls).toContain("/api/audit-logs");
