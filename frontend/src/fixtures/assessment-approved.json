@@ -88,5 +88,6 @@
     }
   ],
   "can_approve": false,
-  "can_reject": false
+  "can_reject": false,
+  "approved_versions": [1]
 }
