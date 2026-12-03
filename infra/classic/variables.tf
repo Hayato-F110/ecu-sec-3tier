@@ -4,6 +4,11 @@ variable "region" {
   description = "使うリージョン（東京）"
   type        = string
   default     = "ap-northeast-1"
+
+  validation {
+    condition     = var.region == "ap-northeast-1"
+    error_message = "東京（ap-northeast-1）だけを使う（ほかのリージョンに作ると、消し残しに気づきにくい）"
+  }
 }
 
 variable "vpc_cidr" {
