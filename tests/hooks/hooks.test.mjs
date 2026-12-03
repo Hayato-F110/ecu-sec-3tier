@@ -407,6 +407,58 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
+  // SC3-73：作業場所の下のフォルダ（backend など）で呼んだレビューも、その作業場所のレビューとして数える。
+  // コミットも同じ比べ方にする（レビューだけ広げると、下のフォルダでのコミットを見落として未レビューの直しが通る）
+  describe("下のフォルダのレビューとコミット（SC3-73）", () => {
+    const WT = "C:/w/repo/.claude/worktrees/SC3-17";
+    const reviewAt = (cwd, id = "s") => [
+      { cwd, message: { content: [{ type: "tool_use", id, name: "Skill", input: { skill: "code-review" } }] } },
+      { cwd, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: "ok" }] } },
+    ];
+    const commitAt = (cwd, command = 'git commit -m "x"') => ({
+      cwd,
+      message: { content: [{ type: "tool_use", id: "c2", name: "Bash", input: { command } }] },
+    });
+    const decideAt = (place, entries) => reviewDecision({ ...base, cwd: place, entries }).block;
+
+    test("作業場所の下のフォルダで呼んだレビューで通す", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}/backend`)]), false);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/frontend/src`)]), false);
+    });
+    test("Windows の書き方（\\ 区切り・小文字のドライブ）の下のフォルダも同じに見る", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt("c:\\w\\repo\\.claude\\worktrees\\SC3-17\\backend")]), false);
+    });
+    test("名前の先頭が同じ別の作業場所（SC3-17 と SC3-17b）のレビューは数えない", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}b`)]), true);
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}b/backend`)]), true);
+    });
+    test("リポジトリのいちばん上の PR に、作業場所（.claude/worktrees/ の下）のレビューは数えない", () => {
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${WT}/backend`)]), true);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(WT)]), true);
+    });
+    test("下のフォルダでのコミットも、レビューのあとの直しに数える（止める）", () => {
+      assert.equal(decideAt(WT, [...reviewAt(`${WT}/backend`), commitAt(`${WT}/backend`)]), true);
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(WT, 'cd backend && git commit -m "x"')]), true);
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(WT, 'git -C frontend commit -m "x"')]), true);
+    });
+    test("ほかの作業場所でのコミットは、この PR の直しに数えない", () => {
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(`${WT}b/backend`)]), false);
+      assert.equal(decideAt(CWD, [...reviewAt(CWD), commitAt(`${WT}/backend`)]), false);
+    });
+    test("前の会話の、下のフォルダのレビューも数える", () => {
+      const at = "2026-11-22T12:00:00Z";
+      const BRANCH = "feature/SC3-99-x";
+      const past = [
+        { cwd: `${WT}/backend`, gitBranch: BRANCH, timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
+        { cwd: `${WT}/backend`, gitBranch: BRANCH, timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false, content: "ok" }] } },
+      ];
+      const decide = (cwd) =>
+        reviewDecision({ ...base, cwd, entries: [], branchStart, branch: BRANCH, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past] }).block;
+      assert.equal(decide(WT), false);
+      assert.equal(decide(`${WT}b`), true);
+    });
+  });
+
   describe("review-before-pr を実際に動かす（SC3-48）", () => {
     const work = fileURLToPath(new URL(`../../tmp/hook-tests-pr-${process.pid}/`, import.meta.url)).replace(/\\/g, "/");
     after(() => rmSync(work, { recursive: true, force: true }));
