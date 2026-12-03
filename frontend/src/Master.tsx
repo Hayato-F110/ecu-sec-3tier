@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -52,7 +53,8 @@ const Field = ({
   label: string;
   children: (id: string) => ReactNode;
 }) => {
-  const id = `master-${label}`;
+  // 見出しの文字から作ると空白が入り、HTML の id の決まり（空白を含まない）に反するので、React に作らせる
+  const id = useId();
   return (
     <p>
       <label htmlFor={id}>{label}</label> {children(id)}

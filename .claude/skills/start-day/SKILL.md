@@ -12,7 +12,7 @@ argument-hint: "[確認だけ]"
 3. `git status`・`git branch -a`・`gh pr list` で、作業中のブランチと未マージの PR を確かめる。`.claude/agent-reports/` に 48 時間の中のサブエージェントの報告があれば一覧にし、引き継ぎに「受け取れていない」とある報告がないか確かめる
 4. Jira で、今のスプリントの課題の状態を確かめる（`searchJiraIssuesUsingJql`、`project = <キー> AND sprint in openSprints()`。キーは `.claude/hooks/project.json`）。引き継ぎと違う点があれば知らせる。スプリントの日付は Jira から読む（引き継ぎの日付は古いことがある）。**完了していない課題は、説明（`description`）とリンク（`issuelinks`）も全部読む**（`fields` に `summary`・`status`・`duedate`・`description`・`issuelinks` を指定する。続きのページがあれば最後まで読む）。「一緒に進める課題」「先に終える課題」「始める前に見直すこと」を、7 の作業の順番に使う（状態だけでは、一緒に進める課題や順番の条件が見えないため）
 5. **AWS を使う日（Day 12〜17）なら**、作業の前に `/aws-session 開始` の手順をオーナーと行う
-6. **Claude Code の新機能**：`.claude/skills/whats-new/SKILL.md` を読み、その手順で調べる（`/whats-new` は Claude からは呼べない設定なので、ファイルを読んで行う。2026-11-30 にオーナーが、毎日の始めに含めると決めた）。公式の変更履歴が読めないときは「確かめられなかった」と書いて、次へ進む
+6. **Claude Code の新機能**：`.claude/skills/whats-new/SKILL.md` を読み、その手順で調べる（`/whats-new` は Claude からは呼べない設定なので、ファイルを読んで行う。2026-11-30 にオーナーが、毎日の始めに含めると決めた）。公式の変更履歴が読めないときは「確かめられなかった」と書いて、次へ進む。devlog に書いたメモは、whats-new の手順5のとおり、すぐに文書だけの PR でコミットしてマージする（`/end-day` まで残さない。2026-12-02 にオーナーが決めた）
 7. 次を簡潔に示す
    - 今日の Day 番号・ゴール（`docs/schedule.md` の「その日の完了条件」）と、スプリントの残り日数
    - 作業の順番（課題キー・完了条件・目安時間・説明にあった順番の条件（一緒に進める・先に終える・見直すこと。なければ「なし」））。1日の量は `docs/schedule.md`「見直しの結果」に合わせる。一緒に進める課題は並べて置く

@@ -84,6 +84,16 @@ describe("マスタ管理の一覧", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
+  it("入力の欄の id は、空白を含まず重ならない（HTML の id の決まり）", async () => {
+    stubApi();
+    const { container } = render(<Master token="t" />);
+    await screen.findByLabelText("会社の名前");
+    const ids = [...container.querySelectorAll("[id]")].map((e) => e.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(id).not.toMatch(/\s/);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("ECU の会社の選択肢は、サプライヤの会社だけ", async () => {
     stubApi();
     render(<Master token="t" />);

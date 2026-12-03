@@ -87,5 +87,6 @@
       "planned_date": null
     }
   ],
-  "can_review": false
+  "can_approve": false,
+  "can_reject": false
 }

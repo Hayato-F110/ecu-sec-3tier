@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Assessment, AuditLog, Company, Ecu, MeasureItem, User
+from app.models import Assessment, AssessmentEntry, AuditLog, Company, Ecu, MeasureItem, User
 from tests.api_helpers import Api
 from tests.permissions_table import (
     A_ADMIN,
@@ -431,6 +431,21 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
             select(Assessment).where(Assessment.ecu_id == ecu_id, Assessment.status == "pending")
         ).one()
         pending_id, submitter = pending.id, pending.submitted_by
+        # 同じ DB の前のテストが項目を確定して増やしていても、承認の確かめ直し（SC3-53）で
+        # 止まらないよう、今ある項目をすべて入力済みにする（単独で流すときと同じ形から始める）
+        entered = set(
+            s.scalars(
+                select(AssessmentEntry.item_id).where(AssessmentEntry.assessment_id == pending_id)
+            )
+        )
+        for item_id in s.scalars(select(MeasureItem.id)):
+            if item_id not in entered:
+                s.add(
+                    AssessmentEntry(
+                        assessment_id=pending_id, item_id=item_id, status="done", evidence="x"
+                    )
+                )
+        s.commit()
         # 承認が確定の直前（申請者の行の参照の確かめ）で待つように、承認者の行を押さえる
         approver_id = s.scalars(select(User.id).where(User.email == A_APPROVER)).one()
         assert submitter != approver_id

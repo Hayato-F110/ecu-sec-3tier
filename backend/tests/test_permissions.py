@@ -328,7 +328,10 @@ def test_extra_fields_in_other_write_bodies_are_422(api: Api, route) -> None:
     before = snapshot(api.session)
     for extra in ({"ecu_id": b_ecu.id}, {"supplier_id": b.id}, {"company_id": b.id}):
         if extra.keys() <= base.keys():
-            continue  # その API の正しい欄（ECU の登録の supplier_id）
+            # 飛ばしてよいのは、その API の正しい欄だけ（ECU の登録の supplier_id）。
+            # ほかの API の本文に同じ名前の欄が増えたら、確かめを黙って飛ばさずに落とす
+            assert (route.path, *extra) == ("/api/ecus-master", "supplier_id"), (route, extra)
+            continue
         res = api.client.request(route.method, url, json=base | extra, headers=api.headers(email))
         assert res.status_code == 422, (extra, res.text)
     assert snapshot(api.session) == before
