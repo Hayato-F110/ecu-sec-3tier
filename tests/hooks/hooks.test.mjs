@@ -493,12 +493,12 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false }] } },
       ].map((e) => JSON.stringify(e)).join("\n") + "\n{壊れた行\n";
-    const run = () =>
+    const run = (cwd = `${work}repo`) =>
       spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
         input: JSON.stringify({
           tool_name: "Bash",
           tool_input: { command: "gh pr create --fill" },
-          cwd: `${work}repo`,
+          cwd,
           transcript_path: `${work}log/now.jsonl`,
         }),
         encoding: "utf8",
@@ -521,6 +521,23 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       // コミットより前のレビューでは通らない
       writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T09:00:00Z"));
       assert.equal(run(), 2);
+    });
+    // SC3-73 のレビュー2回目：PR の場所を git から読む道（main() の placeDir）を通す
+    test("backend/ から PR を出しても、いちばん上のレビューで通り、いちばん上のコミットのほうが新しければ止まる", () => {
+      const line = (entry) => JSON.stringify(entry);
+      const reviewAtTop = [
+        line({ cwd: `${work}repo`, message: { content: [{ type: "tool_use", id: "n", name: "Skill", input: { skill: "code-review" } }] } }),
+        line({ cwd: `${work}repo`, message: { content: [{ type: "tool_result", tool_use_id: "n", is_error: false }] } }),
+      ];
+      const commitAtTop = line({
+        cwd: `${work}repo`,
+        message: { content: [{ type: "tool_use", id: "k", name: "Bash", input: { command: 'git commit -m "x"' } }] },
+      });
+      writeFileSync(`${work}log/now.jsonl`, `${reviewAtTop.join("\n")}\n`);
+      assert.equal(run(`${work}repo/backend`), 0);
+      writeFileSync(`${work}log/now.jsonl`, `${[...reviewAtTop, commitAtTop].join("\n")}\n`);
+      assert.equal(run(`${work}repo/backend`), 2);
+      writeFileSync(`${work}log/now.jsonl`, "{}\n"); // 次のテストのために戻す
     });
     // レビュー1回目：マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
     test("レビューのあとのマージは、衝突を直したときだけ止まる", () => {
