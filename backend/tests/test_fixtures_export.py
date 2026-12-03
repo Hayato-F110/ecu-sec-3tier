@@ -154,9 +154,10 @@ def audit_rows(api: Api) -> None:
 
 
 def audit_page(body: dict) -> object:
-    """監査ログの1ページ。「items」は対策項目の欄と同じ名前なので、行ごとに置きかえる"""
+    """監査ログの1ページ。「items」は対策項目の欄と同じ名前なので、行ごとに置きかえる。
+    API は番号の大きい順に返すので、下の行から番号を振り、見本でも番号が下がる並びを保つ"""
     seen: dict[tuple[str, int], int] = {}
-    items = [stable_ids(row, seen, "log") for row in body["items"]]
+    items = [stable_ids(row, seen, "log") for row in reversed(body["items"])][::-1]
     before = stable_ids({"next_before_id": body["next_before_id"]}, seen)
     assert isinstance(before, dict)
     return {"items": items, **before}

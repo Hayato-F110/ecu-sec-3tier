@@ -146,6 +146,23 @@ describe("監査ログの一覧（L1）", () => {
     render(<AuditLog token="t" />);
     expect(await screen.findByText(/通信に失敗しました/)).toBeTruthy();
   });
+
+  it("最初の読み込みに失敗しても、「読み直す」で読み直せる（理由は消える）", async () => {
+    let fail = true;
+    stubApi({
+      "/api/audit-logs": () => {
+        if (fail) throw new TypeError("failed");
+        return json(page);
+      },
+    });
+    render(<AuditLog token="t" />);
+    expect(await screen.findByText(/通信に失敗しました/)).toBeTruthy();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "読み直す" }));
+    expect(await screen.findByText("user:unknown")).toBeTruthy();
+    expect(screen.queryByText(/通信に失敗しました/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "読み直す" })).toBeNull();
+  });
 });
 
 describe("続きを読む（L2）", () => {

@@ -136,7 +136,9 @@ def test_pages(api: Api, n: int, pages: list[int]) -> None:
 
 
 def test_following_pages_cover_everything_once(api: Api) -> None:
-    """before_id をたどると、重複も抜けもなく全件。読んでいる間に増えても変わらない"""
+    """before_id をたどると、重複も抜けもなく全件。読んでいる間に、新しい番号の行が先頭に
+    足されても変わらない。確かめていないこと：先に小さい番号を取った操作が、読み始めたあとに
+    確定した行は、続きのページには出ない（上から読み直すと出る。決めたこと J・残るリスク）"""
     s = api.session
     add_logs(s, 2 * PAGE + 5)
     expected = all_ids(s)
@@ -217,8 +219,11 @@ def test_no_writing_methods(api: Api, method: str) -> None:
 
 
 def test_no_secrets_or_bodies(api: Api) -> None:
-    """パスワード・ハッシュ・トークン・コメントや差し戻しの本文が、応答のどこにもない"""
+    """パスワード・ハッシュ・トークン・コメントや差し戻しの本文が、応答のどこにもない。
+    action の名前（password_changed など）に「password」の文字が入るのは正しいので、
+    その行があっても落ちないことも確かめる（値と欄の名前で見る）"""
     s = api.session
+    add_logs(s, 1, "password_changed")
     ecu = api.ecu(DRAFT)
     reason = "差し戻しの本文はログに出ない"
     assert api.put(draft_url(ecu), full_body(s, "done"), A_EDITOR).status_code == 200
@@ -227,7 +232,8 @@ def test_no_secrets_or_bodies(api: Api) -> None:
     token = api.headers(OEM_ADMIN)["Authorization"].removeprefix("Bearer ")
     hashes = [h for h in s.scalars(select(User.password_hash)) if h and h != "!"]
     whole = json.dumps(read(api), ensure_ascii=False)
-    for secret in (reason, token, *hashes, "password_hash", "password"):
+    assert "password_changed" in whole
+    for secret in (reason, token, *hashes, CURRENT_PASSWORD, '"password_hash"', '"password"'):
         assert secret not in whole, secret
     assert reason not in json.dumps([r["target"] for r in read(api)["items"]], ensure_ascii=False)
 

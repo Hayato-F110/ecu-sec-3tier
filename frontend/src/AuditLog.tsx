@@ -25,6 +25,8 @@ export const AuditLog = ({ token }: { token: string }) => {
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // 最初の読み込みをやり直した回数（増やすと読み直す）
+  const [attempt, setAttempt] = useState(0);
 
   // 見る権限がなくなったら、前に読んだ行を残さない
   const fail = (e: unknown) => {
@@ -42,20 +44,21 @@ export const AuditLog = ({ token }: { token: string }) => {
         if (!active) return;
         setRows(page.items);
         setNext(page.next_before_id);
+        setError(null);
       },
       (e: unknown) => {
-        if (!active) return;
-        if (isHidden(e)) {
-          setRows(null);
-          setNext(null);
-        }
-        setError(e);
+        if (active) fail(e);
       },
     );
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   const readMore = async () => {
     // 読んでいる間は、ボタンを押せなくして2回読まない（disabled）
@@ -73,8 +76,20 @@ export const AuditLog = ({ token }: { token: string }) => {
     }
   };
 
-  if (rows === null)
-    return error === null ? <p>読み込み中…</p> : <ErrorMessage error={error} />;
+  if (rows === null) {
+    if (error === null) return <p>読み込み中…</p>;
+    return (
+      <>
+        <ErrorMessage error={error} />
+        {/* 通信の失敗などは読み直せる。見る権限がない（403・404）ときは出さない */}
+        {!isHidden(error) && (
+          <button type="button" onClick={retry}>
+            読み直す
+          </button>
+        )}
+      </>
+    );
+  }
 
   return (
     <>
