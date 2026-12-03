@@ -180,6 +180,23 @@ export const problems = (files) => {
     .flatMap((raw) => blocks(code(raw), "aws_db_instance"))
     .map((b) => /^\s*password_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1])
     .filter(Boolean);
+  // RDS にパスワードを渡しているのに、出どころ（その場だけの値）が読めない書き方は止める
+  // （読めないと、下の「SSM を RDS のあとに書く」の確かめが素通りになる。レビュー1回目（PR 2））
+  for (const [path, raw] of Object.entries(files)) {
+    for (const b of blocks(code(raw), "aws_db_instance")) {
+      if (
+        /^\s*password_wo\s*=/m.test(b) &&
+        !/^\s*password_wo\s*=\s*ephemeral\.random_password\.\w+\.result\s*$/m.test(b)
+      )
+        found.push(`${path}: RDS の password_wo は ephemeral.random_password.<名前>.result で直に書く`);
+    }
+  }
+  // 書き込みだけの値を持つ SSM（鍵を作り直すと値が変わる）
+  const secretParams = Object.values(files).flatMap((raw) =>
+    named(code(raw), "aws_ssm_parameter")
+      .filter(({ body }) => /^\s*value_wo\s*=/m.test(body))
+      .map(({ name }) => name),
+  );
   for (const [path, raw] of Object.entries(files)) {
     const text = code(raw);
     for (const [type, why] of Object.entries(FORBIDDEN)) {
@@ -243,6 +260,12 @@ export const problems = (files) => {
     // T4 EC2 に SSH の鍵の組を付けない（入るのは Session Manager）
     for (const b of blocks(text, "aws_instance")) {
       if (/^\s*key_name\s*=/m.test(b)) found.push(`${path}: EC2 に SSH の鍵の組（key_name）`);
+      // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す（レビュー1回目（PR 2））
+      const triggers = /replace_triggered_by\s*=\s*\[([^\]]*)\]/.exec(b)?.[1] ?? "";
+      const needed = ["aws_db_instance.main.id", ...secretParams.map((n) => `aws_ssm_parameter.${n}`)];
+      const missing = needed.filter((n) => !new RegExp(`(^|[\\s,])${n.replaceAll(".", "\\.")}\\s*(,|$)`).test(triggers));
+      if (missing.length > 0)
+        found.push(`${path}: 鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`);
     }
     // T5 IAM：自分で書く方針は ssm:GetParameter だけ。管理ポリシーは Session Manager のものだけ
     for (const b of blocks(text, "aws_iam_role_policy")) {
@@ -463,7 +486,15 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "IAM の kms": good.replace('Action = ["ssm:GetParameter"]', 'Action = ["ssm:GetParameter", "kms:Decrypt"]'),
     "IAM の Resource が *": good.replace("Resource = [aws_ssm_parameter.db.arn]", 'Resource = ["*"]'),
     "ほかの管理ポリシー": good.replace("AmazonSSMManagedInstanceCore", "AdministratorAccess"),
-    "EC2 の SSH の鍵の組": `${good}\nresource "aws_instance" "app" {\n  key_name = "k"\n}`,
+    "EC2 の SSH の鍵の組": `${good}\nresource "aws_instance" "app" {\n  key_name = "k"\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db, aws_ssm_parameter.jwt]\n  }\n}`,
+    // レビュー1回目（PR 2）：鍵や RDS が変わっても EC2 が古い値のまま動かないように
+    "EC2 が鍵の作り直しで作り直されない": `${good}\nresource "aws_instance" "app" {\n  ami = "x"\n}`,
+    "EC2 が JWT の鍵の作り直しで作り直されない": `${good}\nresource "aws_instance" "app" {\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db]\n  }\n}`,
+    // レビュー1回目（PR 2）：RDS のパスワードを別の書き方にしたら、出どころが分からないとして止める
+    "RDS のパスワードを local で渡す": good.replace(
+      "password_wo = ephemeral.random_password.db.result",
+      "password_wo = local.db_pw",
+    ),
     "IAM ユーザー": `${good}\nresource "aws_iam_user" "u" {}`,
     "IAM のアクセスキー": `${good}\nresource "aws_iam_access_key" "k" {}`,
   };
