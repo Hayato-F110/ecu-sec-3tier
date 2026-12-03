@@ -25,7 +25,7 @@
 
 - アプリのコードはほぼそのままで、動かす場所だけを変える。各層の役割はどの環境でも同じ
 - DB の変更は Alembic、テストは pytest（API）と Vitest（画面）、インフラは Terraform、CI は GitHub Actions、課題は Jira
-- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tests/docs/`（論証の文書の検査）、`tools/ci/`（CI の結果のまとめ）、`docs/`
+- 置き場所：`backend/`（API）、`frontend/`（画面）、`infra/`（Terraform。`infra/classic/`・`infra/serverless/`）、`tests/hooks/`（Hook のテスト）、`tests/ci/`・`tests/compose/`（CI と compose の設定の検査）、`tests/docs/`（論証の文書の検査）、`tests/infra/`（Terraform のファイルに、書いてはいけない書き方がないかの検査）・`infra/classic/tests/`（`terraform test`）、`tools/ci/`（CI の結果のまとめ）、`docs/`
 - Python の依存は `uv` で管理し、`uv.lock` をコミット。npm は `save-exact` と lockfile。版は最新の安定版でよい（公開からの日数の制限なし）。入れる前に公式の変更履歴とセキュリティ情報を確かめる
 - 秘密情報（DB のパスワード、JWT の鍵）はローカルでは `.env`（Git の対象外。見本は `env.example`）、AWS 上では **SSM Parameter Store（標準）**。Secrets Manager は使わない（有料）
 - シェルは Windows の PowerShell 7 と Git Bash（どちらも使える）
@@ -116,7 +116,7 @@
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）
 - 画面を開く：`docker compose up -d --build` のあと `http://127.0.0.1:8080` でログイン（メールアドレスは `a-editor@example.com`・`oem-reviewer@example.com` など、パスワードは `.env` の `SEED_USER_PASSWORD`）。`.env` には `JWT_SECRET_KEY`（32バイト以上）が必須。データがすでにある DB にパスワードを入れるのは `docker compose exec api python -m app.seed --set-passwords`
 - 画面のコンテナのテストで、ログインして呼ぶ確かめも流すには、`SEED_USER_PASSWORD` を環境変数で渡す（渡さなければその確かめだけ飛ばす）
-- インフラ：`terraform -chdir=infra/classic fmt -check`・`validate`・`plan`
+- インフラ：`terraform -chdir=infra/classic fmt -check`・`validate`・`test`（AWS につながない偽のプロバイダで設定の値を確かめる）・`plan`、`node --test tests/infra/`（書いてはいけない書き方の検査）。terraform は winget で入れたので、Git Bash の検索パスにない（PowerShell から置き場所を指定して呼ぶ）。CI にはまだ載せていない（Day 13）
 - 3層の起動：`docker compose up -d`（止めるのは `docker compose down`。`-v` はデータを消すので確認が要る）
 - pytest・docker compose のビルド・terraform の plan/apply/destroy は長い処理なので、`run_in_background: true` で動かす（Hook `guard-long-foreground` が止める）。検査の出力をパイプ（`|`）につながない
 
