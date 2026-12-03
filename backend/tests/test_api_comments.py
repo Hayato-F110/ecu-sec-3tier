@@ -451,15 +451,25 @@ def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
         "version": None,
         "items": [],
         "threads": [],
+        "approved_versions": [],
     }
 
 
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_comments_tell_which_ecu(api: Api, email: str) -> None:
-    """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ"""
+    """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ
+    （approved_versions は SC3-17 B で足した、承認済みの版の番号だけ）"""
     ecu = api.ecu(APPROVED_ONLY)
     body = api.get(comments_url(ecu), email).json()
-    assert set(body) == {"ecu_name", "part_no", "version", "items", "threads"}
+    assert set(body) == {
+        "ecu_name",
+        "part_no",
+        "version",
+        "items",
+        "threads",
+        "approved_versions",
+    }
+    assert body["approved_versions"] == [1]
     assert (body["ecu_name"], body["part_no"]) == (ecu.name, ecu.part_no)
 
 

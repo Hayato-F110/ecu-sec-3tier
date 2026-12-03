@@ -14,6 +14,7 @@ import {
   versionLabel,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import { VersionDiff } from "./VersionDiff";
 
 /** API と同じ上限（backend/app/schemas.py の EVIDENCE_MAX）。画面の制限は使いやすさのためで、最後の判断は API */
 const EVIDENCE_MAX = 2000;
@@ -331,6 +332,9 @@ export const AssessmentForm = ({
   // 承認者で承認待ちなのに、API が差し戻しもできないと言う（自分が申請・保存した版）
   const cannotReview =
     role === "approver" && status === "pending" && !canReject;
+  // 承認者が承認待ちの版を見るとき、前の承認済みの版（いちばん新しいもの）との差分を出す（SC3-17 B）
+  const approved = view.approved_versions ?? [];
+  const previous = approved.length === 0 ? null : Math.max(...approved);
 
   return (
     <form onSubmit={onSubmit}>
@@ -340,6 +344,16 @@ export const AssessmentForm = ({
       <Notice view={view} />
       {status === "rejected" && view.assessment?.reject_reason && (
         <p>差し戻しの理由：{view.assessment.reject_reason}</p>
+      )}
+      {role === "approver" && status === "pending" && (
+        <VersionDiff
+          key={`${view.assessment?.id}`}
+          token={token}
+          ecuId={ecuId}
+          before={previous}
+          after={view.entries}
+          caption={`前の承認済みの版（版 ${previous}）との差分`}
+        />
       )}
       {restored && (
         <p>ログインし直す前の入力を戻しました（まだ保存していません）</p>

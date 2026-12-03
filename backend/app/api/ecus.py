@@ -12,15 +12,17 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.deps import (
+    BIGINT_MAX,
     Db,
     OwnEcu,
     SupplierUser,
+    VisibleEcu,
     approver_of_own_ecu,
     editor_of_own_ecu,
     recheck_user,
@@ -43,6 +45,7 @@ from app.schemas import (
     EntryOut,
     NoFieldsIn,
     RejectIn,
+    VersionView,
     has_visible,
 )
 from app.unread import unread_counts
@@ -70,6 +73,31 @@ def latest_approved(db: Session, ecu_id: int) -> Assessment | None:
         .order_by(Assessment.version.desc())
         .limit(1)
     ).one_or_none()
+
+
+def approved_versions(db: Session, ecu_id: int) -> list[int]:
+    """承認済みの版の番号（小さい順）。下書き・承認待ち・差し戻しの版は入れない（SC3-17 B）"""
+    return list(
+        db.scalars(
+            select(Assessment.version)
+            .where(Assessment.ecu_id == ecu_id, Assessment.status == "approved")
+            .order_by(Assessment.version)
+        )
+    )
+
+
+def approved_version(db: Session, ecu_id: int, version: int) -> Assessment:
+    """承認済みの版 version。承認済みでない版もない版も、同じ 404（中身も有無も見せない）"""
+    found = db.scalars(
+        select(Assessment).where(
+            Assessment.ecu_id == ecu_id,
+            Assessment.version == version,
+            Assessment.status == "approved",
+        )
+    ).one_or_none()
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
+    return found
 
 
 def saved_by(db: Session, assessment: Assessment, user: User) -> bool:
@@ -106,7 +134,7 @@ def can_reject(db: Session, assessment: Assessment | None, user: User | None) ->
     )
 
 
-def view_of(db: Session, assessment: Assessment | None, user: User | None = None) -> AssessmentView:
+def entries_of(db: Session, assessment: Assessment | None) -> list[EntryOut]:
     # 対策項目を起点にする：まだ入力のない項目も、空のまま並べて返す（画面が全項目を出せるように）。
     # 版がまだない ECU でも同じ。空の一覧を返すと、画面に入力欄が出ず、最初の下書きを作れない
     rows: Sequence[tuple[MeasureItem, AssessmentEntry | None]]
@@ -132,6 +160,20 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
             .tuples()
             .all()
         )
+    return [
+        EntryOut(
+            item_id=m.id,
+            code=m.code,
+            title=m.title,
+            status=e.status if e else None,
+            evidence=e.evidence if e else None,
+            planned_date=e.planned_date if e else None,
+        )
+        for m, e in rows
+    ]
+
+
+def view_of(db: Session, assessment: Assessment | None, user: User | None = None) -> AssessmentView:
     rejectable = can_reject(db, assessment, user)
     return AssessmentView(
         assessment=None
@@ -146,17 +188,8 @@ def view_of(db: Session, assessment: Assessment | None, user: User | None = None
         # （差し戻しはできるままにし、入力者に足してもらう。SC3-53）
         can_approve=assessment is not None and rejectable and is_complete(db, assessment),
         can_reject=rejectable,
-        entries=[
-            EntryOut(
-                item_id=m.id,
-                code=m.code,
-                title=m.title,
-                status=e.status if e else None,
-                evidence=e.evidence if e else None,
-                planned_date=e.planned_date if e else None,
-            )
-            for m, e in rows
-        ],
+        entries=entries_of(db, assessment),
+        approved_versions=[] if assessment is None else approved_versions(db, assessment.ecu_id),
     )
 
 
@@ -238,6 +271,20 @@ def list_ecus(user: SupplierUser, db: Db) -> list[EcuSummary]:
 def get_assessment(ecu: OwnEcu, user: SupplierUser, db: Db) -> AssessmentView:
     """作業中の版があればそれ、なければ最新の承認済みの版。"""
     return view_of(db, open_version(db, ecu.id) or latest_approved(db, ecu.id), user)
+
+
+# 版の番号（DB の整数の上限まで。0 以下・大きすぎる値・数でない値は 422）
+VersionNo = Annotated[int, Path(gt=0, le=BIGINT_MAX)]
+
+
+@router.get("/{ecu_id}/versions/{version}", response_model=VersionView)
+def get_version(ecu: VisibleEcu, version: VersionNo, db: Db) -> VersionView:
+    """承認済みの版の中身（読むだけ。SC3-17 B）。その ECU を見られる人（自社のサプライヤと
+    メーカー）だけ。他社の ECU・ない版・承認済みでない版は、どれも同じ 404"""
+    found = approved_version(db, ecu.id, version)
+    return VersionView(
+        version=found.version, approved_at=found.approved_at, entries=entries_of(db, found)
+    )
 
 
 @router.put("/{ecu_id}/draft", response_model=AssessmentView)

@@ -48,6 +48,15 @@ export type AssessmentView = {
   /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API（SC3-14 の決めたこと5、SC3-53） */
   can_approve?: boolean;
   can_reject?: boolean;
+  /** この ECU の承認済みの版の番号（小さい順。SC3-17 B） */
+  approved_versions?: number[];
+};
+
+/** 承認済みの版の中身（schemas.py の VersionView。読むだけ。SC3-17 B） */
+export type VersionView = {
+  version: number;
+  approved_at: string | null;
+  entries: EntryOut[];
 };
 
 export type ReviewStatus = "unreviewed" | "confirmed" | "change_requested";
@@ -91,6 +100,8 @@ export type CommentsView = {
   /** 質問の対象に選べる対策項目（承認済みの版がなければ空） */
   items: { id: number; code: string; title: string }[];
   threads: (CommentOut & { answers: CommentOut[] })[];
+  /** この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う（SC3-57） */
+  approved_versions?: number[];
 };
 
 /** メーカーの確認（schemas.py の ConfirmIn・ChangeRequestIn）。version は見ている版の番号 */
@@ -294,8 +305,15 @@ const postJson = <T>(token: string, path: string, body: unknown) =>
 export const reviewEcu = (token: string, ecuId: number, review: ReviewIn) =>
   postJson<unknown>(token, `/api/matrix/ecus/${ecuId}/review`, review);
 
-export const getComments = (token: string, ecuId: number) =>
-  request<CommentsView>(token, `/api/ecus/${ecuId}/comments`);
+/** version がなければ最新の承認済みの版。前の版は読むだけ（未読の印は付かない） */
+export const getComments = (token: string, ecuId: number, version?: number) =>
+  request<CommentsView>(
+    token,
+    `/api/ecus/${ecuId}/comments${version === undefined ? "" : `?version=${version}`}`,
+  );
+
+export const getVersion = (token: string, ecuId: number, version: number) =>
+  request<VersionView>(token, `/api/ecus/${ecuId}/versions/${version}`);
 
 export const addComment = (token: string, ecuId: number, comment: CommentIn) =>
   postJson<CommentOut>(token, `/api/ecus/${ecuId}/comments`, comment);

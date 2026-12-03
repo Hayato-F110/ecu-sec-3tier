@@ -107,6 +107,19 @@ def ecu_pending(s: Session) -> Params:
     return {"ecu_id": ecu_by_part_no(s, "DMY-A002").id}
 
 
+def with_version(make: Callable[[Session], Params]) -> Callable[[Session], Params]:
+    """版の番号を持つ URL 用（SC3-17 B）。v1 は DMY-A001 の承認済みの版"""
+    return lambda s: make(s) | {"version": 1}
+
+
+def ecu_foreign_v1(s: Session) -> list[tuple[str, Params]]:
+    return [(email, params | {"version": 1}) for email, params in ecu_foreign(s)]
+
+
+def ecu_probes_v1(s: Session) -> list[Params]:
+    return [params | {"version": 1} for params in ecu_probes(s)]
+
+
 def reject_body(_s: Session) -> dict:
     return {"reason": "権限のテスト"}
 
@@ -350,6 +363,17 @@ ROUTES: tuple[Route, ...] = (
         foreign=ecu_foreign,
         missing=ecu_missing,
         probes=ecu_probes,
+    ),
+    # 前の承認済みの版を読む（SC3-17 B）。コメントを読むのと同じ人が読める。他社には 404
+    Route(
+        "GET",
+        "/api/ecus/{ecu_id}/versions/{version}",
+        BOTH,
+        dict.fromkeys(SUPPLIER_ROLES + OEM_ROLES, 200),
+        own=with_version(ecu_unreviewed),
+        foreign=ecu_foreign_v1,
+        missing=with_version(ecu_missing),
+        probes=ecu_probes_v1,
     ),
     # 質問の行。回答（承認者だけ）は tests/test_api_comments.py で確かめる
     Route(

@@ -38,6 +38,8 @@ def url_for(api: Api, path: str) -> str:
     ほかの場所の値が残ると、存在しない URL として 404 になり処理まで届かないので落とす"""
     url = path.replace("{ecu_id}", str(api.ecu(OWN_ECU).id))
     url = url.replace("{user_id}", str(api.user("a-editor@example.com").id))
+    # 版の番号は 1（SC3-17 B）。下書きだけの ECU では版の API は 404 だが、API の処理までは届く
+    url = url.replace("{version}", "1")
     assert "{" not in url, f"置きかえていない場所の値がある：{path}"
     return url
 
