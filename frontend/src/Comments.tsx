@@ -9,8 +9,10 @@ import {
   getComments,
   isHidden,
   markRead,
+  OEM_ROLES,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import { VersionDiff } from "./VersionDiff";
 
 /** API と同じ上限（backend/app/schemas.py の EVIDENCE_MAX）。最後の判断は API */
 const BODY_MAX = 2000;
@@ -128,18 +130,21 @@ export const Comments = ({
   const [error, setError] = useState<unknown>(null);
   // 増えるたびに読み直す
   const [reload, setReload] = useState(0);
+  // 選んだ前の承認済みの版（SC3-57）。undefined は最新の版（書けるのは最新の版だけ。決めたこと K）
+  const [selected, setSelected] = useState<number | undefined>(undefined);
 
   useEffect(() => {
-    let active = true; // 人・ECU が変わったとき、前の応答で上書きしない
-    getComments(token, ecuId).then(
+    let active = true; // 人・ECU・版が変わったとき、前の応答で上書きしない
+    getComments(token, ecuId, selected).then(
       (result) => {
         if (!active) return;
         setView(result);
         setError(null);
         const all = allOf(result);
         // 画面に出した一番大きい番号までを既読にする（見たあとに届いたものは未読のまま）。
-        // 失敗しても、読むことの妨げにしない（未読の印が残るだけ）
-        if (all.some((c) => c.unread))
+        // 失敗しても、読むことの妨げにしない（未読の印が残るだけ）。
+        // 前の版では既読を作らない（未読は最新の版だけ。決めたこと L）
+        if (selected === undefined && all.some((c) => c.unread))
           markRead(token, ecuId, Math.max(...all.map((c) => c.id))).catch(
             () => undefined,
           );
@@ -154,7 +159,7 @@ export const Comments = ({
     return () => {
       active = false;
     };
-  }, [token, ecuId, reload, refresh]);
+  }, [token, ecuId, reload, refresh, selected]);
 
   // どの場合も、失敗の理由と読み直すボタンを出す（ブラウザの再読み込みはログアウトになるため）
   const retry = (
@@ -178,6 +183,11 @@ export const Comments = ({
       </section>
     );
   const { version, items } = view;
+  const approved = view.approved_versions ?? [];
+  const latest = approved.length === 0 ? version : Math.max(...approved);
+  // 前の版は読むだけ（書く欄を出さない）
+  const old = selected !== undefined && selected !== latest;
+  const previous = approved.length < 2 ? null : approved[approved.length - 2]!;
   const targetOf = (c: CommentOut) => {
     if (c.kind !== "question") return undefined;
     if (c.item_id === null) return WHOLE_ECU;
@@ -193,6 +203,36 @@ export const Comments = ({
     <section>
       <h3>{`版 ${version} のコメント`}</h3>
       {ecu}
+      {approved.length > 1 && (
+        <label>
+          版
+          <select
+            aria-label="版"
+            value={String(selected ?? latest)}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              setSelected(n === latest ? undefined : n);
+            }}
+          >
+            {approved.map((n) => (
+              <option key={n} value={String(n)}>
+                {n === latest ? `版 ${n}（最新）` : `版 ${n}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {old && <p>前の版は読むだけです（コメントは最新の版に書きます）</p>}
+      {/* メーカーには、最新の版と1つ前の版の差分も出す（決めたこと P） */}
+      {OEM_ROLES.has(role) && previous !== null && latest !== null && (
+        <VersionDiff
+          token={token}
+          ecuId={ecuId}
+          before={previous}
+          after={latest}
+          caption={`版 ${previous} と版 ${latest} の差分`}
+        />
+      )}
       {retry}
       {view.threads.length === 0 && <p>コメントはありません</p>}
       <ul>
@@ -206,7 +246,7 @@ export const Comments = ({
                 </li>
               ))}
             </ul>
-            {role === "approver" && t.kind === "question" && (
+            {!old && role === "approver" && t.kind === "question" && (
               <Writer
                 label="回答"
                 button="回答する"
@@ -218,7 +258,7 @@ export const Comments = ({
           </li>
         ))}
       </ul>
-      {role === "reviewer" && (
+      {!old && role === "reviewer" && (
         // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
         <Writer
           key={version}
