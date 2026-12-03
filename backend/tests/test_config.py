@@ -1,0 +1,94 @@
+"""設定のテスト（docs/test-plans/SC3-19.md の A2・A3）。
+
+A2：API の説明の画面（/docs・/redoc・/openapi.json）を設定で出さなくできる
+（SC3-37。AWS では出さない）。
+A3：DB への SSL の設定（AWS では verify-full。相手が本物の RDS かを証明書で確かめる）。
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr, ValidationError
+
+from app.config import DbSettings, Settings
+from app.main import create_app
+from tests.conftest import TEST_JWT_SECRET_KEY
+
+DOCS = ["/docs", "/redoc", "/openapi.json"]
+CERT = "/etc/ecu-sec/rds-global-bundle.pem"
+
+
+def settings(**values) -> Settings:
+    base = {
+        "postgres_db": "x",
+        "postgres_user": "x",
+        "postgres_password": SecretStr("x"),
+        "jwt_secret_key": SecretStr(TEST_JWT_SECRET_KEY),
+    }
+    return Settings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
+
+
+def db_settings(**values) -> DbSettings:
+    base = {"postgres_db": "x", "postgres_user": "x", "postgres_password": SecretStr("x")}
+    return DbSettings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
+
+
+# ---- A2 API の説明の画面 ----
+
+
+def test_docs_are_shown_by_default() -> None:
+    """手元の既定は今までどおり出す（2026-11-25 にオーナーが決めた）"""
+    assert settings().api_docs_enabled is True
+    with TestClient(create_app(settings())) as client:
+        for path in DOCS:
+            assert client.get(path).status_code == 200, path
+
+
+def test_docs_can_be_hidden() -> None:
+    """AWS では出さない（SC3-37。2026-12-04 にオーナーが決めた）。死活確認はそのまま動く"""
+    with TestClient(create_app(settings(api_docs_enabled=False))) as client:
+        for path in DOCS:
+            assert client.get(path).status_code == 404, path
+        assert client.get("/api/health").status_code == 200
+
+
+def test_hidden_docs_keep_the_route_list() -> None:
+    """出さなくしても、アプリの中の API の一覧（app.openapi()）は作れる。
+
+    全部の API の突き合わせのテスト（test_auth.py）が使う"""
+    app = create_app(settings(api_docs_enabled=False))
+    assert "/api/health" in app.openapi()["paths"]
+
+
+# ---- A3 DB への SSL ----
+
+
+@pytest.mark.parametrize("make", [settings, db_settings])
+def test_ssl_is_not_added_by_default(make) -> None:
+    """既定では接続の URL を変えない（手元の compose の接続を変えない）"""
+    assert dict(make().database_url().query) == {}
+
+
+@pytest.mark.parametrize("make", [settings, db_settings])
+def test_verify_full_uses_the_given_certificate(make) -> None:
+    """移行（Alembic）も API も、同じ SSL の設定で RDS につなぐ"""
+    url = make(postgres_sslmode="verify-full", postgres_sslrootcert=CERT).database_url()
+    assert dict(url.query) == {"sslmode": "verify-full", "sslrootcert": CERT}
+
+
+def test_require_needs_no_certificate() -> None:
+    url = settings(postgres_sslmode="require").database_url()
+    assert dict(url.query) == {"sslmode": "require"}
+
+
+@pytest.mark.parametrize("mode", ["verify-full", "verify-ca"])
+def test_verifying_modes_need_a_certificate(mode: str) -> None:
+    """相手を確かめる形なのに証明書がなければ、起動のときに断る（つながる段で初めて落ちない）"""
+    with pytest.raises(ValidationError):
+        settings(postgres_sslmode=mode)
+
+
+@pytest.mark.parametrize("mode", ["bogus", "VERIFY-FULL", "", "verify_full"])
+def test_unknown_ssl_mode_is_rejected(mode: str) -> None:
+    """libpq の6つの値だけを許す（https://www.postgresql.org/docs/current/libpq-ssl.html ）"""
+    with pytest.raises(ValidationError):
+        settings(postgres_sslmode=mode, postgres_sslrootcert=CERT)
