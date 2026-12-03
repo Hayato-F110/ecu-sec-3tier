@@ -12,9 +12,14 @@ variable "region" {
 }
 
 variable "vpc_cidr" {
-  description = "VPC の IP の範囲"
+  description = "VPC の IP の範囲。/16 だけ（サブネットを /24 で切るため。network.tf の cidrsubnet）"
   type        = string
   default     = "10.20.0.0/16"
+
+  validation {
+    condition     = can(cidrhost(var.vpc_cidr, 0)) && endswith(var.vpc_cidr, "/16")
+    error_message = "VPC の範囲は /16 で書く（例 10.20.0.0/16）。ほかの大きさでは、サブネットの大きさが変わる"
+  }
 }
 
 variable "db_instance_class" {

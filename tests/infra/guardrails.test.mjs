@@ -65,7 +65,9 @@ export const problems = (files) => {
         found.push(`${path}: manage_master_user_password（Secrets Manager）`);
     }
     for (const b of blocks(text, "aws_ssm_parameter")) {
-      if (/^\s*value\s*=/m.test(b)) found.push(`${path}: SSM に value（記録に残る）`);
+      // insecure_value も記録に平文で残る（レビュー2回目）
+      if (/^\s*(insecure_)?value\s*=/m.test(b))
+        found.push(`${path}: SSM に value・insecure_value（記録に残る）`);
     }
     if (/resource\s+"random_password"/.test(text))
       found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
@@ -82,7 +84,8 @@ export const problems = (files) => {
     }
     // RDS と SSM のパスワードをずらさない（レビュー1回目）
     for (const b of blocks(text, "aws_ssm_parameter")) {
-      if (!/value_wo\s*=\s*ephemeral\.random_password\.db/.test(b)) continue;
+      // 書き込みだけの値を持つ SSM はすべて（パスワードの名前によらない。レビュー2回目）
+      if (!/^\s*value_wo\s*=/m.test(b)) continue;
       if (!/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b))
         found.push(`${path}: SSM のパスワードを RDS より先に書きうる（depends_on がない）`);
       if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
@@ -154,7 +157,11 @@ resource "aws_vpc_security_group_ingress_rule" "r" {
       "vpc_id = aws_vpc.main.id",
       'vpc_id = aws_vpc.main.id\n  egress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }',
     ),
+    "SSM の insecure_value": good.replace("value_wo =", "insecure_value ="),
     "SSM の depends_on がない": good.replace("depends_on = [aws_db_instance.main]", ""),
+    "パスワードの名前を変えて depends_on がない": good
+      .replaceAll("ephemeral.random_password.db", "ephemeral.random_password.admin")
+      .replace("depends_on = [aws_db_instance.main]", ""),
     "SSM の replace_triggered_by がない": good.replace(
       "replace_triggered_by = [aws_db_instance.main.id]",
       "",

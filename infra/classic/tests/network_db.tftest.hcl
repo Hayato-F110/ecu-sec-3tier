@@ -119,3 +119,12 @@ run "tags" {
     error_message = "全部のリソースに Project・Phase・ManagedBy の札（providers.tf の default_tags）"
   }
 }
+
+# VPC の範囲は /16 だけ（レビュー2回目。ほかの大きさでは、サブネットの計算が壊れる）
+run "vpc_cidr_must_be_16" {
+  command = plan
+  variables {
+    vpc_cidr = "10.20.0.0/20"
+  }
+  expect_failures = [var.vpc_cidr]
+}
