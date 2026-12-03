@@ -16,7 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MIN_KEY_BYTES = 32
 # libpq の sslmode の6つの値（https://www.postgresql.org/docs/current/libpq-ssl.html ）
 SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
-# 相手の証明書を確かめる形。CA の証明書の場所がなければ、起動のときに断る
+# 相手の証明書を確かめる形。CA の証明書の場所の設定がなければ、起動のときに断る
+# （ファイルがあるかまでは見ない。なければ、DB につなぐときに失敗する）
 VERIFYING = {"verify-ca", "verify-full"}
 
 

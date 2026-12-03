@@ -91,7 +91,9 @@ def test_require_needs_no_certificate() -> None:
 
 @pytest.mark.parametrize("mode", ["verify-full", "verify-ca"])
 def test_verifying_modes_need_a_certificate(mode: str) -> None:
-    """相手を確かめる形なのに証明書がなければ、起動のときに断る（つながる段で初めて落ちない）"""
+    """相手を確かめる形なのに証明書の場所の設定がなければ、起動のときに断る。
+
+    ファイルがあるかまでは見ない（AWS の手順 M2 で、実際に RDS につながることを確かめる）"""
     with pytest.raises(ValidationError):
         settings(postgres_sslmode=mode)
 
@@ -107,6 +109,9 @@ def test_certificate_without_verifying_mode_is_rejected(mode: str | None) -> Non
 
 @pytest.mark.parametrize("mode", ["bogus", "VERIFY-FULL", "", "verify_full"])
 def test_unknown_ssl_mode_is_rejected(mode: str) -> None:
-    """libpq の6つの値だけを許す（https://www.postgresql.org/docs/current/libpq-ssl.html ）"""
-    with pytest.raises(ValidationError):
-        settings(postgres_sslmode=mode, postgres_sslrootcert=CERT)
+    """libpq の6つの値だけを許す（https://www.postgresql.org/docs/current/libpq-ssl.html ）。
+
+    証明書は渡さない（渡すと「証明書だけで確かめる形がない」の確かめで落ち、6つに絞る守りを
+    外しても緑のままになる。レビュー2回目）"""
+    with pytest.raises(ValidationError, match="literal_error|Input should be"):
+        settings(postgres_sslmode=mode)
