@@ -17,6 +17,15 @@ DOCS = ["/docs", "/redoc", "/openapi.json"]
 CERT = "/etc/ecu-sec/rds-global-bundle.pem"
 
 
+@pytest.fixture(autouse=True)
+def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """環境変数に AWS 用の値（EC2 の上など）があっても、既定の確かめを変えない。
+
+    （レビュー1回目）"""
+    for name in ("API_DOCS_ENABLED", "POSTGRES_SSLMODE", "POSTGRES_SSLROOTCERT"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def settings(**values) -> Settings:
     base = {
         "postgres_db": "x",
@@ -85,6 +94,15 @@ def test_verifying_modes_need_a_certificate(mode: str) -> None:
     """相手を確かめる形なのに証明書がなければ、起動のときに断る（つながる段で初めて落ちない）"""
     with pytest.raises(ValidationError):
         settings(postgres_sslmode=mode)
+
+
+@pytest.mark.parametrize("mode", [None, "disable", "allow", "prefer", "require"])
+def test_certificate_without_verifying_mode_is_rejected(mode: str | None) -> None:
+    """証明書の場所だけを書いて、確かめる形（verify-ca・verify-full）を書き忘れたら断る。
+
+    書き忘れると libpq の既定（prefer）になり、相手を確かめずにつながる（レビュー1回目）"""
+    with pytest.raises(ValidationError):
+        settings(postgres_sslmode=mode, postgres_sslrootcert=CERT)
 
 
 @pytest.mark.parametrize("mode", ["bogus", "VERIFY-FULL", "", "verify_full"])
