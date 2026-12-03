@@ -445,6 +445,25 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(`${WT}b/backend`)]), false);
       assert.equal(decideAt(CWD, [...reviewAt(CWD), commitAt(`${WT}/backend`)]), false);
     });
+    test("下のフォルダから PR を出しても、作業場所のいちばん上で比べる（レビュー1回目の指摘 1）", () => {
+      const fromSub = (entries) => reviewDecision({ ...base, cwd: `${WT}/backend`, placeDir: WT, entries }).block;
+      // backend でレビュー → いちばん上で直してコミット → backend から PR：止める
+      assert.equal(fromSub([...reviewAt(`${WT}/backend`), commitAt(WT)]), true);
+      // いちばん上でコミット → いちばん上でレビュー → backend から PR：通す
+      assert.equal(fromSub([commitAt(WT), ...reviewAt(WT)]), false);
+      // git から読んだ場所は Windows の書き方でもよい
+      assert.equal(
+        reviewDecision({ ...base, cwd: `${WT}/backend`, placeDir: "C:\\w\\repo\\.claude\\worktrees\\SC3-17", entries: [commitAt(WT), ...reviewAt(WT)] }).block,
+        false,
+      );
+    });
+    test("作業場所の置き場そのもの・tmp/ の中（確かめ用の別のリポジトリ）のレビューは数えない（レビュー1回目の指摘 2・5）", () => {
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/.claude/worktrees`)]), true);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/tmp/hook-tests-pr-1`)]), true);
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}/tmp`)]), true);
+      // .claude の中（worktrees でない所）は、その場所の下のフォルダとして数える
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/.claude/hooks`)]), false);
+    });
     test("前の会話の、下のフォルダのレビューも数える", () => {
       const at = "2026-11-22T12:00:00Z";
       const BRANCH = "feature/SC3-99-x";

@@ -66,7 +66,9 @@ const within = (here, place) => {
   if (typeof here !== "string") return false;
   if (here === place) return true;
   if (!here.startsWith(`${place}/`)) return false;
-  return !`${here.slice(place.length)}/`.includes("/.claude/worktrees/");
+  // tmp/ の中も外す：確かめ用の別のリポジトリ・作業場所を置く所（レビュー1回目の指摘 2）
+  const rest = `${here.slice(place.length)}/`;
+  return !rest.includes("/.claude/worktrees/") && !rest.startsWith("/tmp/");
 };
 const unquote = (m) => m?.[2] ?? m?.[3] ?? m?.[4] ?? m?.[1] ?? null;
 
@@ -161,10 +163,12 @@ export const reviewDecision = ({
   pastEntries = [], // 前の会話の記録（ファイルごとの行の一覧）
   branch = null, // PR のブランチ
   lastCommit: lastCommitAt = null, // そのブランチの最後のコミットの時刻（git から）
+  placeDir = null, // PR のリポジトリ（作業場所）のいちばん上（git から）。分からなければシェルのフォルダ
 }) => {
   if (!isPrCreate(command)) return { block: false, reason: "" };
   entries = talkOnly(entries);
-  const place = prPlace(command, cwd).dir;
+  // 下のフォルダ（backend/ など）から PR を出しても、作業場所のいちばん上で比べる（レビュー1回目の指摘 1）
+  const place = placeDir === null ? prPlace(command, cwd).dir : norm(placeDir);
   if (diffFiles === null) {
     return {
       block: false,
@@ -211,8 +215,8 @@ export const reviewDecision = ({
       code.slice(0, 3).join("、") +
       "）。この場所の最後のコミットのあとに /code-review を呼んでいません（CLAUDE.md「進め方」：" +
       "コードを変える PR は、出す前に Claude が自分で /code-review を呼ぶ）。\n" +
-      "PR のブランチの場所（worktree）に移ってから、Skill の道具で code-review を呼び" +
-      "（ほかの場所で呼んだレビューは数えません）、指摘を「直す／直さない（理由）」に仕分けて PR の説明に書いてから、" +
+      "PR のブランチの作業場所（worktree）か、その下のフォルダ（backend/ など）で、Skill の道具で code-review を呼び" +
+      "（ほかの作業場所・tmp/ の中で呼んだレビューは数えません）、指摘を「直す／直さない（理由）」に仕分けて PR の説明に書いてから、" +
       "もう一度 gh pr create を流してください。\n" +
       "最後のレビューのあと（回数の上限に達したあと）の直しなら、回し直さずに、PR の説明（--body-file）に「## 直しの証拠の表」" +
       "（列：コミット・どの指摘の直しか・一般的な言葉で何が変わるか・直しを戻すと落ちるテスト）を書けば通します。\n",
@@ -330,6 +334,7 @@ const main = async () => {
   const isOwn = ([sha, , ...parents]) =>
     parents.length < 2 || git("show", "--remerge-diff", "--format=", "--name-only", sha) !== "";
   const lastCommit = commits.find((c) => c[0] !== "" && isOwn(c))?.[1] ?? null;
+  const placeDir = git("rev-parse", "--show-toplevel") || null;
   const branch = head ?? (git("branch", "--show-current") || null);
   const pastEntries = transcript === null ? [] : pastTranscripts(transcript, branchStart).map(readEntries);
   const d = reviewDecision({
@@ -342,6 +347,7 @@ const main = async () => {
     pastEntries,
     branch,
     lastCommit,
+    placeDir,
   });
   if (d.block) {
     process.stderr.write(d.reason);
