@@ -57,6 +57,13 @@ resource "aws_instance" "app" {
 
   tags = { Name = "ecu-sec-classic-app" }
 
-  # RDS ができてから起動する（起動の手順で接続先を使う）
-  depends_on = [aws_ssm_parameter.db_password, aws_ssm_parameter.jwt_secret]
+  # RDS と2つの鍵ができてから起動する（起動の手順で接続先を使い、鍵を SSM から読む）
+  depends_on = [aws_db_instance.main, aws_ssm_parameter.db_password, aws_ssm_parameter.jwt_secret]
+
+  lifecycle {
+    # 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら作り直す（レビュー1回目（PR 2））
+    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db_password, aws_ssm_parameter.jwt_secret]
+    # AWS が新しい AMI を出すたびに作り直さない（作ったときの AMI のまま。レビュー1回目（PR 2））
+    ignore_changes = [ami]
+  }
 }

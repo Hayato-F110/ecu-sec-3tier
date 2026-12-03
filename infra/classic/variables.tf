@@ -74,7 +74,7 @@ variable "instance_type" {
 }
 
 variable "app_git_ref" {
-  description = "EC2 が取り出して API のコンテナを作るコミット。小文字の 40 文字の SHA だけ（ブランチ名だと、どの版が動いたか分からない。D2）"
+  description = "EC2 が取り出して API のコンテナを作るコミット。小文字の 40 文字の SHA だけ（ブランチ名だと、どの版が動いたか分からない。D2）。/api/health・POSTGRES_SSLMODE・API_DOCS_ENABLED の入った main のコミット（SC3-19 PR 1 のマージより後）を渡す。古いコミットでは死活確認が 404 になり、設定も効かない"
   type        = string
 
   validation {

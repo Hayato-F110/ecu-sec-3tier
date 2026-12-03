@@ -9,6 +9,16 @@ set -euo pipefail
 dnf install -y docker git awscli-2
 systemctl enable --now docker
 
+# Dockerfile の RUN --mount は BuildKit（buildx）が要る。AL2023 の docker に含まれるか確かめられて
+# いないので、版とハッシュを固定して入れる（ハッシュが違えば止まる。レビュー1回目（PR 2））
+# 出典：https://github.com/docker/buildx/releases （v0.39.1 の checksums.txt）
+install -d -m 0755 /usr/local/lib/docker/cli-plugins
+curl -fsSL --proto '=https' -o /usr/local/lib/docker/cli-plugins/docker-buildx \
+  https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64
+echo "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4  /usr/local/lib/docker/cli-plugins/docker-buildx" | sha256sum -c -
+chmod 0755 /usr/local/lib/docker/cli-plugins/docker-buildx
+docker buildx version
+
 # RDS の証明書の束（相手が本物の RDS かを確かめる。D6）
 # 出典：https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html
 install -d -m 0755 /etc/ecu-sec
