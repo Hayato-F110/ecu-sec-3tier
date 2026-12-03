@@ -390,3 +390,26 @@ class TokenOut(BaseModel):
     # 画面がログインのあとに移る先を選ぶため（メーカーはマトリクス、サプライヤは自社 ECU 一覧）。
     # 権限の判断には使わない（API が毎回 DB の役割で判断する）
     role: str
+
+
+# ---- 監査ログ（SC3-16 ③）。読むだけ ----
+
+
+class AuditLogActor(BaseModel):
+    id: int
+    email: str
+    company_name: str | None
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    created_at: datetime
+    user: AuditLogActor | None  # した人がいない行（いない利用者のログインの失敗）は空
+    action: str
+    target: str
+    ip: str | None
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLogOut]
+    next_before_id: int | None  # 続きを読むときの before_id。続きがなければ空

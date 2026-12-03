@@ -400,6 +400,66 @@ export const createMeasureItem = (
   item: Omit<MeasureItemRow, "id">,
 ) => postJson<MeasureItemRow>(token, "/api/measure-items", item);
 
+/** 監査ログ（SC3-16 ③）。API はシステム管理者だけに 200 を返す。読むだけ */
+export type AuditLogRow = {
+  id: number;
+  created_at: string;
+  /** した人がいない行（いない利用者のログインの失敗）は null */
+  user: { id: number; email: string; company_name: string | null } | null;
+  action: string;
+  target: string;
+  ip: string | null;
+};
+export type AuditLogPage = {
+  items: AuditLogRow[];
+  /** 続きを読むときの before_id。続きがなければ null */
+  next_before_id: number | null;
+};
+
+/** 監査ログの画面を出す役割（API は毎回 DB の役割で判断する） */
+export const AUDIT_ROLES = new Set(["sys_admin"]);
+
+/** 操作の日本語の名前（docs/spec.md「監査ログの action」）。ここにない action はそのまま出す */
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  login_succeeded: "ログイン",
+  login_failed: "ログインの失敗",
+  create_draft_version: "新しい版の作成",
+  save_draft: "下書きの保存",
+  reopen_rejected: "差し戻しの版を下書きに戻す",
+  submit: "承認申請",
+  approve: "承認",
+  reject: "差し戻し",
+  confirm: "確認完了",
+  request_change: "修正依頼",
+  comment_question: "質問のコメント",
+  comment_answer: "回答のコメント",
+  comment_change_request: "修正依頼のコメント",
+  user_created: "利用者の追加",
+  user_role_changed: "役割の変更",
+  user_activated: "利用者の有効化",
+  user_deactivated: "利用者の無効化",
+  password_changed: "パスワードの変更",
+  password_change_failed: "パスワードの変更の失敗",
+  company_created: "会社の登録",
+  ecu_created: "ECU の登録",
+  measure_item_created: "対策項目の登録",
+};
+
+/** 自分の持ち物の名前だけを引く（"constructor" などで、ほかの値を返さない） */
+export const auditActionLabel = (action: string) =>
+  Object.hasOwn(AUDIT_ACTION_LABELS, action)
+    ? AUDIT_ACTION_LABELS[action]
+    : action;
+
+/** 番号の大きい順に100件。続きは前のページの next_before_id を渡す */
+export const getAuditLogs = (token: string, beforeId: number | null = null) =>
+  request<AuditLogPage>(
+    token,
+    beforeId === null
+      ? "/api/audit-logs"
+      : `/api/audit-logs?before_id=${beforeId}`,
+  );
+
 /** 操作は終わったが、そのあとの読み直しに失敗した（操作の失敗と区別して伝える） */
 export class ReloadError extends Error {
   constructor(public readonly reason: unknown) {
