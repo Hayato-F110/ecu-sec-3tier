@@ -336,3 +336,98 @@
 - **採らなかったら何が起きるか**：預からなければ、入力した内容が期限切れのたびに消える。逆に、ブラウザの保存場所に置いたり、人を確かめずに戻したりすると、共用の PC で次の人（他社かもしれない）に前の人の入力が見える
 - **外すと落ちるテスト**：`frontend/src/App.test.tsx`「別の人でログインすると、前の人の入力は画面にも保存の要求にも出ない（その後に前の人が戻っても）」「トークンをブラウザの保存場所・Cookie・URL・履歴に書かない」（外す確かめは [PR #42](https://github.com/Hayato-F110/ecu-sec-3tier/pull/42) のとき）
 - **車載ソフト開発に例えると**：セッションが切れたら、途中の書き込みのデータを不揮発メモリに残さず、同じテスタが再認証したときだけ続ける
+
+### スプリント4（2026-11-30〜12-03。SC3-16・17・18・53・58）
+
+「外すと落ちるテスト」は、各 PR の守りを外す確かめ（PR の説明の「テスト自体の妥当性」）で実際に落ちたものを書いた。この日に外し直してはいない。SC3-17 B（版の差分）はまだマージしていないので、次のスプリントの節に書く。
+
+#### 1. GitHub Actions でテストを自動で流し、CI には最小の権限だけを渡す
+
+- **判断**：PR と main への push で全部のテストを流す。CI の権限は「リポジトリを読むだけ」。テストの件数の下限と、他社 404 のテストの件数を決めておき、減ったら落とす
+- **実際のコード**：`.github/workflows/ci.yml:11-12`・`:34`・`:137-138`
+
+  ```yaml
+  permissions:
+    contents: read # リポジトリを読むだけ。ほかの権限は全部なし
+  ...
+          persist-credentials: false # 取り出しに使った認証の情報を、あとの手順に残さない
+  ...
+          --require test_other_company_data_is_404_on_every_route_with_ids=10
+  ```
+
+- **採らなかったら何が起きるか**：他社のデータが見える変更が入っても、手元で流し忘れれば気づかずにマージされ、AWS に載る。CI に書き込みの権限があると、依存の部品が乗っ取られたときに、CI からリポジトリに書き込まれる。件数を見ないと、テストを消す・飛ばすだけで CI が緑になる
+- **外すと落ちるテスト**：`tests/ci/test_workflow.py` の `test_workflow_follows_the_rules`・`test_loosening_is_found`（権限を広げる・認証の情報を残す・件数を下げる、などの書き換えを見つける）・`test_whole_workflow_is_the_expected_one`
+- **車載ソフト開発に例えると**：リリースのたびに、全部の試験をビルドサーバーで流す。ビルドサーバーには署名の鍵を置かない
+- **ISO/SAE 21434・TARA**：開発環境（供給の連鎖）への攻撃への管理策。検証の証拠を毎回残す（第10章の検証）
+
+#### 2. RDS をプライベートサブネットに置き、決めた SG からだけ接続を許す
+
+- **判断**：RDS に公開の IP を付けない。インターネットへの道（IGW・NAT）のないサブネットにだけ置く。5432 番は、API の EC2 の SG と、接続の確かめ用の SG からだけ受ける（IP の範囲では許さない）
+- **実際のコード**：`infra/classic/rds.tf:30-32`、`infra/classic/security.tf:29-31`
+
+  ```hcl
+  publicly_accessible    = false # 外から見えない（公開の IP を付けない）
+  ...
+  referenced_security_group_id = aws_security_group.app.id
+  from_port                    = 5432
+  ```
+
+- **採らなかったら何が起きるか**：DB がインターネットから接続を受け、世界中からパスワードの総当たりを受ける。PostgreSQL の弱点が見つかれば、ログインせずに攻撃される。IP の範囲で許すと、同じ VPC の別の機械からも入れる
+- **外すと落ちるテスト**：`infra/classic/tests/network_db.tftest.hcl` の `rds_in_private_subnets_only`・`security_groups`。`tests/infra/guardrails.test.mjs`（`publicly_accessible = true` や 0.0.0.0/0 を書くと見つかる。Hook `guard-aws-cost` も書く時点で止める）
+- **守れていないこと**：mock のテストは SG の相手やサブネットの番号まで比べていない（SC3-71 で強める）。CI でまだ流れない（SC3-71）
+- **車載ソフト開発に例えると**：鍵を持つ HSM を外部の CAN につながず、決まったゲートウェイの ECU からだけ話せるようにする
+- **ISO/SAE 21434・TARA**：攻撃の経路（attack path）を減らす。攻撃の実現可能性の評価で「ネットワークから届く」を「隣の機械から」に下げる
+
+#### 3. DB のパスワードを Terraform の記録（state）に残さない（新しく決めた判断。SC3-18）
+
+- **判断**：パスワードは apply のたびにその場で作る乱数（ephemeral）にし、RDS と SSM Parameter Store には書き込み専用の値（`password_wo`・`value_wo`）で渡す。SSM は RDS のあとに作り、RDS が作り直されたら SSM も作り直す
+- **実際のコード**：`infra/classic/rds.tf:7`・`:27`・`:51`・`:58`
+
+  ```hcl
+  ephemeral "random_password" "db" {
+  ...
+  password_wo         = ephemeral.random_password.db.result
+  ...
+  value_wo         = ephemeral.random_password.db.result
+  ...
+    replace_triggered_by = [aws_db_instance.main.id]
+  ```
+
+- **採らなかったら何が起きるか**：普通の `password` で渡すと、state のファイルに平文で残る。state を共有の場所やバックアップに置いた時点で、DB のパスワードが漏れる。順番を決めないと、RDS の作成が失敗しても SSM だけ新しいパスワードになり、API が接続できなくなる
+- **外すと落ちるテスト**：`infra/classic/tests/network_db.tftest.hcl` の `password_not_in_state`、`tests/infra/guardrails.test.mjs`（`password =`・`value =` を書くと見つかる。SSM の順番の指定がなければ見つかる）
+- **守れていないこと**：state にパスワードがないことを、実際の state を開いて確かめてはいない（state は秘密情報として開かない決まりのため。書き方で止める）。ずれたときの戻し方は `/aws-session` の終了の 4
+- **車載ソフト開発に例えると**：鍵を書き込むツールが、書き込んだ鍵の値をログに残さない
+- **ISO/SAE 21434・TARA**：資産「DB の認証情報」の機密性。漏えいの経路（開発の記録）を断つ
+
+#### 4. サプライヤ管理者は自社の利用者だけを扱える（新しく決めた判断。SC3-16）
+
+- **判断**：利用者の一覧・作成・変更で、サプライヤ管理者は自社の利用者だけ。システム管理者だと分かったときだけ全社。他社の利用者も、ない番号も同じ 404
+- **実際のコード**：`backend/app/deps.py:168-171`（`managed_user`）
+
+  ```python
+  query = select(User).where(User.id == user_id)
+  # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
+  if admin.role != "sys_admin":
+      query = query.where(User.company_id == admin.company_id)
+  ```
+
+- **採らなかったら何が起きるか**：A 社の管理者が `/api/users/5` の 5 を変えて呼ぶだけで、B 社の人の役割を承認者に変えたり、無効にしたりできる。B 社の承認を A 社が止められる
+- **外すと落ちるテスト**：`backend/tests/test_api_users.py` の `test_list_is_exactly_own_company`・`test_other_company_is_404_even_with_bad_body`・`test_created_user_belongs_to_own_company_and_can_log_in`、権限の表の他社 404（[PR #81](https://github.com/Hayato-F110/ecu-sec-3tier/pull/81)）
+- **車載ソフト開発に例えると**：診断の権限を発行できるのは、自社の工場の端末の分だけ
+- **ISO/SAE 21434・TARA**：権限の昇格（Elevation of privilege）への管理策
+
+#### 5. 監査ログはシステム管理者だけが読め、書き換えの API を作らない（新しく決めた判断。SC3-16）
+
+- **判断**：監査ログを読む API はシステム管理者だけ。番号の大きい順に100件ずつ。書き換え・削除の API は作らない
+- **実際のコード**：`backend/app/api/audit.py:29`・`:37`
+
+  ```python
+      _admin: SysAdminUser,
+  ...
+          .order_by(AuditLog.id.desc())
+  ```
+
+- **採らなかったら何が起きるか**：サプライヤの人が読めると、他社の操作の記録（だれがいつ承認したか）が漏れる。書き換えの API があれば、不正な承認のあとに記録を消せ、監査ログの意味がなくなる
+- **外すと落ちるテスト**：権限の表（`backend/tests/test_permissions.py`。システム管理者以外は 403）、`backend/tests/test_api_audit.py` の `test_each_operation_appears_newest_first`・`test_following_pages_cover_everything_once`（[PR #84](https://github.com/Hayato-F110/ecu-sec-3tier/pull/84)）
+- **車載ソフト開発に例えると**：セキュリティのイベントログは、専用の権限でだけ読み出せ、ECU の外からは消せない
+- **ISO/SAE 21434・TARA**：否認（Repudiation）への管理策。インシデントの調べの証拠
