@@ -10,8 +10,11 @@
 // またぐと記録の行の順では比べられないので、最後のコミットの時刻を git から読み、それより後のレビューがあれば通す。
 // 同じ場所でもブランチが違うレビューは数えない。作業場所（.claude/worktrees/）は、記録のブランチ名が実際とずれるので場所だけで見る。
 // 差分が取れないとき（origin/main がないなど）は止めずに通し、通したことを Claude に知らせる（Hook の故障で PR を止めない）。
-// 残るリスク（SC3-48 のレビュー1回目。前からある）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかのブランチを
-// レビューしてから切り替えて PR を出すと、通ることがある。下のフォルダ（frontend/ など）でのコミットは、場所が違うとみなして数えない。
+// 場所の比べ方（SC3-73。2026-12-04 にオーナーが承認）：レビューもコミットも「PR の場所と同じか、その下のフォルダ」を
+// その場所のものとみなす（backend/ で呼んだレビュー・cd frontend && git commit も数える）。名前の先頭が同じ別の
+// フォルダ（SC3-17 と SC3-17b）と、PR の場所の下の作業場所（.claude/worktrees/ の中）は数えない。
+// 残るリスク（SC3-48 のレビュー1回目。前からある。SC3-66）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかの
+// ブランチをレビューしてから切り替えて PR を出すと、通ることがある。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
@@ -53,6 +56,18 @@ const resolveIn = (base, p) => {
   return path.posix.normalize(full).replace(/(.)\/$/, "$1");
 };
 const norm = (p) => resolveIn(".", p).toLowerCase();
+
+/**
+ * here（そろえた場所）が place と同じか、その下のフォルダか（SC3-73）。名前の先頭が同じ別のフォルダ
+ * （SC3-17 と SC3-17b）は、区切りの / まで比べて外す。place の下でも、作業場所（.claude/worktrees/）の中は
+ * 別の作業場所なので外す（リポジトリのいちばん上の PR に、作業場所のレビュー・コミットを数えない）
+ */
+const within = (here, place) => {
+  if (typeof here !== "string") return false;
+  if (here === place) return true;
+  if (!here.startsWith(`${place}/`)) return false;
+  return !`${here.slice(place.length)}/`.includes("/.claude/worktrees/");
+};
 const unquote = (m) => m?.[2] ?? m?.[3] ?? m?.[4] ?? m?.[1] ?? null;
 
 /** コマンドの先頭の cd X && ／ cd X; ／ Set-Location X; ／ Push-Location X; の場所（なければ null） */
@@ -111,7 +126,7 @@ const reviewsAt = (entries, place, startCwd) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
     for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
       if (c?.type !== "tool_use" || c.name !== "Skill" || !isReview(c.input)) continue;
-      if (results.get(c.id) === false && norm(here ?? ".") === place) found.push({ i, entry });
+      if (results.get(c.id) === false && within(norm(here ?? "."), place)) found.push({ i, entry });
     }
   });
   return found;
@@ -167,7 +182,7 @@ export const reviewDecision = ({
     if (typeof e?.cwd === "string") lastCwd = e.cwd;
     for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
       if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
-      if (commitPlace(c.input?.command, lastCwd) === place) lastCommit = i;
+      if (within(commitPlace(c.input?.command, lastCwd), place)) lastCommit = i;
     }
   });
   const reviews = reviewsAt(entries, place, cwd);
@@ -181,7 +196,7 @@ export const reviewDecision = ({
     .flatMap((list) => reviewsAt(talkOnly(list), place, null))
     .filter((r) => branch !== null && (inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
-  const commitsNow = commitPlace(command, cwd) === place;
+  const commitsNow = within(commitPlace(command, cwd), place);
   if (!commitsNow && pastReviews.some((r) => timeOf(r) > Date.parse(lastCommitAt ?? ""))) return { block: false, reason: "" };
   // 最後のレビューのあとに直した PR（2026-11-22 にオーナーが決めた。nori の NORI-83 の残り）：
   // このブランチの最初のコミット（branchStart）よりあとに、その場所でレビューを1回以上していて、PR の説明に
