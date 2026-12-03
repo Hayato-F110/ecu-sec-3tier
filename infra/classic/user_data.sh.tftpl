@@ -1,0 +1,37 @@
+#!/bin/bash
+# EC2 の起動の手順（SC3-19。最初の起動のときに root で1回だけ動く。記録は /var/log/cloud-init-output.log）。
+# この文は EC2 の画面で読めるので、秘密の値を書かない（起動のときに SSM から読む。tests/infra で確かめる）。
+# ドルと波かっこで囲んだ名前は、Terraform が埋める値（infra/classic/ec2.tf の templatefile）。
+set -euo pipefail
+
+# Docker と git、SSM を読む aws の道具（Amazon Linux 2023 の部品）
+# 出典：https://docs.aws.amazon.com/AmazonECS/latest/developerguide/create-container-image.html
+dnf install -y docker git awscli-2
+systemctl enable --now docker
+
+# RDS の証明書の束（相手が本物の RDS かを確かめる。D6）
+# 出典：https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html
+install -d -m 0755 /etc/ecu-sec
+curl -fsSL --proto '=https' -o /etc/ecu-sec/rds-global-bundle.pem \
+  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+chmod 0644 /etc/ecu-sec/rds-global-bundle.pem
+
+# 決めたコミット（40 文字の SHA）を取り出し、API のコンテナを作る（D2）
+git clone --no-checkout "${repository}" /opt/ecu-sec
+git -C /opt/ecu-sec checkout --detach "${git_ref}"
+docker build -t ecu-sec-api /opt/ecu-sec/backend
+
+# 秘密の値は SSM から読み、環境変数でコンテナに渡す（ファイルに書かない）
+POSTGRES_PASSWORD=$(aws ssm get-parameter --region "${region}" --name "${db_password_parameter}" --with-decryption --query Parameter.Value --output text)
+JWT_SECRET_KEY=$(aws ssm get-parameter --region "${region}" --name "${jwt_parameter}" --with-decryption --query Parameter.Value --output text)
+export POSTGRES_PASSWORD JWT_SECRET_KEY
+
+# テーブルを最新にし（Alembic）、ダミーデータを入れてから API を動かす（compose と同じ。D5：利用者のパスワードは入れない）
+docker run -d --name api --restart unless-stopped -p 8000:8000 \
+  -v /etc/ecu-sec/rds-global-bundle.pem:/etc/ecu-sec/rds-global-bundle.pem:ro \
+  -e POSTGRES_HOST="${db_host}" -e POSTGRES_DB="${db_name}" -e POSTGRES_USER="${db_user}" \
+  -e POSTGRES_PASSWORD -e JWT_SECRET_KEY \
+  -e POSTGRES_SSLMODE=verify-full -e POSTGRES_SSLROOTCERT=/etc/ecu-sec/rds-global-bundle.pem \
+  -e API_DOCS_ENABLED=false \
+  -e FORWARDED_ALLOW_IPS=${forwarded_allow_ips} \
+  ecu-sec-api sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"
