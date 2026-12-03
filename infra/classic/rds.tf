@@ -50,4 +50,11 @@ resource "aws_ssm_parameter" "db_password" {
   tier             = "Standard"     # 標準（無料）。Advanced は有料
   value_wo         = ephemeral.random_password.db.result
   value_wo_version = var.db_password_version
+
+  # RDS とパスワードをずらさない（レビュー1回目）。RDS ができてから書き（RDS の作成に失敗したら
+  # 書かない）、RDS を作り直したら、ここも作り直して同じ実行のパスワードを書く
+  depends_on = [aws_db_instance.main]
+  lifecycle {
+    replace_triggered_by = [aws_db_instance.main.id]
+  }
 }

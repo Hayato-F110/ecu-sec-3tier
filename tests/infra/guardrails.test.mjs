@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("../../infra/", import.meta.url);
+// 空白・日本語を含むパスでも壊れないよう、URL の表記ではなくファイルのパスにする（レビュー1回目）
+const ROOT = fileURLToPath(new URL("../../infra/", import.meta.url));
 
 /** infra/ の下の .tf を全部読む（.terraform/ と tests/ は除く） */
-const readTf = (dir = ROOT.pathname.replace(/^\/([A-Za-z]:)/, "$1")) => {
+const readTf = (dir = ROOT) => {
   const files = {};
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
@@ -71,15 +73,45 @@ export const problems = (files) => {
     for (const b of blocks(text, "aws_vpc_security_group_ingress_rule")) {
       if (/0\.0\.0\.0\/0|::\/0/.test(b)) found.push(`${path}: だれからでも受け付ける規則`);
     }
+    // SG の規則は、上の1つの書き方だけにする（ほかの書き方は上の確かめを通り抜けるため。レビュー1回目）
+    if (/resource\s+"aws_security_group_rule"/.test(text))
+      found.push(`${path}: aws_security_group_rule（規則は aws_vpc_security_group_*_rule で書く）`);
+    for (const b of blocks(text, "aws_security_group")) {
+      if (/^\s*(ingress|egress)\s*\{/m.test(b))
+        found.push(`${path}: SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）`);
+    }
+    // RDS と SSM のパスワードをずらさない（レビュー1回目）
+    for (const b of blocks(text, "aws_ssm_parameter")) {
+      if (!/value_wo\s*=\s*ephemeral\.random_password\.db/.test(b)) continue;
+      if (!/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b))
+        found.push(`${path}: SSM のパスワードを RDS より先に書きうる（depends_on がない）`);
+      if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
+        found.push(`${path}: RDS を作り直しても SSM のパスワードが古いまま（replace_triggered_by がない）`);
+    }
   }
   return found;
 };
+
+/** provider "aws" に、全部のリソースに付ける札（default_tags）があるか（I6。レビュー1回目） */
+export const hasDefaultTags = (files) =>
+  Object.values(files).some((raw) =>
+    /provider\s+"aws"\s*\{[\s\S]*?default_tags\s*\{\s*tags\s*=\s*local\.default_tags/.test(code(raw)),
+  );
 
 describe("infra/ の Terraform の決まり（I4・I5）", () => {
   it("今のファイルに、決まりに反するものがない", () => {
     const files = readTf();
     assert.ok(Object.keys(files).length > 0, "infra/ に .tf がない");
     assert.deepEqual(problems(files), []);
+  });
+
+  it("provider に札（default_tags）がある。外すと見つかる", () => {
+    const files = readTf();
+    assert.ok(hasDefaultTags(files));
+    const removed = Object.fromEntries(
+      Object.entries(files).map(([p, t]) => [p, t.replace(/default_tags\s*\{[^}]*\}/, "")]),
+    );
+    assert.equal(hasDefaultTags(removed), false);
   });
 
   // 見張りそのものの確かめ：1つずつ破ると、必ず見つかる
@@ -90,6 +122,13 @@ resource "aws_db_instance" "main" {
 }
 resource "aws_ssm_parameter" "p" {
   value_wo = ephemeral.random_password.db.result
+  depends_on = [aws_db_instance.main]
+  lifecycle {
+    replace_triggered_by = [aws_db_instance.main.id]
+  }
+}
+resource "aws_security_group" "app" {
+  vpc_id = aws_vpc.main.id
 }
 resource "aws_vpc_security_group_ingress_rule" "r" {
   referenced_security_group_id = aws_security_group.app.id
@@ -106,6 +145,20 @@ resource "aws_vpc_security_group_ingress_rule" "r" {
     "記録に残るパスワード": `resource "random_password" "db" {}`,
     "0.0.0.0/0": good.replace("referenced_security_group_id = aws_security_group.app.id", 'cidr_ipv4 = "0.0.0.0/0"'),
     "::/0": good.replace("referenced_security_group_id = aws_security_group.app.id", 'cidr_ipv6 = "::/0"'),
+    "aws_security_group_rule": `${good}\nresource "aws_security_group_rule" "x" {\n  type = "ingress"\n}`,
+    "SG の中の ingress": good.replace(
+      "vpc_id = aws_vpc.main.id",
+      'vpc_id = aws_vpc.main.id\n  ingress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }',
+    ),
+    "SG の中の egress": good.replace(
+      "vpc_id = aws_vpc.main.id",
+      'vpc_id = aws_vpc.main.id\n  egress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }',
+    ),
+    "SSM の depends_on がない": good.replace("depends_on = [aws_db_instance.main]", ""),
+    "SSM の replace_triggered_by がない": good.replace(
+      "replace_triggered_by = [aws_db_instance.main.id]",
+      "",
+    ),
   };
   it("見本の正しい書き方は通る", () => assert.deepEqual(problems({ "x.tf": good }), []));
   for (const [name, text] of Object.entries(broken)) {

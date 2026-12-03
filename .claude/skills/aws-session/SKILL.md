@@ -23,7 +23,7 @@ AWS の練習の手順です。区分：$ARGUMENTS
 
 0. CloudShell の VPC 環境を使ったなら、destroy の前にオーナーに消してもらう（CloudShell の画面）。環境がサブネットに作るネットワークの差し込み口（ENI）が SG とサブネットを使ったままだと、destroy が止まる（2026-12-03、SC3-18 の aws-cost-reviewer の指摘）
 1. `terraform -chdir=infra/<構成> destroy`（確認の画面が出る。裏で動かす）。終わったら `terraform -chdir=infra/<構成> state list` が空であることを確かめる
-2. Terraform の外に残りやすいものを確かめる（読むだけのコマンド）：EC2 のインスタンス、Elastic IP、ロードバランサー、RDS のインスタンスとスナップショット、NAT Gateway、CloudWatch Logs のロググループ（Lambda が自動で作る）、S3 のバケット、札 `Project=ecu-sec-3tier` の VPC・サブネット・SG・ENI
+2. Terraform の外に残りやすいものを確かめる（読むだけのコマンド）：EC2 のインスタンス、Elastic IP、ロードバランサー、RDS のインスタンスとスナップショット、NAT Gateway、CloudWatch Logs のロググループ（Lambda が自動で作る）、S3 のバケット、札 `Project=ecu-sec-3tier` の VPC・サブネット・SG。ENI は札が付かない（RDS・CloudShell が作るもの）ので、destroy の前に控えた VPC の番号で探す（`aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=<VPC の番号>`。2026-12-03、SC3-18 のレビュー1回目）
 3. オーナーにお願いする：「請求とコスト管理」で**その日の使用量**を見て、数字を教えてもらう。devlog の「AWS」の節に、作った時刻・消した時刻・使用量・残りのクレジットを書く
 4. 消し残しがあれば、オーナーに場所を伝え、承認をもらってから消す
 5. その日の plan のファイル（`tmp/plan-<日時>.bin`）を、destroy のあとに名前を指定して消す（`rm` の確認の画面が出る）。plan のファイルには、パスワードなどの値が平文で入る（https://developer.hashicorp.com/terraform/cli/commands/plan 。2026-12-01 にオーナーが決めた）

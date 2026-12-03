@@ -29,9 +29,14 @@ variable "db_instance_class" {
 }
 
 variable "db_engine_version" {
-  description = "PostgreSQL の版。ローカル（compose の postgres:18）と同じ主の版（2026-12-03 にオーナーが決めた）"
+  description = "PostgreSQL の主の版。ローカル（compose の postgres:18）と同じ（2026-12-03 にオーナーが決めた）。小さい版は AWS が自動で上げるので、ここでは決めない（決めると、上がったあとの plan が元に戻そうとして失敗する。レビュー1回目）"
   type        = string
-  default     = "18.7"
+  default     = "18"
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.db_engine_version))
+    error_message = "主の版だけを書く（例 18）。小さい版まで書くと、自動の更新のあとに plan が失敗する"
+  }
 }
 
 variable "db_password_version" {
