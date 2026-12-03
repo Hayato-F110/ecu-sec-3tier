@@ -122,7 +122,8 @@ describe("画面 B1：承認者は、前の承認済みの版との差分を見�
     expect(within(changed).getByText("変更あり")).toBeTruthy();
     // 前の版になかった項目は「（なし）」で、変更あり
     const added = row("デバッグ口の無効化");
-    expect(within(added).getAllByText("（なし）").length).toBe(2);
+    // 前の状態・前の根拠と、前と今の予定日（どちらの版も予定日なし）
+    expect(within(added).getAllByText("（なし）").length).toBe(4);
     expect(within(added).getByText("変更あり")).toBeTruthy();
     expect(calls.map((c) => c.url)).toContain("/api/ecus/12/versions/2");
   });
@@ -145,6 +146,50 @@ describe("画面 B1：承認者は、前の承認済みの版との差分を見�
     await screen.findByText("版 3：承認待ち");
     expect(screen.queryByText(/との差分/)).toBeNull();
     expect(calls.some((c) => c.url.includes("/versions/"))).toBe(false);
+  });
+
+  it("対応予定日だけが変わった行にも印を付け、前と今の予定日を出す（レビュー1回目）", async () => {
+    const planned = (date: string): EntryOut => ({
+      ...entry(1, "セキュアブート", "in_progress", "設計中"),
+      planned_date: date,
+    });
+    stubRoutes({
+      "/api/ecus/12/assessment": {
+        ...PENDING,
+        entries: [planned("2027-06-30")],
+      },
+      "/api/ecus/12/versions/2": { ...V2, entries: [planned("2026-12-31")] },
+    });
+    render(<AssessmentForm token="5" ecuId={12} role="approver" />);
+    const table = await screen.findByRole("table", {
+      name: "前の承認済みの版（版 2）との差分",
+    });
+    const row = within(table).getByRole("row", { name: /^セキュアブート/ });
+    expect(within(row).getByText("2026-12-31")).toBeTruthy();
+    expect(within(row).getByText("2027-06-30")).toBeTruthy();
+    expect(within(row).getByText("変更あり")).toBeTruthy();
+  });
+
+  it("前の版が読めなかったら理由を出し、「読み直す」で読み直せる（レビュー1回目）", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url === "/api/ecus/12/assessment")
+          return new Response(JSON.stringify(PENDING));
+        if (fail) return new Response("{}", { status: 500 });
+        return new Response(JSON.stringify(V2));
+      }),
+    );
+    render(<AssessmentForm token="5" ecuId={12} role="approver" />);
+    await screen.findByText("前の承認済みの版を読めませんでした");
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "読み直す" }));
+    await screen.findByRole("table", {
+      name: "前の承認済みの版（版 2）との差分",
+    });
   });
 
   it("前の版が読めなくても、承認の操作は残し、理由を出す", async () => {
@@ -192,6 +237,52 @@ describe("画面 B2：メーカーは承認済みの版を選んで、その版�
 
     await user.selectOptions(screen.getByRole("combobox", { name: "版" }), "2");
     await screen.findByText("最新の版への質問");
+    expect(screen.getByRole("textbox", { name: "質問" })).toBeTruthy();
+  });
+
+  it("最新に戻す読み込みが失敗しても、出ている前の版の下に書く欄を出さない（レビュー1回目）", async () => {
+    const user = userEvent.setup();
+    let latestFails = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url === "/api/ecus/3/comments" && latestFails)
+          return new Response("{}", { status: 500 });
+        if (url in routes)
+          return new Response(
+            JSON.stringify(routes[url as keyof typeof routes]),
+          );
+        return new Response(JSON.stringify({ unread_count: 0 }));
+      }),
+    );
+    render(<Comments token="t" ecuId={3} role="approver" />);
+    await screen.findByText("最新の版への質問");
+    await user.selectOptions(screen.getByRole("combobox", { name: "版" }), "1");
+    await screen.findByText("前の版への質問");
+    latestFails = true;
+    await user.selectOptions(screen.getByRole("combobox", { name: "版" }), "2");
+    await screen.findByRole("alert");
+    // 出ているのは前の版のまま。回答の欄は出さず、選ぶ欄も出ている版を示す
+    expect(screen.getByText("前の版への質問")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "回答" })).toBeNull();
+    expect(
+      (screen.getByRole("combobox", { name: "版" }) as HTMLSelectElement).value,
+    ).toBe("1");
+  });
+
+  it("「最新のコメントを表示」は、前の版を選んでいても最新の版を読む（レビュー1回目）", async () => {
+    const user = userEvent.setup();
+    const calls = stubRoutes(routes);
+    render(<Comments token="t" ecuId={3} role="reviewer" />);
+    await screen.findByText("最新の版への質問");
+    await user.selectOptions(screen.getByRole("combobox", { name: "版" }), "1");
+    await screen.findByText("前の版への質問");
+    await user.click(
+      screen.getByRole("button", { name: "最新のコメントを表示" }),
+    );
+    await screen.findByText("最新の版への質問");
+    expect(calls.at(-1)?.url.startsWith("/api/ecus/3/comments")).toBe(true);
     expect(screen.getByRole("textbox", { name: "質問" })).toBeTruthy();
   });
 

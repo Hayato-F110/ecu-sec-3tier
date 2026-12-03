@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import approved_version, approved_versions, client_ip, latest_approved
-from app.deps import Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
+from app.deps import BIGINT_MAX, Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
 from app.models import Assessment, AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
 from app.schemas import (
     AnswerIn,
@@ -48,7 +48,7 @@ def get_comments(
     ecu: VisibleEcu,
     user: MemberUser,
     db: Db,
-    version: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    version: Annotated[int | None, Query(gt=0, le=BIGINT_MAX)] = None,
 ) -> CommentsView:
     """承認済みの版のコメント。version がなければ最新の承認済みの版。読むだけで、既読にはしない。
     前の版（SC3-57）は読むだけで、未読の印を付けない（未読は最新の版だけ。決めたこと L）。

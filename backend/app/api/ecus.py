@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.deps import (
+    BIGINT_MAX,
     Db,
     OwnEcu,
     SupplierUser,
@@ -273,7 +274,7 @@ def get_assessment(ecu: OwnEcu, user: SupplierUser, db: Db) -> AssessmentView:
 
 
 # 版の番号（DB の整数の上限まで。0 以下・大きすぎる値・数でない値は 422）
-VersionNo = Annotated[int, Path(gt=0, le=2**63 - 1)]
+VersionNo = Annotated[int, Path(gt=0, le=BIGINT_MAX)]
 
 
 @router.get("/{ecu_id}/versions/{version}", response_model=VersionView)

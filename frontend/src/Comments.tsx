@@ -132,6 +132,9 @@ export const Comments = ({
   const [reload, setReload] = useState(0);
   // 選んだ前の承認済みの版（SC3-57）。undefined は最新の版（書けるのは最新の版だけ。決めたこと K）
   const [selected, setSelected] = useState<number | undefined>(undefined);
+  // 画面に出ている応答を読んだときの選び方（undefined は最新）。読むだけかどうかはこれで決める
+  // （切り替えの読み込みが遅い・失敗したとき、出ている版と食い違わないように。レビュー1回目）
+  const [shown, setShown] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     let active = true; // 人・ECU・版が変わったとき、前の応答で上書きしない
@@ -139,6 +142,7 @@ export const Comments = ({
       (result) => {
         if (!active) return;
         setView(result);
+        setShown(selected);
         setError(null);
         const all = allOf(result);
         // 画面に出した一番大きい番号までを既読にする（見たあとに届いたものは未読のまま）。
@@ -164,7 +168,14 @@ export const Comments = ({
   // どの場合も、失敗の理由と読み直すボタンを出す（ブラウザの再読み込みはログアウトになるため）
   const retry = (
     <>
-      <button type="button" onClick={() => setReload((n) => n + 1)}>
+      <button
+        type="button"
+        onClick={() => {
+          // 名前のとおり最新の版を読む（前の版を選んでいても。レビュー1回目）
+          setSelected(undefined);
+          setReload((n) => n + 1);
+        }}
+      >
         最新のコメントを表示
       </button>
       {error !== null && <ErrorMessage error={error} />}
@@ -185,8 +196,8 @@ export const Comments = ({
   const { version, items } = view;
   const approved = view.approved_versions ?? [];
   const latest = approved.length === 0 ? version : Math.max(...approved);
-  // 前の版は読むだけ（書く欄を出さない）
-  const old = selected !== undefined && selected !== latest;
+  // 前の版は読むだけ（書く欄を出さない）。選んだ版ではなく、出ている応答の選び方で決める
+  const old = shown !== undefined;
   const previous = approved.length < 2 ? null : approved[approved.length - 2]!;
   const targetOf = (c: CommentOut) => {
     if (c.kind !== "question") return undefined;
@@ -208,7 +219,7 @@ export const Comments = ({
           版
           <select
             aria-label="版"
-            value={String(selected ?? latest)}
+            value={String(version)}
             onChange={(e) => {
               const n = Number(e.target.value);
               setSelected(n === latest ? undefined : n);

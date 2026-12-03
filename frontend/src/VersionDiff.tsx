@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { type EntryOut, getVersion, STATUS_LABELS } from "./api";
+import { ErrorMessage } from "./ErrorMessage";
 
 /** 2つの版の、対策項目ごとの状態と根拠の文を並べる（SC3-17 B）。差分は画面で作る
  *  （2つの版の中身を比べるだけで、決まりがないため。設計案 B）。
@@ -27,15 +28,19 @@ const DiffTable = ({
           <th>今の状態</th>
           <th>前の根拠</th>
           <th>今の根拠</th>
+          <th>前の予定日</th>
+          <th>今の予定日</th>
           <th>変更</th>
         </tr>
       </thead>
       <tbody>
         {after.map((a) => {
           const b = before.find((e) => e.item_id === a.item_id);
+          // 対応予定日も承認する中身（予定日だけの変更も見落とさない。レビュー1回目）
           const changed =
             (b?.status ?? null) !== a.status ||
-            (b?.evidence ?? null) !== a.evidence;
+            (b?.evidence ?? null) !== a.evidence ||
+            (b?.planned_date ?? null) !== a.planned_date;
           return (
             <tr key={a.item_id}>
               <th scope="row">{a.title}</th>
@@ -43,6 +48,8 @@ const DiffTable = ({
               <td>{status(a)}</td>
               <td className="comment-body">{text(b?.evidence ?? null)}</td>
               <td className="comment-body">{text(a.evidence)}</td>
+              <td>{text(b?.planned_date ?? null)}</td>
+              <td>{text(a.planned_date)}</td>
               <td>{changed ? <strong>変更あり</strong> : ""}</td>
             </tr>
           );
@@ -74,9 +81,13 @@ export const VersionDiff = ({
     before: EntryOut[];
     after: EntryOut[];
   } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(
+    null,
+  );
+  // 増えるたびに読み直す（失敗のあとの「読み直す」。レビュー1回目）
+  const [reload, setReload] = useState(0);
   const afterKey = typeof after === "number" ? String(after) : "local";
-  const key = `${token}:${ecuId}:${before}:${afterKey}`;
+  const key = `${token}:${ecuId}:${before}:${afterKey}:${reload}`;
 
   useEffect(() => {
     if (before === null) return;
@@ -91,8 +102,8 @@ export const VersionDiff = ({
         setLoaded({ key, before: b, after: a });
         setFailed(null);
       },
-      () => {
-        if (active) setFailed(key);
+      (error: unknown) => {
+        if (active) setFailed({ key, error });
       },
     );
     return () => {
@@ -104,7 +115,16 @@ export const VersionDiff = ({
 
   if (before === null)
     return <p>初めての承認です（前の承認済みの版はありません）</p>;
-  if (failed === key) return <p>前の承認済みの版を読めませんでした</p>;
+  if (failed !== null && failed.key === key)
+    return (
+      <div>
+        <p>前の承認済みの版を読めませんでした</p>
+        <ErrorMessage error={failed.error} />
+        <button type="button" onClick={() => setReload((n) => n + 1)}>
+          読み直す
+        </button>
+      </div>
+    );
   if (loaded === null || loaded.key !== key) return <p>差分を読み込み中…</p>;
   return (
     <DiffTable caption={caption} before={loaded.before} after={loaded.after} />
