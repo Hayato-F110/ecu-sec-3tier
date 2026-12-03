@@ -48,6 +48,13 @@ class DbSettings(BaseSettings):
                 "POSTGRES_SSLMODE が verify-ca・verify-full のときは "
                 "POSTGRES_SSLROOTCERT が要ります"
             )
+        # 証明書だけを書いて形を書き忘れると、libpq の既定（prefer）で相手を確かめずにつながる
+        # （レビュー1回目）。確かめる形と証明書は、必ず両方そろえる
+        if self.postgres_sslrootcert and self.postgres_sslmode not in VERIFYING:
+            raise ValueError(
+                "POSTGRES_SSLROOTCERT を書くときは、POSTGRES_SSLMODE を verify-ca か "
+                "verify-full にします"
+            )
         return self
 
     def database_url(self, database: str | None = None) -> URL:
