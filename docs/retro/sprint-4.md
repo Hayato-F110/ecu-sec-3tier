@@ -1,5 +1,7 @@
 # スプリント4のふりかえり（2026-11-30〜12-03）
 
+承認：2026-12-04 にオーナーが承認した（`tmp/` の片付けも同じ日に、一覧の承認をもらって行った）。
+
 ゴール：「管理機能と CI が完成。AWS 上に RDS ができる」。形は KPT（[スクラムガイド 2020](https://scrumguides.org/scrum-guide.html)「Sprint Retrospective」）。
 
 ## 数値
