@@ -14,12 +14,12 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy import and_, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from app.api.ecus import client_ip, latest_approved
+from app.api.ecus import approved_version, approved_versions, client_ip, latest_approved
 from app.deps import Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
 from app.models import Assessment, AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
 from app.schemas import (
@@ -44,13 +44,23 @@ WRITERS = {"question": "reviewer", "answer": "approver"}
 
 
 @router.get("/{ecu_id}/comments", response_model=CommentsView)
-def get_comments(ecu: VisibleEcu, user: MemberUser, db: Db) -> CommentsView:
-    """最新の承認済みの版のコメント。読むだけで、既読にはしない。"""
-    current = latest_approved(db, ecu.id)
+def get_comments(
+    ecu: VisibleEcu,
+    user: MemberUser,
+    db: Db,
+    version: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+) -> CommentsView:
+    """承認済みの版のコメント。version がなければ最新の承認済みの版。読むだけで、既読にはしない。
+    前の版（SC3-57）は読むだけで、未読の印を付けない（未読は最新の版だけ。決めたこと L）。
+    承認済みでない版・ない版は、ない ECU と同じ 404（中身も有無も見せない）"""
+    latest = latest_approved(db, ecu.id)
+    current = latest if version is None else approved_version(db, ecu.id, version)
+    versions = approved_versions(db, ecu.id)
     if current is None:
         return CommentsView(
             ecu_name=ecu.name, part_no=ecu.part_no, version=None, items=[], threads=[]
         )
+    is_latest = latest is not None and current.id == latest.id
     threads: dict[int, ThreadOut] = {}
     # 番号の順（ECU の行のロックで1件ずつ作るので、書いた順と同じ）。質問は回答より必ず先に来る
     for comment, company_name, read_by in db.execute(
@@ -64,7 +74,7 @@ def get_comments(ecu: VisibleEcu, user: MemberUser, db: Db) -> CommentsView:
         .where(Comment.assessment_id == current.id)
         .order_by(Comment.id)
     ).tuples():
-        unread = comment.author_id != user.id and read_by is None
+        unread = is_latest and comment.author_id != user.id and read_by is None
         out = comment_out(comment, company_name, unread)
         if comment.parent_id is None:
             threads[comment.id] = ThreadOut(**out.model_dump(), answers=[])
@@ -78,6 +88,7 @@ def get_comments(ecu: VisibleEcu, user: MemberUser, db: Db) -> CommentsView:
         version=current.version,
         items=[MatrixItem(id=m.id, code=m.code, title=m.title) for m in items],
         threads=list(threads.values()),
+        approved_versions=versions,
     )
 
 
