@@ -655,3 +655,37 @@ describe("Terraform の読み取り（C2）", () => {
     assert.equal(problems({ "x.tf": text }).length, 1);
   });
 });
+
+/**
+ * CI（Linux）と手元（Windows）の両方で、入れたプロバイダを lock file のハッシュで照合できるか（SC3-19 PR 2 の CI の失敗）。
+ * h1 は展開したあとの中身のハッシュで、OS ごとに違う。Windows の h1 だけだと、CI の `init -lockfile=readonly` が
+ * Linux の h1 を書き足せず、そのあとの validate・test が「チェックサムが合わない」で止まる。
+ * 直し方：`terraform providers lock -platform=linux_amd64 -platform=windows_amd64`
+ */
+export const lockProblems = (text) => {
+  const found = [];
+  for (const m of text.matchAll(/provider\s+"([^"]+)"\s*\{([\s\S]*?)\n\}/g)) {
+    const h1 = (m[2].match(/"h1:/g) ?? []).length;
+    if (h1 < 2) found.push(`${m[1]}: h1 のハッシュが ${h1} 個（Linux と Windows の2つ以上が要る）`);
+  }
+  return found;
+};
+
+describe("プロバイダの lock file（SC3-19 PR 2）", () => {
+  it("infra/classic の lock file に、各プロバイダの h1 が Linux と Windows の分ある", () => {
+    const text = readFileSync(join(ROOT, "classic", ".terraform.lock.hcl"), "utf8");
+    assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
+    assert.deepEqual(lockProblems(text), []);
+  });
+  it("h1 が1つだけのプロバイダを見つける", () => {
+    const text = `provider "registry.terraform.io/hashicorp/aws" {
+  version = "6.74.0"
+  hashes = [
+    "h1:aaa=",
+    "zh:bbb",
+  ]
+}
+`;
+    assert.equal(lockProblems(text).length, 1);
+  });
+});
