@@ -31,7 +31,10 @@ git clone --no-checkout "${repository}" /opt/ecu-sec
 git -C /opt/ecu-sec checkout --detach "${git_ref}"
 docker build -t ecu-sec-api /opt/ecu-sec/backend
 
-# 秘密の値は SSM から読み、環境変数でコンテナに渡す（ファイルに書かない）
+# 秘密の値は SSM から読み、環境変数でコンテナに渡す（起動の手順にも、環境変数のファイルにも書かない）。
+# 限界：docker run -e の値は Docker のコンテナの設定（/var/lib/docker/containers の中）に残り、
+# root なら docker inspect で読める。Session Manager で入る人は root になれ、root は動いている処理の
+# 環境変数もどのみち読めるので、渡し方を変えても守りはほとんど増えない（残るリスク。レビュー2回目（PR 2））
 POSTGRES_PASSWORD=$(aws ssm get-parameter --region "${region}" --name "${db_password_parameter}" --with-decryption --query Parameter.Value --output text)
 JWT_SECRET_KEY=$(aws ssm get-parameter --region "${region}" --name "${jwt_parameter}" --with-decryption --query Parameter.Value --output text)
 export POSTGRES_PASSWORD JWT_SECRET_KEY

@@ -21,8 +21,9 @@ mock_provider "random" {}
 
 variables {
   # テストの中だけの値（文書用の IP の範囲 203.0.113.0/24。RFC 5737）
-  allowed_cidr = "203.0.113.10/32"
-  app_git_ref  = "0123456789abcdef0123456789abcdef01234567"
+  allowed_cidr   = "203.0.113.10/32"
+  app_git_ref    = "0123456789abcdef0123456789abcdef01234567"
+  app_repository = "https://github.com/example/ecu-sec-3tier.git"
 }
 
 # T1 ALB：インターネット向け、パブリックの2つのサブネットだけ、80 番、死活確認

@@ -84,9 +84,8 @@ variable "app_git_ref" {
 }
 
 variable "app_repository" {
-  description = "取り出す公開リポジトリ"
+  description = "取り出す公開リポジトリ（https の URL）。人の名前を含みうるので既定を置かず、plan のときに -var で渡す（レビュー2回目（PR 2））"
   type        = string
-  default     = "https://github.com/Hayato-F110/ecu-sec-3tier.git"
 
   validation {
     condition     = startswith(var.app_repository, "https://github.com/")

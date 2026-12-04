@@ -38,7 +38,12 @@ export const kinds = (text) => {
         k[i] = "s";
         if (i + 1 < text.length) k[i + 1] = "s";
         i += 2;
-      } else if (text[i] === "$" && text[i + 1] === "{") {
+      } else if (/^(\$\$|%%)\{/.test(text.slice(i, i + 3))) {
+        // $${ と %%{ は「文字としての ${・%{」（レビュー2回目（PR 2））
+        k[i] = k[i + 1] = k[i + 2] = "s";
+        i += 3;
+      } else if ((text[i] === "$" || text[i] === "%") && text[i + 1] === "{") {
+        // ${ は式、%{ は if・for の指示。どちらも中はコードとして読む
         k[i] = "s";
         k[i + 1] = "s";
         i += 2;
@@ -191,6 +196,12 @@ export const problems = (files) => {
         found.push(`${path}: RDS の password_wo は ephemeral.random_password.<名前>.result で直に書く`);
     }
   }
+  // IGW は全部のファイルで1つだけ（レビュー2回目（PR 2）。ファイルごとに数えると、別のファイルの2つ目を見逃す）
+  const igwCount = Object.values(files).reduce(
+    (n, raw) => n + blocks(code(raw), "aws_internet_gateway").length,
+    0,
+  );
+  if (igwCount > 1) found.push(`infra: IGW が ${igwCount} 個（1つだけにする）`);
   // 書き込みだけの値を持つ SSM（鍵を作り直すと値が変わる）
   const secretParams = Object.values(files).flatMap((raw) =>
     named(code(raw), "aws_ssm_parameter")
@@ -226,10 +237,8 @@ export const problems = (files) => {
       if (/^\s*(ingress|egress)\s*\{/m.test(b))
         found.push(`${path}: SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）`);
     }
-    // IGW は1つだけ（SC3-19。count・for_each で増やさない）
-    const igws = blocks(text, "aws_internet_gateway");
-    if (igws.length > 1) found.push(`${path}: IGW が2つ以上`);
-    for (const b of igws) {
+    // IGW は1つだけ（SC3-19。count・for_each で増やさない。数は上で全部のファイルをまとめて数える）
+    for (const b of blocks(text, "aws_internet_gateway")) {
       if (/^\s*(count|for_each)\s*=/m.test(b)) found.push(`${path}: IGW を count・for_each で増やせる`);
     }
     // T8 経路：経路表の中に経路を書かない。0.0.0.0/0 などの経路はパブリックの経路表にだけ置く
@@ -257,6 +266,10 @@ export const problems = (files) => {
           found.push(`${path}: 受け付けの ${name} が 22 番（SSH）を含む。入るのは Session Manager`);
       }
     }
+    // GitHub の URL はファイルに置かず、plan のときに渡す（ログイン名が人の名前を含みうる。CLAUDE.md の
+    // 「人の名前を書かない」。レビュー2回目（PR 2））。文字列の中を見るので、コメントを消した text で探す
+    if (/"https:\/\/github\.com\/[^"]+"/.test(text))
+      found.push(`${path}: GitHub の URL（-var で渡す）`);
     // T4 EC2 に SSH の鍵の組を付けない（入るのは Session Manager）
     for (const b of blocks(text, "aws_instance")) {
       if (/^\s*key_name\s*=/m.test(b)) found.push(`${path}: EC2 に SSH の鍵の組（key_name）`);
@@ -270,6 +283,32 @@ export const problems = (files) => {
     // T5 IAM：自分で書く方針は ssm:GetParameter だけ。管理ポリシーは Session Manager のものだけ
     for (const b of blocks(text, "aws_iam_role_policy")) {
       if (/"\*"|ssm:\*|"kms:|"iam:/.test(b)) found.push(`${path}: IAM の方針に * ・ssm:* ・kms・iam`);
+      // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める（レビュー2回目（PR 2））
+      else if (/\*|\bNot(Action|Resource|Principal)\b/.test(b))
+        found.push(`${path}: IAM の方針にワイルドカードか NotAction などがある`);
+      else
+        for (const m of b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)) {
+          if (m[1].trim() !== '"ssm:GetParameter"')
+            found.push(`${path}: IAM の方針の action は ssm:GetParameter だけ`);
+        }
+    }
+    // 管理ポリシー・方針を、ほかの付け方で付けない（下の確かめを通り抜けるため。レビュー2回目（PR 2））
+    for (const type of [
+      "aws_iam_policy_attachment",
+      "aws_iam_role_policies_exclusive",
+      "aws_iam_role_policy_attachments_exclusive",
+      "aws_iam_policy",
+    ]) {
+      if (blocks(text, type).length > 0) found.push(`${path}: ${type}（役割への付け方は2つだけにする）`);
+    }
+    for (const b of blocks(text, "aws_iam_role")) {
+      if (/^\s*(managed_policy_arns\s*=|inline_policy\s*\{)/m.test(b))
+        found.push(`${path}: 役割の中に書いた方針・管理ポリシー`);
+    }
+    // 起動の手順は .tftpl に書き、templatefile で読む（.tf に直に書くと、下の秘密の値の確かめを通り抜ける）
+    for (const b of blocks(text, "aws_instance")) {
+      if (/^\s*user_data(_base64)?\s*=/m.test(b) && !/^\s*user_data\s*=\s*local\.user_data\s*$/m.test(b))
+        found.push(`${path}: 起動の手順は local.user_data（.tftpl）で渡す`);
     }
     for (const b of blocks(text, "aws_iam_role_policy_attachment")) {
       if (!b.includes(`"${SSM_CORE}"`)) found.push(`${path}: AmazonSSMManagedInstanceCore でない管理ポリシー`);
@@ -305,13 +344,14 @@ const readTemplates = (dir = ROOT) => {
 /**
  * T7 起動の手順（user_data。EC2 の画面で読める）に秘密の値を書かない（SC3-19）。
  * PASSWORD・SECRET を名前に含む変数は、SSM から読む形（=$(aws ssm get-parameter …）だけ。
- * .env のファイルも作らない（ディスクに秘密の値を残さない）
+ * .env のファイルも作らない（起動の手順で秘密の値をファイルに書き出さない。Docker のコンテナの設定には残る：user_data.sh.tftpl の限界）
  */
 export const templateProblems = (files) => {
   const found = [];
   for (const [path, text] of Object.entries(files)) {
     for (const line of text.split(/\r?\n/)) {
-      const m = /\b\w*(PASSWORD|SECRET)\w*=(.*)$/.exec(line);
+      // KEY・TOKEN と小文字の名前も見る（レビュー2回目（PR 2））
+      const m = /\b\w*(PASSWORD|SECRET|TOKEN|KEY)\w*=(.*)$/i.exec(line);
       if (m && !m[2].startsWith("$(aws ssm get-parameter "))
         found.push(`${path}: 秘密の値を SSM から読まずに書いている（${line.trim().slice(0, 40)}）`);
     }
@@ -496,12 +536,29 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
       "password_wo = local.db_pw",
     ),
     "IAM ユーザー": `${good}\nresource "aws_iam_user" "u" {}`,
+    // レビュー2回目（PR 2）
+    "IAM の Action が ssm:Get*": good.replace('Action = ["ssm:GetParameter"]', 'Action = ["ssm:Get*"]'),
+    "IAM の Resource にワイルドカード": good.replace(
+      "Resource = [aws_ssm_parameter.db.arn]",
+      'Resource = ["arn:aws:ssm:*:*:parameter/*"]',
+    ),
+    "IAM の Action に GetParameter 以外": good.replace('Action = ["ssm:GetParameter"]', 'Action = ["ssm:PutParameter"]'),
+    "IAM の NotAction": good.replace('Action = ["ssm:GetParameter"]', 'NotAction = ["ssm:PutParameter"]'),
+    "役割の中に書いた管理ポリシー": `${good}\nresource "aws_iam_role" "r" {\n  managed_policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"]\n}`,
+    "役割の中に書いた方針": `${good}\nresource "aws_iam_role" "r" {\n  inline_policy {\n    name = "x"\n  }\n}`,
+    "ほかの付け方の管理ポリシー": `${good}\nresource "aws_iam_policy_attachment" "a" {}`,
+    "役割の方針をまとめて付ける": `${good}\nresource "aws_iam_role_policies_exclusive" "a" {}`,
+    // レビュー2回目（PR 2）：GitHub の URL（ログイン名＝人の名前を含みうる）をファイルに置かない
+    "GitHub の URL の既定値": `${good}\nvariable "repo" {\n  default = "https://github.com/someone/x.git"\n}`,
+    "起動の手順を .tf に直に書く": `${good}\nresource "aws_instance" "app" {\n  user_data = <<-EOT\n    echo x\n  EOT\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db, aws_ssm_parameter.jwt]\n  }\n}`,
     "IAM のアクセスキー": `${good}\nresource "aws_iam_access_key" "k" {}`,
   };
   it("見本の正しい書き方は通る", () => assert.deepEqual(problems({ "x.tf": good }), []));
   for (const [name, text] of Object.entries(broken)) {
     it(`${name}を見つける`, () => assert.equal(problems({ "x.tf": text }).length, 1, problems({ "x.tf": text }).join("\n")));
   }
+  it("別のファイルの2つ目の IGW を見つける（レビュー2回目（PR 2））", () =>
+    assert.equal(problems({ "x.tf": good, "y.tf": 'resource "aws_internet_gateway" "extra" {}' }).length, 1));
 
   // T7 起動の手順（*.tftpl）：秘密の値を書かない
   const tpl = `#!/bin/bash
@@ -514,6 +571,10 @@ export JWT_SECRET_KEY POSTGRES_PASSWORD
     "秘密の値をそのまま書く": tpl.replace(/JWT_SECRET_KEY=\$\(aws ssm get-parameter[^\n]*/, "JWT_SECRET_KEY=abcdefabcdefabcdef"),
     "パスワードを変数から書く": tpl.replace(/POSTGRES_PASSWORD=\$\(aws ssm get-parameter[^\n]*/, "POSTGRES_PASSWORD=${db_password}"),
     ".env を書く": `${tpl}cat > /opt/app/.env <<EOF\nX=1\nEOF\n`,
+    // レビュー2回目（PR 2）：KEY・TOKEN と小文字の名前も見る
+    "KEY の名前の値を書く": `${tpl}docker run -e JWT_KEY=abc x\n`,
+    "TOKEN の名前の値を書く": `${tpl}API_TOKEN=abc\n`,
+    "小文字の名前の値を書く": `${tpl}db_password=abc\n`,
   };
   for (const [name, text] of Object.entries(brokenTpl)) {
     it(`起動の手順：${name}を見つける`, () => assert.equal(templateProblems({ "u.tftpl": text }).length, 1));
@@ -570,6 +631,22 @@ describe("Terraform の読み取り（C2）", () => {
 }`;
     assert.equal(problems({ "x.tf": text }).length, 1);
   });
+  // レビュー2回目（PR 2）
+  it("文字列の中の %{ } とその中の文字列で、ずれない", () => {
+    const text = `resource "aws_ssm_parameter" "p" {
+  description = "%{ if var.a == "}" }x%{ endif }"
+  value = "x"
+}`;
+    assert.equal(problems({ "x.tf": text }).length, 1);
+  });
+  for (const escaped of ["$$" + "{", "%%{"]) {
+    it(`${escaped} は文字のまま（式の始まりにしない）`, () => {
+      // 正しく読めば、閉じの " で文字列が終わり、そのあとの # はコメント
+      const text = `a = "${escaped}" # x`;
+      const k = kinds(text);
+      assert.equal(k[text.indexOf("#")], "x", k.join(""));
+    });
+  }
   it("文字列の中のエスケープした引用符で、文字列の終わりを読み違えない", () => {
     const text = `resource "aws_ssm_parameter" "p" {
   description = "a \\" } b"

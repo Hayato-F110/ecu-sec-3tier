@@ -22,8 +22,9 @@ variables {
   # テストの中だけの値。実際の値は variables.tf の既定
   db_instance_class = "db.t4g.micro"
   # SC3-19 で足した、既定のない値（文書用の IP の範囲。RFC 5737）
-  allowed_cidr = "203.0.113.10/32"
-  app_git_ref  = "0123456789abcdef0123456789abcdef01234567"
+  allowed_cidr   = "203.0.113.10/32"
+  app_git_ref    = "0123456789abcdef0123456789abcdef01234567"
+  app_repository = "https://github.com/example/ecu-sec-3tier.git"
 }
 
 # I1 RDS：版・大きさ・公開しない・シングル AZ・暗号化・容量
