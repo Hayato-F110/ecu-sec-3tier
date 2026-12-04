@@ -29,7 +29,11 @@ import {
 import { findSkippedCheck } from "../../.claude/hooks/guard-no-verify.mjs";
 import { findEnglishLines } from "../../.claude/hooks/japanese-reply.mjs";
 import { findUndefinedTerms } from "../../.claude/hooks/plain-terms.mjs";
-import { findPathReason, findSecretInText } from "../../.claude/hooks/protect-secrets.mjs";
+import {
+  findCopyReason,
+  findPathReason,
+  findSecretInText,
+} from "../../.claude/hooks/protect-secrets.mjs";
 import {
   hasFixEvidenceTable,
   isCodeFile,
@@ -63,6 +67,65 @@ describe("protect-secrets", () => {
     assert.notEqual(findSecretInText(`key = ${"AKIA"}${"A".repeat(16)}`), null);
     assert.notEqual(findSecretInText(`-----BEGIN ${"RSA PRIVATE"} KEY-----`), null);
     assert.equal(findSecretInText("password_hash = bcrypt.hash(pw)"), null);
+  });
+  // SC3-72：infra を丸ごと写すと、名前を書かなくても tfstate（RDS のパスワードが平文で入る）が写る
+  test("infra のフォルダ・.terraform・* を写す・固めるコマンドを止める（SC3-72）", () => {
+    for (const c of [
+      "cp -r infra tmp/x",
+      "cp -R infra/classic/ tmp/x/",
+      "cp -a ./infra/classic tmp/x",
+      "cp -f -r infra tmp/x",
+      "cp -fr infra tmp/x",
+      "cp infra/classic/* tmp/x/",
+      "cp -t tmp/x -r infra/classic",
+      "cp -r infra/classic/.terraform tmp/x",
+      "cd backend && cp -r ../infra ../tmp/x",
+      "rsync -a infra/ tmp/x/",
+      "tar -czf tmp/x.tgz infra",
+      "zip -r tmp/x.zip infra/classic",
+      "Copy-Item -Recurse infra tmp/x",
+      "Copy-Item -Path infra\\classic -Destination tmp\\x -Recurse",
+      "copy-item infra/classic/*.* tmp/x",
+      "cpi -r infra tmp/x",
+      "Compress-Archive -Path infra -DestinationPath tmp/x.zip",
+      "robocopy infra\\classic tmp\\x /E",
+      "xcopy infra\\classic tmp\\x /E /I",
+      "git status; cp -r infra tmp/x",
+      "cp -r .claude/worktrees/SC3-19/infra tmp/x",
+    ]) {
+      assert.notEqual(findCopyReason(c, ROOT), null, c);
+    }
+  });
+  test("Hook を動かすと、infra を丸ごと写すコマンドを止め、.tf を選んで写すコマンドは通す（SC3-72）", () => {
+    const hook = fileURLToPath(new URL("../../.claude/hooks/protect-secrets.mjs", import.meta.url));
+    const run = (tool, command) =>
+      spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: tool, tool_input: { command }, cwd: ROOT }),
+        env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT },
+        encoding: "utf8",
+      });
+    const blocked = run("Bash", "cp -r infra tmp/x");
+    assert.equal(blocked.status, 2, blocked.stderr);
+    assert.match(blocked.stderr, /terraform\.tfstate が一緒に写る/);
+    assert.equal(run("PowerShell", "Copy-Item -Recurse infra tmp/x").status, 2);
+    assert.equal(run("Bash", "cp infra/classic/*.tf tmp/x/").status, 0);
+  });
+  test("名前・拡張子で選んで写すコマンドと、写さないコマンドは通す（SC3-72）", () => {
+    for (const c of [
+      "cp infra/classic/main.tf tmp/x/",
+      "cp infra/classic/*.tf tmp/x/",
+      "cp infra/classic/.terraform.lock.hcl tmp/x/",
+      "cp tmp/x/main.tf infra/classic/",
+      "Copy-Item infra/classic/ec2.tf -Destination tmp/x",
+      "Copy-Item -Path tmp/a.tf -Destination infra/classic",
+      "robocopy infra\\classic tmp\\x *.tf",
+      "cp -r backend tmp/x",
+      "ls infra/classic",
+      "terraform -chdir=infra/classic plan",
+      "git diff infra",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
   });
 });
 
