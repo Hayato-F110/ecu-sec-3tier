@@ -299,3 +299,19 @@ def test_inherited_secrets_are_found() -> None:
 def test_loosening_in_text_is_found(line: str) -> None:
     flow, text = load(CI)
     assert problems(flow, f"{text}\n{line}\n") != []
+
+
+def test_count_options_are_name_equals_number() -> None:
+    """--min-tests・--require の値が「名前=数」の形（SC3-72 レビュー2回目）。
+
+    空白が抜けて次の引数とつながると、CI のまとめが毎回落ちる。見本の json も同じ誤りなら、
+    見本と比べるテストでは見つからない
+    """
+    flow, _ = load(CI)
+    runs = [s["run"] for s in steps_of(flow) if "report.py" in s.get("run", "")]
+    assert runs != []
+    for run in runs:
+        tokens = run.split()
+        for flag, value in zip(tokens, tokens[1:], strict=False):
+            if flag in ("--min-tests", "--require"):
+                assert re.fullmatch(r"[\w.-]+=\d+", value), f"{flag} {value}"

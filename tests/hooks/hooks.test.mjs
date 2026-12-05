@@ -3,7 +3,17 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +39,11 @@ import {
 import { findSkippedCheck } from "../../.claude/hooks/guard-no-verify.mjs";
 import { findEnglishLines } from "../../.claude/hooks/japanese-reply.mjs";
 import { findUndefinedTerms } from "../../.claude/hooks/plain-terms.mjs";
-import { findPathReason, findSecretInText } from "../../.claude/hooks/protect-secrets.mjs";
+import {
+  findCopyReason,
+  findPathReason,
+  findSecretInText,
+} from "../../.claude/hooks/protect-secrets.mjs";
 import {
   hasFixEvidenceTable,
   isCodeFile,
@@ -63,6 +77,134 @@ describe("protect-secrets", () => {
     assert.notEqual(findSecretInText(`key = ${"AKIA"}${"A".repeat(16)}`), null);
     assert.notEqual(findSecretInText(`-----BEGIN ${"RSA PRIVATE"} KEY-----`), null);
     assert.equal(findSecretInText("password_hash = bcrypt.hash(pw)"), null);
+  });
+  // SC3-72：infra を丸ごと写すと、名前を書かなくても tfstate（RDS のパスワードが平文で入る）が写る
+  test("infra のフォルダ・.terraform・* を写す・固めるコマンドを止める（SC3-72）", () => {
+    for (const c of [
+      "cp -r infra tmp/x",
+      "cp -R infra/classic/ tmp/x/",
+      "cp -a ./infra/classic tmp/x",
+      "cp -f -r infra tmp/x",
+      "cp -fr infra tmp/x",
+      "cp infra/classic/* tmp/x/",
+      "cp -t tmp/x -r infra/classic",
+      "cp -r infra/classic/.terraform tmp/x",
+      "cd backend && cp -r ../infra ../tmp/x",
+      "rsync -a infra/ tmp/x/",
+      "tar -czf tmp/x.tgz infra",
+      "zip -r tmp/x.zip infra/classic",
+      "Copy-Item -Recurse infra tmp/x",
+      "Copy-Item -Path infra\\classic -Destination tmp\\x -Recurse",
+      "copy-item infra/classic/*.* tmp/x",
+      "cpi -r infra tmp/x",
+      "Compress-Archive -Path infra -DestinationPath tmp/x.zip",
+      "robocopy infra\\classic tmp\\x /E",
+      "xcopy infra\\classic tmp\\x /E /I",
+      "git status; cp -r infra tmp/x",
+      "cp -r .claude/worktrees/SC3-19/infra tmp/x",
+    ]) {
+      assert.notEqual(findCopyReason(c, ROOT), null, c);
+    }
+  });
+  // SC3-72 のレビュー1回目：親のフォルダごと写す、引数の書き方を変える、でのすり抜け
+  test("infra を含む親のフォルダや、書き方を変えた写すコマンドも止める（SC3-72 レビュー1回目）", () => {
+    for (const c of [
+      "tar -czf tmp/repo.tgz .",
+      "cp -r . tmp/x",
+      "cd backend && cp -r .. ../tmp/x",
+      "Compress-Archive -Path * -DestinationPath tmp/x.zip",
+      "cp -r .claude/worktrees/SC3-19 tmp/x",
+      "cp -r .claude/worktrees/* tmp/x",
+      "robocopy infra\\classic tmp\\x /E /XF README.md",
+      "robocopy infra\\classic tmp\\x /E /XD .git",
+      "cp -rt tmp/x infra",
+      "Copy-Item backend,infra tmp/x -Recurse",
+      "Copy-Item -Path:infra -Destination:tmp/x -Recurse",
+      "Copy-Item -Destin tmp/x infra",
+      "Copy-Item -LiteralP infra -Destination tmp/x -Recurse",
+      "C:\\Windows\\System32\\robocopy.exe infra tmp\\x /E",
+      "tar -czf tmp/x.tgz -C infra .",
+    ]) {
+      assert.notEqual(findCopyReason(c, ROOT), null, c);
+    }
+    for (const c of [
+      "tar -xzf tmp/backup.tgz -C infra/classic",
+      "cp -r tests/infra tmp/x",
+      "cp infra/classic/main.tf .",
+      "Copy-Item -Path:infra/classic/main.tf -Destination:tmp/x",
+      "robocopy infra\\classic tmp\\x *.tf /XF README.md",
+      "scp -c aes128-ctr tmp/a.txt host:/tmp/",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
+  });
+  // SC3-72 のレビュー2回目：パイプで渡す、前置きのコマンド、find -exec、隣の作業場所
+  test("パイプ・前置き・find -exec・infra を含むフォルダで写すコマンドも止める（SC3-72 レビュー2回目）", () => {
+    const sibling = mkdtempSync(path.join(os.tmpdir(), "sc3-72-"));
+    mkdirSync(path.join(sibling, "infra", "classic"), { recursive: true });
+    try {
+      for (const c of [
+        "Get-ChildItem infra -Recurse | Copy-Item -Destination tmp/x",
+        "Get-ChildItem infra/classic | Compress-Archive -DestinationPath tmp/x.zip",
+        "gci -Path infra -Recurse | cpi -Destination tmp/x",
+        "ls infra/classic | xargs -I{} cp -r infra/classic/{} tmp/x",
+        "find infra -type f -exec cp {} tmp/x \\;",
+        "find infra -type f | xargs cp -t tmp/x",
+        "env cp -r infra tmp/x",
+        "command cp -r infra tmp/x",
+        "nohup cp -r infra tmp/x",
+        "time cp -r infra tmp/x",
+        `cp -r ${sibling} tmp/x`,
+        "cp -r infra tmp/x 2>&1",
+      ]) {
+        assert.notEqual(findCopyReason(c, ROOT), null, c);
+      }
+    } finally {
+      rmSync(sibling, { recursive: true, force: true });
+    }
+    for (const c of [
+      "cp tmp/a.tf infra/classic/ 2>/dev/null",
+      "cp tmp/a.tf infra/classic/ > tmp/log.txt",
+      "Get-ChildItem infra/classic | Select-Object Name",
+      "Get-ChildItem infra/classic/*.tf | Copy-Item -Destination tmp/x",
+      "Get-ChildItem infra/classic -Filter *.tf | Copy-Item -Destination tmp/x",
+      "find infra -name '*.tf' -exec cp {} tmp/x \\;",
+      "find infra -type f | wc -l",
+      "env FOO=1 node --test tests/hooks/",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
+  });
+  test("Hook を動かすと、infra を丸ごと写すコマンドを止め、.tf を選んで写すコマンドは通す（SC3-72）", () => {
+    const hook = fileURLToPath(new URL("../../.claude/hooks/protect-secrets.mjs", import.meta.url));
+    const run = (tool, command) =>
+      spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: tool, tool_input: { command }, cwd: ROOT }),
+        env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT },
+        encoding: "utf8",
+      });
+    const blocked = run("Bash", "cp -r infra tmp/x");
+    assert.equal(blocked.status, 2, blocked.stderr);
+    assert.match(blocked.stderr, /terraform\.tfstate が一緒に写る/);
+    assert.equal(run("PowerShell", "Copy-Item -Recurse infra tmp/x").status, 2);
+    assert.equal(run("Bash", "cp infra/classic/*.tf tmp/x/").status, 0);
+  });
+  test("名前・拡張子で選んで写すコマンドと、写さないコマンドは通す（SC3-72）", () => {
+    for (const c of [
+      "cp infra/classic/main.tf tmp/x/",
+      "cp infra/classic/*.tf tmp/x/",
+      "cp infra/classic/.terraform.lock.hcl tmp/x/",
+      "cp tmp/x/main.tf infra/classic/",
+      "Copy-Item infra/classic/ec2.tf -Destination tmp/x",
+      "Copy-Item -Path tmp/a.tf -Destination infra/classic",
+      "robocopy infra\\classic tmp\\x *.tf",
+      "cp -r backend tmp/x",
+      "ls infra/classic",
+      "terraform -chdir=infra/classic plan",
+      "git diff infra",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
   });
 });
 
@@ -407,6 +549,77 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
+  // SC3-73：作業場所の下のフォルダ（backend など）で呼んだレビューも、その作業場所のレビューとして数える。
+  // コミットも同じ比べ方にする（レビューだけ広げると、下のフォルダでのコミットを見落として未レビューの直しが通る）
+  describe("下のフォルダのレビューとコミット（SC3-73）", () => {
+    const WT = "C:/w/repo/.claude/worktrees/SC3-17";
+    const reviewAt = (cwd, id = "s") => [
+      { cwd, message: { content: [{ type: "tool_use", id, name: "Skill", input: { skill: "code-review" } }] } },
+      { cwd, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: "ok" }] } },
+    ];
+    const commitAt = (cwd, command = 'git commit -m "x"') => ({
+      cwd,
+      message: { content: [{ type: "tool_use", id: "c2", name: "Bash", input: { command } }] },
+    });
+    const decideAt = (place, entries) => reviewDecision({ ...base, cwd: place, entries }).block;
+
+    test("作業場所の下のフォルダで呼んだレビューで通す", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}/backend`)]), false);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/frontend/src`)]), false);
+    });
+    test("Windows の書き方（\\ 区切り・小文字のドライブ）の下のフォルダも同じに見る", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt("c:\\w\\repo\\.claude\\worktrees\\SC3-17\\backend")]), false);
+    });
+    test("名前の先頭が同じ別の作業場所（SC3-17 と SC3-17b）のレビューは数えない", () => {
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}b`)]), true);
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}b/backend`)]), true);
+    });
+    test("リポジトリのいちばん上の PR に、作業場所（.claude/worktrees/ の下）のレビューは数えない", () => {
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${WT}/backend`)]), true);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(WT)]), true);
+    });
+    test("下のフォルダでのコミットも、レビューのあとの直しに数える（止める）", () => {
+      assert.equal(decideAt(WT, [...reviewAt(`${WT}/backend`), commitAt(`${WT}/backend`)]), true);
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(WT, 'cd backend && git commit -m "x"')]), true);
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(WT, 'git -C frontend commit -m "x"')]), true);
+    });
+    test("ほかの作業場所でのコミットは、この PR の直しに数えない", () => {
+      assert.equal(decideAt(WT, [...reviewAt(WT), commitAt(`${WT}b/backend`)]), false);
+      assert.equal(decideAt(CWD, [...reviewAt(CWD), commitAt(`${WT}/backend`)]), false);
+    });
+    test("下のフォルダから PR を出しても、作業場所のいちばん上で比べる（レビュー1回目の指摘 1）", () => {
+      const fromSub = (entries) => reviewDecision({ ...base, cwd: `${WT}/backend`, placeDir: WT, entries }).block;
+      // backend でレビュー → いちばん上で直してコミット → backend から PR：止める
+      assert.equal(fromSub([...reviewAt(`${WT}/backend`), commitAt(WT)]), true);
+      // いちばん上でコミット → いちばん上でレビュー → backend から PR：通す
+      assert.equal(fromSub([commitAt(WT), ...reviewAt(WT)]), false);
+      // git から読んだ場所は Windows の書き方でもよい
+      assert.equal(
+        reviewDecision({ ...base, cwd: `${WT}/backend`, placeDir: "C:\\w\\repo\\.claude\\worktrees\\SC3-17", entries: [commitAt(WT), ...reviewAt(WT)] }).block,
+        false,
+      );
+    });
+    test("作業場所の置き場そのもの・tmp/ の中（確かめ用の別のリポジトリ）のレビューは数えない（レビュー1回目の指摘 2・5）", () => {
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/.claude/worktrees`)]), true);
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/tmp/hook-tests-pr-1`)]), true);
+      assert.equal(decideAt(WT, [commitAt(WT), ...reviewAt(`${WT}/tmp`)]), true);
+      // .claude の中（worktrees でない所）は、その場所の下のフォルダとして数える
+      assert.equal(decideAt(CWD, [commitAt(CWD), ...reviewAt(`${CWD}/.claude/hooks`)]), false);
+    });
+    test("前の会話の、下のフォルダのレビューも数える", () => {
+      const at = "2026-11-22T12:00:00Z";
+      const BRANCH = "feature/SC3-99-x";
+      const past = [
+        { cwd: `${WT}/backend`, gitBranch: BRANCH, timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
+        { cwd: `${WT}/backend`, gitBranch: BRANCH, timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false, content: "ok" }] } },
+      ];
+      const decide = (cwd) =>
+        reviewDecision({ ...base, cwd, entries: [], branchStart, branch: BRANCH, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past] }).block;
+      assert.equal(decide(WT), false);
+      assert.equal(decide(`${WT}b`), true);
+    });
+  });
+
   describe("review-before-pr を実際に動かす（SC3-48）", () => {
     const work = fileURLToPath(new URL(`../../tmp/hook-tests-pr-${process.pid}/`, import.meta.url)).replace(/\\/g, "/");
     after(() => rmSync(work, { recursive: true, force: true }));
@@ -422,12 +635,12 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false }] } },
       ].map((e) => JSON.stringify(e)).join("\n") + "\n{壊れた行\n";
-    const run = () =>
+    const run = (cwd = `${work}repo`) =>
       spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
         input: JSON.stringify({
           tool_name: "Bash",
           tool_input: { command: "gh pr create --fill" },
-          cwd: `${work}repo`,
+          cwd,
           transcript_path: `${work}log/now.jsonl`,
         }),
         encoding: "utf8",
@@ -450,6 +663,23 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       // コミットより前のレビューでは通らない
       writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T09:00:00Z"));
       assert.equal(run(), 2);
+    });
+    // SC3-73 のレビュー2回目：PR の場所を git から読む道（main() の placeDir）を通す
+    test("backend/ から PR を出しても、いちばん上のレビューで通り、いちばん上のコミットのほうが新しければ止まる", () => {
+      const line = (entry) => JSON.stringify(entry);
+      const reviewAtTop = [
+        line({ cwd: `${work}repo`, message: { content: [{ type: "tool_use", id: "n", name: "Skill", input: { skill: "code-review" } }] } }),
+        line({ cwd: `${work}repo`, message: { content: [{ type: "tool_result", tool_use_id: "n", is_error: false }] } }),
+      ];
+      const commitAtTop = line({
+        cwd: `${work}repo`,
+        message: { content: [{ type: "tool_use", id: "k", name: "Bash", input: { command: 'git commit -m "x"' } }] },
+      });
+      writeFileSync(`${work}log/now.jsonl`, `${reviewAtTop.join("\n")}\n`);
+      assert.equal(run(`${work}repo/backend`), 0);
+      writeFileSync(`${work}log/now.jsonl`, `${[...reviewAtTop, commitAtTop].join("\n")}\n`);
+      assert.equal(run(`${work}repo/backend`), 2);
+      writeFileSync(`${work}log/now.jsonl`, "{}\n"); // 次のテストのために戻す
     });
     // レビュー1回目：マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
     test("レビューのあとのマージは、衝突を直したときだけ止まる", () => {
