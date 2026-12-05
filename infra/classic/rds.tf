@@ -58,3 +58,20 @@ resource "aws_ssm_parameter" "db_password" {
     replace_triggered_by = [aws_db_instance.main.id]
   }
 }
+
+# ---- JWT の鍵（SC3-19） ----
+# DB のパスワードと同じ形：その場だけの値で作り、書き込みだけの値で SSM に置く（記録に残らない）。
+# RDS とは関係がないので、RDS の作り直しには合わせない
+ephemeral "random_password" "jwt" {
+  length  = 64
+  special = false # 英数字だけ（環境変数で渡すときに困らない）
+}
+
+resource "aws_ssm_parameter" "jwt_secret" {
+  name             = "/ecu-sec/classic/api/jwt-secret-key"
+  description      = "JWT signing key for the API (write-only from Terraform)"
+  type             = "SecureString"
+  tier             = "Standard" # 標準（無料）
+  value_wo         = ephemeral.random_password.jwt.result
+  value_wo_version = var.jwt_secret_version
+}
