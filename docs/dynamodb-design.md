@@ -55,6 +55,7 @@ DynamoDB は、PostgreSQL と違って「あとから好きな条件で検索す
 | `POST /api/ecus/{id}/comments` | サプライヤ・メーカー | 質問・回答・修正依頼 | U 数え上げ → T：コメントを Put（回答なら、親が同じ版にあることを ConditionCheck）＋監査ログ |
 | `POST /api/ecus/{id}/comments/read` | サプライヤ・メーカー | 既読にする | 上の Q で未読を出し、既読の項目を BatchWrite |
 | `GET /api/matrix` | メーカー | 全社の ECU と、最新の承認済みの版の入力 | Q `ITEMS` ＋ Q GSI1 `ECUS`（会社名・品番の順）→ BG で各 ECU の承認済みの版（100件ずつ） |
+| `GET /api/matrix?supplier_id=&review_status=&item_status=`・`GET /api/matrix.csv`（SC3-17 で足す） | メーカー | 条件で絞ったマトリクスと、その CSV | `GET /api/matrix` と同じ読み方で、絞り込みはアプリで行う。`supplier_id` があれば、GSI1 の代わりに Q GSI2 `CO#<会社>#ECUS` でその会社の ECU だけを読む（GSI2 の並びは品番の小文字の順で、今の API の並び（品番・ECU 番号）と違うことがあるので、アプリで並べ直す）。CSV は監査ログを1件書く（W） |
 | `POST /api/matrix/ecus/{id}/review` | メーカーの確認者 | 確認完了・修正依頼 | G `ECUREF#<id>` → T：版の項目を条件つきで更新＋ECU の項目＋（修正依頼なら）コメント＋監査ログ |
 | `GET /api/audit-logs` | 管理者 | 番号の大きい順に 100 件、`before_id` から続き | Q `AUDIT`、SK `< before_id`、降順、Limit 101 |
 | `GET /api/companies` | 管理者 | 会社の一覧 | Q GSI1 `COMPANIES`（会社は数件） |
