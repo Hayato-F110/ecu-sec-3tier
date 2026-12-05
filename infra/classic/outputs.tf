@@ -27,3 +27,20 @@ output "admin_shell_security_group_id" {
 output "vpc_id" {
   value = aws_vpc.main.id
 }
+
+# ---- SC3-19 ----
+
+output "alb_dns_name" {
+  description = "ALB の名前。オーナーの PC から http://<この名前>/api/health を開く"
+  value       = aws_lb.main.dns_name
+}
+
+output "app_instance_id" {
+  description = "API の EC2。Session Manager で入るときに使う（aws ssm start-session --target <この値>）"
+  value       = aws_instance.app.id
+}
+
+output "jwt_secret_parameter" {
+  description = "JWT の鍵を置いた SSM のパラメータの名前"
+  value       = aws_ssm_parameter.jwt_secret.name
+}

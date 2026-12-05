@@ -211,11 +211,77 @@
         }
       ]
     },
+    "infra": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 10,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node",
+          "with": {
+            "node-version": "26",
+            "package-manager-cache": false
+          }
+        },
+        {
+          "uses": "hashicorp/setup-terraform",
+          "with": {
+            "terraform_version": "1.17.3",
+            "terraform_wrapper": false
+          }
+        },
+        {
+          "name": "記録（コミットと版）",
+          "run": "mkdir -p test-results\nhead=$(git rev-parse HEAD)\ntree=$(git rev-parse HEAD:infra)\ntf=$(terraform version | head -n 1)\nnode=$(node --version)\n{\n  echo \"- PR の先頭 $HEAD_SHA、検査した版 $head\"\n  echo \"- infra $tree、$tf、Node $node\"\n} | tee test-results/env.txt >> \"$GITHUB_STEP_SUMMARY\"\n"
+        },
+        {
+          "name": "部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）",
+          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly"
+        },
+        {
+          "name": "書き方と設定の検査",
+          "if": "${{ !cancelled() }}",
+          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\n"
+        },
+        {
+          "name": "Terraform のテスト（偽のプロバイダ。AWS につながない）",
+          "if": "${{ !cancelled() }}",
+          "run": "terraform -chdir=infra/classic test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform.xml\" > test-results/terraform.txt 2>&1"
+        },
+        {
+          "name": "書いてはいけない書き方の検査",
+          "if": "${{ !cancelled() }}",
+          "run": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/infra.xml tests/infra/ > test-results/infra.txt 2>&1"
+        },
+        {
+          "name": "結果のまとめ",
+          "id": "report",
+          "if": "always()",
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=26 --min-tests infra.xml=76"
+        },
+        {
+          "uses": "actions/upload-artifact",
+          "if": "always() && steps.report.outputs.scanned == 'true'",
+          "with": {
+            "name": "results-infra",
+            "path": "test-results/",
+            "if-no-files-found": "error",
+            "retention-days": 90
+          }
+        }
+      ]
+    },
     "ci-ok": {
       "needs": [
         "hooks",
         "api",
-        "web"
+        "web",
+        "infra"
       ],
       "if": "always()",
       "runs-on": "ubuntu-24.04",
@@ -226,7 +292,7 @@
           "env": {
             "RESULTS": "${{ toJSON(needs) }}"
           },
-          "run": "echo \"$RESULTS\" | jq -e 'length == 3 and all(.[]; .result == \"success\")'"
+          "run": "echo \"$RESULTS\" | jq -e 'length == 4 and all(.[]; .result == \"success\")'"
         }
       ]
     }

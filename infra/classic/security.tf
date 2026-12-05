@@ -9,7 +9,7 @@ resource "aws_security_group" "db" {
   vpc_id      = aws_vpc.main.id
 }
 
-# API のコンテナを動かす EC2 に付ける SG（Day 13 で使う。今日は RDS への出口だけ）
+# API のコンテナを動かす EC2 に付ける SG
 resource "aws_security_group" "app" {
   name        = "ecu-sec-classic-app"
   description = "API on EC2 (Day 13)"
@@ -41,7 +41,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_admin_shell" {
   to_port                      = 5432
 }
 
-# app の出口：RDS の 5432 番だけ（Day 13 で、ほかに要る出口を足す）
+# app の出口：RDS の 5432 番
 resource "aws_vpc_security_group_egress_rule" "app_to_db" {
   security_group_id            = aws_security_group.app.id
   referenced_security_group_id = aws_security_group.db.id
@@ -57,4 +57,51 @@ resource "aws_vpc_security_group_egress_rule" "admin_shell_to_db" {
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432
+}
+
+# ---- ALB と EC2（SC3-19） ----
+# 規則を足すときは tests/infra/guardrails.test.mjs の ALLOWED_RULES（規則の表）も直す
+
+# ALB に付ける SG
+resource "aws_security_group" "alb" {
+  name        = "ecu-sec-classic-alb"
+  description = "ALB: accept HTTP only from the owner PC"
+  vpc_id      = aws_vpc.main.id
+}
+
+# ALB の受け付け：80 番を、オーナーの PC の IP（/32）からだけ（D3）
+resource "aws_vpc_security_group_ingress_rule" "alb_from_owner" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = var.allowed_cidr
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+}
+
+# ALB の出口：API のコンテナ（app の SG）の 8000 番だけ
+resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
+  security_group_id            = aws_security_group.alb.id
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+}
+
+# app の受け付け：8000 番を ALB からだけ（外から EC2 に直接は届かない。22 番は開けない）
+resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+}
+
+# app の出口：443 番（Session Manager・Docker の部品・GitHub・PyPI・RDS の証明書。D1）。
+# 相手の IP の範囲が決まらないので 0.0.0.0/0。残るリスク：乗っ取られた EC2 が 443 番で外に出せる
+resource "aws_vpc_security_group_egress_rule" "app_https" {
+  security_group_id = aws_security_group.app.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
 }
