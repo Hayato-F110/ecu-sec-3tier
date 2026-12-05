@@ -51,20 +51,47 @@ export const findPathReason = (pathLike, cwd, root) => {
 const COPY_VERBS = new Set(["cp", "copy-item", "copy", "cpi", "xcopy", "rsync", "scp"]);
 const ARCHIVE_VERBS = new Set(["tar", "zip", "7z", "compress-archive"]);
 
-// 写す元を指す引数の名前（PowerShell）と、写す先を指す引数の名前
-const SOURCE_FLAGS = new Set(["-path", "-literalpath", "-lp", "-c"]);
-const DEST_FLAGS = new Set(["-destination", "-dest", "-destinationpath", "-t", "--target-directory"]);
+// PowerShell の引数は、ほかと区別できる長さまで省略できる（-Destin・-LiteralP）。
+// 省略の最短は、同じ頭の引数（-Debug・-PassThru・-Force）と区別できる長さにする
+const PS_VERBS = new Set(["copy-item", "copy", "cpi", "compress-archive"]);
+const psMatches = (name, full, min) => name.length >= min && full.startsWith(name);
+const isPsSource = (name) =>
+  psMatches(name, "-path", 4) || psMatches(name, "-literalpath", 3) || name === "-lp" || name === "-pspath";
+const isPsDest = (name) => psMatches(name, "-destinationpath", 4);
+const isPsValue = (name) =>
+  ["-include", "-exclude", "-filter", "-credential", "-fromsession", "-tosession"].some((f) =>
+    psMatches(name, f, 4),
+  );
+// 写す先を指す引数の名前（PowerShell 以外）
+const DEST_FLAGS = new Set(["-t", "--target-directory"]);
 // 値を取るが、写す元でも写す先でもない引数
 // （cp -f・-s・-x は値を取らないので入れない。入れると次の引数を読み飛ばし、写す元を見逃す）
-const VALUE_FLAGS = new Set(["-include", "-exclude", "-filter", "--suffix"]);
+const VALUE_FLAGS = new Set(["--suffix"]);
+// robocopy で、次の「/」の引数まで値が続く、除く名前の引数
+const ROBOCOPY_LIST_FLAGS = new Set(["/xf", "/xd"]);
 
 const stripQuotes = (token) => token.replace(/^["'`]+|["'`]+$/g, "");
 
+// 写す元に infra が入る親のフォルダ（リポジトリの根、.claude、作業場所の置き場・作業場所）か
+// レビュー1回目：`cp -r . tmp/x`・`tar -czf x.tgz .`・`cp -r .claude/worktrees/SC3-19 tmp/x` が通った
+const containsInfra = (absolute, root) => {
+  const rel = toSlash(path.relative(root, absolute)).toLowerCase();
+  if (rel === "" || rel === ".claude" || /^\.claude\/worktrees(\/[^/]+)?$/.test(rel)) return true;
+  // 根より上（作業場所から見た元のリポジトリ、..）
+  return rel.split("/").every((s) => s === "..");
+};
+
 // infra の下の、まとめて写すと危ない元か
-const riskySource = (arg, cwd) => {
+const riskySource = (arg, cwd, root) => {
   const expanded = toSlash(arg).replace(/^~(?=\/|$)/, toSlash(homedir()));
-  const segments = toSlash(path.resolve(cwd, expanded)).toLowerCase().split("/");
-  const at = segments.indexOf("infra");
+  const absolute = path.resolve(cwd, expanded);
+  const base0 = toSlash(absolute).split("/").at(-1) ?? "";
+  // ワイルドカードで名前を選んでいない（* など）なら、そのフォルダを写すのと同じ
+  const globParent = /[*?[]/.test(base0) && !/\.[a-z0-9_-]+$/i.test(base0) ? path.dirname(absolute) : null;
+  if (containsInfra(absolute, root) || (globParent !== null && containsInfra(globParent, root))) return true;
+  const segments = toSlash(absolute).toLowerCase().split("/");
+  // tests/infra は Hook のテストなどの置き場で、状態ファイルはない（レビュー1回目）
+  const at = segments.findIndex((s, k) => s === "infra" && segments[k - 1] !== "tests");
   if (at === -1) return false;
   const below = segments.slice(at + 1);
   if (below.some((s) => s === ".terraform" || s.startsWith("terraform.tfstate"))) return true;
@@ -82,29 +109,46 @@ const isFlag = (token, verb) =>
 const copySources = (tokens) => {
   let i = 0;
   while (i < tokens.length && (/^\w+=/.test(tokens[i]) || tokens[i] === "sudo")) i++;
-  const verb = (tokens[i] ?? "").replace(/^.*\//, "").replace(/\.exe$/, "").toLowerCase();
+  // C:\Windows\System32\robocopy.exe のように Windows のパスで書いたコマンド名も読む（レビュー1回目）
+  const verb = toSlash(tokens[i] ?? "").replace(/^.*\//, "").replace(/\.exe$/i, "").toLowerCase();
   const isCopy = COPY_VERBS.has(verb);
+  const isPs = PS_VERBS.has(verb);
   if (!isCopy && !ARCHIVE_VERBS.has(verb) && verb !== "robocopy") return [];
+  // tar の展開（-x・--extract）では、-C は戻す先になる
+  const tarExtract = verb === "tar" && tokens.some((t) => /^-[a-zA-Z]*x/.test(t) || t === "--extract");
 
   const sources = [];
   const positional = [];
   let destByFlag = false;
+  let robocopyList = false;
   for (let j = i + 1; j < tokens.length; j++) {
     const token = tokens[j];
     if (!isFlag(token, verb)) {
-      positional.push(token);
+      // robocopy /XF a b /XD c：除く名前は、写す元の選び方ではない（レビュー1回目）
+      if (!robocopyList) positional.push(token);
       continue;
     }
-    const [name, inline] = token.toLowerCase().split("=");
-    if (DEST_FLAGS.has(name)) {
+    robocopyList = verb === "robocopy" && ROBOCOPY_LIST_FLAGS.has(token.toLowerCase());
+    // -Path:infra（PowerShell のコロン）・--target-directory=x（等号）（レビュー1回目）
+    const sep = isPs ? /[=:]/ : /=/;
+    const at = token.search(sep);
+    const name = (at === -1 ? token : token.slice(0, at)).toLowerCase();
+    const inline = at === -1 ? undefined : token.slice(at + 1);
+    const takeValue = () => (inline !== undefined ? inline : tokens[++j]);
+    if (isPs ? isPsDest(name) : DEST_FLAGS.has(name) || (verb === "cp" && /^-[a-z]*t[a-z]*$/.test(token))) {
+      // cp -rt 先 元：t を含む短い引数のまとまりも、次の引数が写す先（レビュー1回目）
       destByFlag = true;
-      if (inline === undefined) j++;
-    } else if (SOURCE_FLAGS.has(name)) {
-      if (inline === undefined && j + 1 < tokens.length) sources.push(tokens[++j]);
-      else if (inline !== undefined) sources.push(inline);
-    } else if (VALUE_FLAGS.has(name) || (verb === "tar" && /^-[a-z]*f$/.test(name))) {
+      takeValue();
+    } else if (isPs && isPsSource(name)) {
+      const value = takeValue();
+      if (value !== undefined) sources.push(value);
+    } else if (verb === "tar" && token === "-C") {
+      // tar -C 元のフォルダ：固めるときは、そのフォルダの中を写す元とみなす
+      const value = takeValue();
+      if (value !== undefined && !tarExtract) sources.push(value);
+    } else if ((isPs && isPsValue(name)) || VALUE_FLAGS.has(name) || (verb === "tar" && /^-[a-z]*f$/.test(name))) {
       // tar -czf の f は、次の引数が固めたファイルの名前
-      if (inline === undefined) j++;
+      takeValue();
     }
   }
 
@@ -120,11 +164,12 @@ const copySources = (tokens) => {
   return [...sources, ...positional];
 };
 
-export const findCopyReason = (command, cwd) => {
+export const findCopyReason = (command, cwd, root = cwd) => {
   for (const part of String(command).split(/&&|\|\||[;|&\n]/)) {
     const tokens = part.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
-    for (const source of copySources(tokens)) {
-      if (riskySource(source, cwd))
+    // PowerShell の「a,b」は2つの元（レビュー1回目）
+    for (const source of copySources(tokens).flatMap((s) => s.split(","))) {
+      if (source !== "" && riskySource(source, cwd, root))
         return `infra の下のフォルダ・.terraform・* をまとめて写す・固める（terraform.tfstate が一緒に写る。対象：${source}）。写すなら、ファイルを名前か拡張子（*.tf）で選んでください`;
     }
   }
@@ -189,7 +234,7 @@ const main = async () => {
   }
 
   if (toolName === "Bash" || toolName === "PowerShell") {
-    const reason = findCopyReason(toolInput.command ?? "", cwd);
+    const reason = findCopyReason(toolInput.command ?? "", cwd, root);
     if (reason !== null) {
       console.error(`ブロックしました：${reason}`);
       process.exit(BLOCK);

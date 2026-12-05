@@ -96,6 +96,38 @@ describe("protect-secrets", () => {
       assert.notEqual(findCopyReason(c, ROOT), null, c);
     }
   });
+  // SC3-72 のレビュー1回目：親のフォルダごと写す、引数の書き方を変える、でのすり抜け
+  test("infra を含む親のフォルダや、書き方を変えた写すコマンドも止める（SC3-72 レビュー1回目）", () => {
+    for (const c of [
+      "tar -czf tmp/repo.tgz .",
+      "cp -r . tmp/x",
+      "cd backend && cp -r .. ../tmp/x",
+      "Compress-Archive -Path * -DestinationPath tmp/x.zip",
+      "cp -r .claude/worktrees/SC3-19 tmp/x",
+      "cp -r .claude/worktrees/* tmp/x",
+      "robocopy infra\\classic tmp\\x /E /XF README.md",
+      "robocopy infra\\classic tmp\\x /E /XD .git",
+      "cp -rt tmp/x infra",
+      "Copy-Item backend,infra tmp/x -Recurse",
+      "Copy-Item -Path:infra -Destination:tmp/x -Recurse",
+      "Copy-Item -Destin tmp/x infra",
+      "Copy-Item -LiteralP infra -Destination tmp/x -Recurse",
+      "C:\\Windows\\System32\\robocopy.exe infra tmp\\x /E",
+      "tar -czf tmp/x.tgz -C infra .",
+    ]) {
+      assert.notEqual(findCopyReason(c, ROOT), null, c);
+    }
+    for (const c of [
+      "tar -xzf tmp/backup.tgz -C infra/classic",
+      "cp -r tests/infra tmp/x",
+      "cp infra/classic/main.tf .",
+      "Copy-Item -Path:infra/classic/main.tf -Destination:tmp/x",
+      "robocopy infra\\classic tmp\\x *.tf /XF README.md",
+      "scp -c aes128-ctr tmp/a.txt host:/tmp/",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
+  });
   test("Hook を動かすと、infra を丸ごと写すコマンドを止め、.tf を選んで写すコマンドは通す（SC3-72）", () => {
     const hook = fileURLToPath(new URL("../../.claude/hooks/protect-secrets.mjs", import.meta.url));
     const run = (tool, command) =>
