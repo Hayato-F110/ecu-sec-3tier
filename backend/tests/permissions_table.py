@@ -433,4 +433,9 @@ ROUTES: tuple[Route, ...] = (
 )
 
 # だれでも呼べる API（権限の表の対象外。test_api_auth.py で確かめる）
-PUBLIC = {("POST", "/api/auth/login")}
+PUBLIC = {
+    ("POST", "/api/auth/login"),
+    # ALB の死活確認の先。会社のデータを返さないので、他社 404 の対象外
+    # （SC3-19。tests/test_health.py）
+    ("GET", "/api/health"),
+}
