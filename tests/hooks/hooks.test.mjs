@@ -3,7 +3,17 @@
 // nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -124,6 +134,43 @@ describe("protect-secrets", () => {
       "Copy-Item -Path:infra/classic/main.tf -Destination:tmp/x",
       "robocopy infra\\classic tmp\\x *.tf /XF README.md",
       "scp -c aes128-ctr tmp/a.txt host:/tmp/",
+    ]) {
+      assert.equal(findCopyReason(c, ROOT), null, c);
+    }
+  });
+  // SC3-72 のレビュー2回目：パイプで渡す、前置きのコマンド、find -exec、隣の作業場所
+  test("パイプ・前置き・find -exec・infra を含むフォルダで写すコマンドも止める（SC3-72 レビュー2回目）", () => {
+    const sibling = mkdtempSync(path.join(os.tmpdir(), "sc3-72-"));
+    mkdirSync(path.join(sibling, "infra", "classic"), { recursive: true });
+    try {
+      for (const c of [
+        "Get-ChildItem infra -Recurse | Copy-Item -Destination tmp/x",
+        "Get-ChildItem infra/classic | Compress-Archive -DestinationPath tmp/x.zip",
+        "gci -Path infra -Recurse | cpi -Destination tmp/x",
+        "ls infra/classic | xargs -I{} cp -r infra/classic/{} tmp/x",
+        "find infra -type f -exec cp {} tmp/x \\;",
+        "find infra -type f | xargs cp -t tmp/x",
+        "env cp -r infra tmp/x",
+        "command cp -r infra tmp/x",
+        "nohup cp -r infra tmp/x",
+        "time cp -r infra tmp/x",
+        `cp -r ${sibling} tmp/x`,
+        "cp -r infra tmp/x 2>&1",
+      ]) {
+        assert.notEqual(findCopyReason(c, ROOT), null, c);
+      }
+    } finally {
+      rmSync(sibling, { recursive: true, force: true });
+    }
+    for (const c of [
+      "cp tmp/a.tf infra/classic/ 2>/dev/null",
+      "cp tmp/a.tf infra/classic/ > tmp/log.txt",
+      "Get-ChildItem infra/classic | Select-Object Name",
+      "Get-ChildItem infra/classic/*.tf | Copy-Item -Destination tmp/x",
+      "Get-ChildItem infra/classic -Filter *.tf | Copy-Item -Destination tmp/x",
+      "find infra -name '*.tf' -exec cp {} tmp/x \\;",
+      "find infra -type f | wc -l",
+      "env FOO=1 node --test tests/hooks/",
     ]) {
       assert.equal(findCopyReason(c, ROOT), null, c);
     }

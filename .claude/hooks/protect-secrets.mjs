@@ -4,6 +4,7 @@
 // 文字列での判定は完全ではない（変数で組み立てたパスは見抜けない）。permissions の deny と併用する。
 // kids-play（2026年10月）・nori-adventure（2026年11月）の Hook をもとにしている。
 // このプロジェクトで足したもの：Terraform の状態ファイル（*.tfstate）と変数のファイル（*.tfvars）。
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -45,7 +46,10 @@ export const findPathReason = (pathLike, cwd, root) => {
 // tfstate の名前がコマンドに出ないので、上の findPathReason では止まらない。
 // 写す元が infra の下で、フォルダ・* だけのワイルドカード・.terraform の中なら止める。
 // 名前・拡張子で選んで写す（main.tf、*.tf）のは通す。
-// 限界：変数で組み立てたパス、cd で infra に入ってから「.」を写す、などは見抜けない。
+// 一覧を出すコマンド（ls・find・Get-ChildItem）で infra のフォルダを選び、パイプや find -exec で
+// 写すコマンドに渡すのも止める（レビュー2回目）。
+// 限界：変数で組み立てたパス、cd で infra に入ってから相対のパスで写す（`cd infra && cp -r classic …`）、
+// 空白を含むパスを引用符でくくったもの（空白で分けて読む）などは見抜けない（レビュー2回目で直さないとした）。
 
 // 写すコマンド（最後の引数が写す先）と、固めるコマンド（引数はどれも写す元になりうる）
 const COPY_VERBS = new Set(["cp", "copy-item", "copy", "cpi", "xcopy", "rsync", "scp"]);
@@ -78,7 +82,9 @@ const containsInfra = (absolute, root) => {
   const rel = toSlash(path.relative(root, absolute)).toLowerCase();
   if (rel === "" || rel === ".claude" || /^\.claude\/worktrees(\/[^/]+)?$/.test(rel)) return true;
   // 根より上（作業場所から見た元のリポジトリ、..）
-  return rel.split("/").every((s) => s === "..");
+  if (rel.split("/").every((s) => s === "..")) return true;
+  // 隣の作業場所（../SC3-19）など、すぐ下に infra があるフォルダ（レビュー2回目）
+  return existsSync(path.join(absolute, "infra"));
 };
 
 // infra の下の、まとめて写すと危ない元か
@@ -105,12 +111,74 @@ const riskySource = (arg, cwd, root) => {
 const isFlag = (token, verb) =>
   token.startsWith("-") || ((verb === "xcopy" || verb === "robocopy") && /^\/[a-z]+(:\S*)?$/i.test(token));
 
+// C:\Windows\System32\robocopy.exe のように Windows のパスで書いたコマンド名も読む（レビュー1回目）
+const baseName = (token) =>
+  toSlash(token ?? "").replace(/^.*\//, "").replace(/\.exe$/i, "").toLowerCase();
+// 前に付けてもコマンドの中身が変わらない語（env cp …・nohup cp … など。レビュー2回目）
+const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "nohup", "time", "exec"]);
+
+// 前置き・VAR=値・前置きの引数を飛ばして、コマンド名の位置を返す
+const verbIndex = (tokens) => {
+  let i = 0;
+  let afterWrapper = false;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (/^\w+=/.test(t) || WRAPPERS.has(baseName(t)) || (afterWrapper && t.startsWith("-"))) {
+      afterWrapper = afterWrapper || WRAPPERS.has(baseName(t));
+      i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+};
+
+const ALL_COPY_VERBS = new Set([...COPY_VERBS, ...ARCHIVE_VERBS, "robocopy"]);
+const LIST_VERBS = new Set(["ls", "dir", "find", "get-childitem", "gci", "get-item", "gi"]);
+// 名前を拡張子で選んでいるか（*.tf・main.tf。状態ファイルの拡張子は選んだことにしない）
+const selectsByExt = (pattern) => {
+  const ext = /\.([a-z0-9_-]+)$/i.exec(stripQuotes(pattern))?.[1]?.toLowerCase();
+  return ext !== undefined && !ext.startsWith("tfstate") && ext !== "backup";
+};
+
+// 一覧を出すコマンドで、infra のフォルダをまとめて選んでいれば、その元を返す（レビュー2回目）
+const listedRiskySource = (tokens, cwd, root) => {
+  const i = verbIndex(tokens);
+  const verb = baseName(tokens[i]);
+  if (!LIST_VERBS.has(verb)) return null;
+  const paths = [];
+  let findPaths = verb === "find";
+  for (let j = i + 1; j < tokens.length; j++) {
+    const t = tokens[j];
+    const name = t.toLowerCase().split(/[=:]/)[0];
+    if (verb === "find" && (t === "-exec" || t === "-execdir")) break;
+    if (t.startsWith("-")) findPaths = false;
+    if (["-name", "-iname", "-include"].includes(name) || psMatches(name, "-filter", 4)) {
+      if (selectsByExt(tokens[j + 1] ?? "")) return null;
+      j++;
+    } else if (psMatches(name, "-path", 4) || psMatches(name, "-literalpath", 3)) {
+      paths.push(tokens[++j] ?? "");
+    } else if (["-type", "-maxdepth", "-mindepth", "-depth", "-exclude"].includes(name)) {
+      j++;
+    } else if (!t.startsWith("-") && (verb !== "find" || findPaths)) {
+      // find の探す場所は、コマンド名のすぐ後に並ぶ
+      paths.push(t);
+    }
+  }
+  if (paths.length === 0) paths.push(".");
+  return paths.find((p) => p !== "" && riskySource(p, cwd, root)) ?? null;
+};
+
+// find … -exec cp {} … ;：-exec のあとのコマンドが写すコマンドか
+const execCopies = (tokens) => {
+  const at = tokens.findIndex((t) => t === "-exec" || t === "-execdir");
+  return at !== -1 && ALL_COPY_VERBS.has(baseName(tokens[at + 1]));
+};
+
 // 1つのコマンド（; や && で区切った1つ）から、写す元の引数を取り出す
 const copySources = (tokens) => {
-  let i = 0;
-  while (i < tokens.length && (/^\w+=/.test(tokens[i]) || tokens[i] === "sudo")) i++;
-  // C:\Windows\System32\robocopy.exe のように Windows のパスで書いたコマンド名も読む（レビュー1回目）
-  const verb = toSlash(tokens[i] ?? "").replace(/^.*\//, "").replace(/\.exe$/i, "").toLowerCase();
+  const i = verbIndex(tokens);
+  const verb = baseName(tokens[i]);
   const isCopy = COPY_VERBS.has(verb);
   const isPs = PS_VERBS.has(verb);
   if (!isCopy && !ARCHIVE_VERBS.has(verb) && verb !== "robocopy") return [];
@@ -164,13 +232,26 @@ const copySources = (tokens) => {
   return [...sources, ...positional];
 };
 
+const copyMessage = (source) =>
+  `infra の下のフォルダ・.terraform・* をまとめて写す・固める（terraform.tfstate が一緒に写る。対象：${source}）。写すなら、ファイルを名前か拡張子（*.tf）で選んでください`;
+
+// 2>/dev/null・2>&1・> log.txt（行き先の指定）は引数ではない。2>&1 の & で区切らないよう、先に除く（レビュー2回目）
+const REDIRECT = /(^|\s)\d*(?:>>?|<)(?:&\d+|\s*[^\s|;&]+)/g;
+const toTokens = (segment) => segment.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
+
 export const findCopyReason = (command, cwd, root = cwd) => {
-  for (const part of String(command).split(/&&|\|\||[;|&\n]/)) {
-    const tokens = part.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
-    // PowerShell の「a,b」は2つの元（レビュー1回目）
-    for (const source of copySources(tokens).flatMap((s) => s.split(","))) {
-      if (source !== "" && riskySource(source, cwd, root))
-        return `infra の下のフォルダ・.terraform・* をまとめて写す・固める（terraform.tfstate が一緒に写る。対象：${source}）。写すなら、ファイルを名前か拡張子（*.tf）で選んでください`;
+  const text = String(command).replace(REDIRECT, " ");
+  for (const part of text.split(/&&|\|\||[;&\n]/)) {
+    const pipeline = part.split("|").map(toTokens);
+    for (const [k, tokens] of pipeline.entries()) {
+      // PowerShell の「a,b」は2つの元（レビュー1回目）
+      for (const source of copySources(tokens).flatMap((s) => s.split(","))) {
+        if (source !== "" && riskySource(source, cwd, root)) return copyMessage(source);
+      }
+      // ls・find・Get-ChildItem で infra をまとめて選び、find -exec やパイプの後ろで写す（レビュー2回目）
+      const listed = listedRiskySource(tokens, cwd, root);
+      const copiesLater = pipeline.slice(k + 1).some((later) => later.some((t) => ALL_COPY_VERBS.has(baseName(t))));
+      if (listed !== null && (execCopies(tokens) || copiesLater)) return copyMessage(listed);
     }
   }
   return null;
