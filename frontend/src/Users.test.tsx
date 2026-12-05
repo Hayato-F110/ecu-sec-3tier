@@ -68,6 +68,40 @@ afterEach(() => {
 });
 
 describe("ユーザー管理の一覧", () => {
+  // SC3-17 画面 C3：一覧・選択肢に出るどの文字も、HTML・プログラムとして動かない
+  it("XSS：会社の名前・メールアドレスに差し込まれた HTML は文字のまま出て動かない", async () => {
+    const attack = (label: string) =>
+      `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;
+    const odd: UserRow = like(sys.users[1]!, {
+      id: 901,
+      company_name: attack("company"),
+      email: `${attack("email")}@example.com`,
+    });
+    stubApi(
+      [
+        {
+          users: [...sys.users, odd],
+          companies: [
+            ...sys.companies,
+            { id: 999, name: attack("choice"), type: "supplier" },
+          ],
+        },
+      ],
+      () => json({}),
+    );
+    const { container } = render(<Users token="t" />);
+    expect(
+      (await screen.findAllByText(attack("company"), { exact: false })).length,
+    ).toBeGreaterThan(0);
+    for (const label of ["email", "choice"]) {
+      expect(
+        screen.getAllByText(attack(label), { exact: false }).length,
+      ).toBeGreaterThan(0);
+    }
+    expect((window as { __hacked?: unknown }).__hacked).toBeUndefined();
+    expect(container.querySelector("script, img")).toBeNull();
+  });
+
   it("メールアドレス・会社・役割・有効/無効が出る", async () => {
     const off: UserRow = like(other, {
       id: 900,

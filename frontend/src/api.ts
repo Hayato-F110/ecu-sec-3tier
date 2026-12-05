@@ -253,8 +253,48 @@ export const login = async (
 export const listEcus = (token: string) =>
   request<EcuSummary[]>(token, "/api/ecus");
 
-export const getMatrix = (token: string) =>
-  request<MatrixView>(token, "/api/matrix");
+/** 一括確認マトリクスの条件（SC3-17）。空・省略は「すべて」。どの行が当たるかは API が決める */
+export type MatrixFilters = {
+  supplierId?: string;
+  reviewStatus?: "" | ReviewStatus;
+  itemStatus?: "" | EntryStatus;
+};
+
+/** 条件を問い合わせの文字にする（空の条件は送らない）。条件がなければ "" */
+const matrixQuery = (filters: MatrixFilters) => {
+  const params = new URLSearchParams();
+  if (filters.supplierId) params.set("supplier_id", filters.supplierId);
+  if (filters.reviewStatus) params.set("review_status", filters.reviewStatus);
+  if (filters.itemStatus) params.set("item_status", filters.itemStatus);
+  const query = params.toString();
+  return query === "" ? "" : `?${query}`;
+};
+
+export const getMatrix = (token: string, filters: MatrixFilters = {}) =>
+  request<MatrixView>(token, `/api/matrix${matrixQuery(filters)}`);
+
+/** 今の条件の CSV を読み、ブラウザに保存させる。失敗なら ApiError（表示は画面が決める） */
+export const downloadMatrixCsv = async (
+  token: string,
+  filters: MatrixFilters = {},
+): Promise<void> => {
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  const response = await fetch(`/api/matrix.csv${matrixQuery(filters)}`, {
+    headers,
+  });
+  if (response.status === 401) onUnauthorized?.(token);
+  // 失敗の本文は JSON なので、いつもの読み方で ApiError にする
+  if (!response.ok) await readResponse<never>(response);
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "matrix.csv";
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
 
 export const getAssessment = (token: string, ecuId: number) =>
   request<AssessmentView>(token, `/api/ecus/${ecuId}/assessment`);

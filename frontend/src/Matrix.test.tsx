@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -83,6 +89,36 @@ const stubFetch = (status: number, body: unknown) => {
   return fetchMock;
 };
 
+/** 偽の API：問い合わせの条件で SAMPLE を絞って返す（決めた意味 Q・R。画面の確かめ用） */
+const serveMatrix = async (input: RequestInfo | URL): Promise<Response> => {
+  const url = new URL(String(input), "http://localhost");
+  const supplier = url.searchParams.get("supplier_id");
+  const review = url.searchParams.get("review_status");
+  const item = url.searchParams.get("item_status");
+  const rows = SAMPLE.rows.filter(
+    (r) =>
+      (supplier === null || String(r.supplier_id) === supplier) &&
+      (review === null || r.review_status === review) &&
+      (item === null || r.cells.some((c) => c.status === item)),
+  );
+  return new Response(JSON.stringify({ ...SAMPLE, rows }), { status: 200 });
+};
+
+const stubMatrixServer = () => {
+  const fetchMock = vi.fn<typeof fetch>(serveMatrix);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+};
+
+/** 最後に読んだ /api/matrix の問い合わせの文字（? のあと） */
+const lastQuery = (fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) => {
+  const calls = fetchMock.mock.calls.filter(([u]) =>
+    String(u).startsWith("/api/matrix"),
+  );
+  const url = String(calls.at(-1)![0]);
+  return url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+};
+
 const renderMatrix = () =>
   render(
     <MemoryRouter>
@@ -135,43 +171,150 @@ describe("一括確認マトリクス", () => {
     expect(within(tr).getByText("承認済みの版なし")).toBeTruthy();
   });
 
-  it("#14 サプライヤ・確認状況で絞り込み、組み合わせ、「すべて」に戻し、当たらなければ「該当なし」", async () => {
-    stubFetch(200, SAMPLE);
+  // SC3-17 画面 C1：絞り込みは API に条件を渡して読み直す（決めたこと Q）。画面では絞らない
+  it("画面 C1 条件を変えると、その条件で API を読み直し、応答の行をそのまま出す", async () => {
+    const fetchMock = stubMatrixServer();
     renderMatrix();
     await screen.findByRole("table");
     expect(partNos()).toEqual(["DMY-A001", "DMY-A002", "DMY-B001", "DMY-B004"]);
+    expect(lastQuery(fetchMock)).toBe("");
 
     const supplier = screen.getByLabelText("サプライヤ");
     const review = screen.getByLabelText("確認状況");
-    // 選択肢のサプライヤは、応答の行から作る（重ならない）
+    const item = screen.getByLabelText("状態");
+    expect(
+      within(item)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["すべて", "対応済み", "対応中", "未対応", "対象外"]);
+
+    fireEvent.change(supplier, { target: { value: "200" } });
+    await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
+    expect(lastQuery(fetchMock)).toBe("supplier_id=200");
+    // 絞ったあとも、選択肢のサプライヤは減らない（ほかの会社に切り替えられる）
     expect(
       within(supplier)
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["すべて", "架空電装 A 社", "架空電装 B 社"]);
 
-    fireEvent.change(supplier, { target: { value: "200" } });
-    expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]);
-
-    // 確認状況で絞ると、承認済みの版なしの行は出ない
     fireEvent.change(supplier, { target: { value: "" } });
     fireEvent.change(review, { target: { value: "unreviewed" } });
-    expect(partNos()).toEqual(["DMY-A001"]);
+    await waitFor(() => expect(partNos()).toEqual(["DMY-A001"]));
+    expect(lastQuery(fetchMock)).toBe("review_status=unreviewed");
+
+    fireEvent.change(review, { target: { value: "" } });
+    fireEvent.change(item, { target: { value: "not_done" } });
+    await waitFor(() => expect(partNos()).toEqual(["DMY-A002"]));
+    expect(lastQuery(fetchMock)).toBe("item_status=not_done");
 
     // 組み合わせ
+    fireEvent.change(item, { target: { value: "" } });
     fireEvent.change(supplier, { target: { value: "200" } });
     fireEvent.change(review, { target: { value: "change_requested" } });
-    expect(partNos()).toEqual(["DMY-B001"]);
+    await waitFor(() => expect(partNos()).toEqual(["DMY-B001"]));
+    expect(lastQuery(fetchMock)).toBe(
+      "supplier_id=200&review_status=change_requested",
+    );
 
     // 当たらない
     fireEvent.change(review, { target: { value: "confirmed" } });
-    expect(screen.getByText("該当なし")).toBeTruthy();
+    expect(await screen.findByText("該当なし")).toBeTruthy();
 
     // 「すべて」に戻す
     fireEvent.change(supplier, { target: { value: "" } });
     fireEvent.change(review, { target: { value: "" } });
+    await waitFor(() =>
+      expect(partNos()).toEqual([
+        "DMY-A001",
+        "DMY-A002",
+        "DMY-B001",
+        "DMY-B004",
+      ]),
+    );
+    expect(lastQuery(fetchMock)).toBe("");
+  });
+
+  it("画面 C1 画面は受け取った行で絞らない（API が返した行は全部出す）", async () => {
+    // API が条件に合わない行を返しても、画面は出す（決まりは API の1か所に持つ）
+    const fetchMock = stubFetch(200, SAMPLE);
+    renderMatrix();
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByLabelText("サプライヤ"), {
+      target: { value: "200" },
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(partNos()).toEqual(["DMY-A001", "DMY-A002", "DMY-B001", "DMY-B004"]);
   });
+
+  // SC3-17 画面 C2：CSV のボタン
+  it("画面 C2 CSV のボタンは今の条件で matrix.csv を読み、保存させる。送っている間は押せない", async () => {
+    const fetchMock = stubMatrixServer();
+    let release: (r: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(serveMatrix); // 最初の表
+    renderMatrix();
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByLabelText("サプライヤ"), {
+      target: { value: "200" },
+    });
+    await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
+
+    const created = vi.fn(() => "blob:matrix");
+    const revoked = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: created,
+        revokeObjectURL: revoked,
+      }),
+    );
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (release = resolve)),
+    );
+    const button = screen.getByRole("button", { name: "CSV を出力" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveProperty("disabled", true));
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(String(url)).toBe("/api/matrix.csv?supplier_id=200");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer 2");
+
+    release(new Response('﻿"会社"\r\n', { status: 200 }));
+    await waitFor(() => expect(button).toHaveProperty("disabled", false));
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    const anchor = click.mock.contexts[0] as HTMLAnchorElement;
+    expect(anchor.download).toBe("matrix.csv");
+    expect(anchor.href).toBe("blob:matrix");
+    expect(revoked).toHaveBeenCalledWith("blob:matrix");
+  });
+
+  it.each([
+    [403, "この操作の権限がありません"],
+    [500, "API の呼び出しに失敗しました（500）"],
+  ])(
+    "画面 C2 CSV の出力が %i なら理由を出し、表は残す",
+    async (status, text) => {
+      const fetchMock = stubFetch(200, SAMPLE);
+      renderMatrix();
+      await screen.findByRole("table");
+      fetchMock.mockImplementationOnce(
+        async () => new Response(JSON.stringify({ detail: "x" }), { status }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "CSV を出力" }));
+      expect(await screen.findByRole("alert")).toHaveProperty(
+        "textContent",
+        text,
+      );
+      expect(screen.getByRole("table")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "CSV を出力" })).toHaveProperty(
+        "disabled",
+        false,
+      );
+    },
+  );
 
   it.each([
     [403, "この操作の権限がありません"],

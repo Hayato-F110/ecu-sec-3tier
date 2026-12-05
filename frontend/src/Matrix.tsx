@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import {
+  downloadMatrixCsv,
+  type EntryStatus,
   getMatrix,
   isHidden,
   type MatrixView,
@@ -12,8 +14,9 @@ import {
 import { ErrorMessage } from "./ErrorMessage";
 import { ReviewCell } from "./ReviewCell";
 
-/** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるかは API が決める。
- *  画面は受け取った行を、サプライヤ・確認状況で絞って並べるだけ */
+/** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるか・どの行が条件に
+ *  当たるかは API が決める（SC3-17。決まりを API の1か所に持つ）。画面は条件を送り、
+ *  受け取った行をそのまま並べるだけ */
 export const Matrix = ({
   token,
   role = "",
@@ -26,16 +29,30 @@ export const Matrix = ({
   const [error, setError] = useState<unknown>(null);
   const [supplier, setSupplier] = useState(""); // "" は「すべて」
   const [review, setReview] = useState<"" | ReviewStatus>("");
+  const [item, setItem] = useState<"" | EntryStatus>("");
   // 増えるたびに読み直す（確認のあと）
   const [reload, setReload] = useState(0);
+  // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）
+  const [suppliers, setSuppliers] = useState<[number, string][]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<unknown>(null);
 
   useEffect(() => {
-    let active = true; // ログインした人が変わったとき、前の応答で上書きしない
-    getMatrix(token).then(
+    let active = true; // ログインした人・条件が変わったとき、前の応答で上書きしない
+    getMatrix(token, {
+      supplierId: supplier,
+      reviewStatus: review,
+      itemStatus: item,
+    }).then(
       (result) => {
         if (!active) return;
         setView(result);
         setError(null);
+        setSuppliers((known) => {
+          const byId = new Map(known);
+          for (const r of result.rows) byId.set(r.supplier_id, r.supplier_name);
+          return byId.size === known.length ? known : [...byId];
+        });
       },
       (e: unknown) => {
         if (!active) return;
@@ -47,14 +64,20 @@ export const Matrix = ({
     return () => {
       active = false;
     };
-  }, [token, reload]);
+  }, [token, reload, supplier, review, item]);
 
-  // 選択肢のサプライヤは、応答の行から作る（重ねない）
-  const suppliers = useMemo(() => {
-    const byId = new Map<number, string>();
-    for (const r of view?.rows ?? []) byId.set(r.supplier_id, r.supplier_name);
-    return [...byId];
-  }, [view]);
+  // 今の条件の CSV。送っている間は押せない（重ねて送らない）。失敗しても表は残す
+  const exportCsv = () => {
+    setExporting(true);
+    setExportError(null);
+    downloadMatrixCsv(token, {
+      supplierId: supplier,
+      reviewStatus: review,
+      itemStatus: item,
+    })
+      .catch((e: unknown) => setExportError(e))
+      .finally(() => setExporting(false));
+  };
 
   // 失敗したときも読み直せるようにする（ブラウザの再読み込みはログアウトになるため）
   const retry = (
@@ -71,12 +94,7 @@ export const Matrix = ({
     );
   if (view === null) return <p>読み込み中…</p>;
 
-  // 確認状況で絞ると、承認済みの版がない行（確認状況が空）はどれにも当たらない
-  const rows = view.rows.filter(
-    (r) =>
-      (supplier === "" || String(r.supplier_id) === supplier) &&
-      (review === "" || r.review_status === review),
-  );
+  const rows = view.rows;
 
   return (
     <>
@@ -109,9 +127,27 @@ export const Matrix = ({
             ))}
           </select>
         </label>
+        <label>
+          状態
+          <select
+            value={item}
+            onChange={(e) => setItem(e.target.value as "" | EntryStatus)}
+          >
+            <option value="">すべて</option>
+            {Object.entries(STATUS_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         {retry}
+        <button type="button" onClick={exportCsv} disabled={exporting}>
+          CSV を出力
+        </button>
       </div>
       {error !== null && <ErrorMessage error={error} />}
+      {exportError !== null && <ErrorMessage error={exportError} />}
       {rows.length === 0 ? (
         <p>該当なし</p>
       ) : (
