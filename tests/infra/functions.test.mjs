@@ -58,12 +58,14 @@ describe("F1 オーナーの IP と完全に一致するときだけ通す（2�
 
 describe("F2 画面用の関数：画面の中の住所を /index.html に読み替える", () => {
   const web = load("web-viewer.js");
-  for (const uri of ["/", "/ecus/3", "/ecus/3/", "/matrix", "/matrix/ecus/12"]) {
+  // 画面のファイルは index.html と /assets/ の下だけ（frontend に public のフォルダはない）。
+  // 住所に「.」があっても画面の住所なら読み替える（レビュー2回目。S3 の 403 の XML が出ないように）
+  for (const uri of ["/", "/ecus/3", "/ecus/3/", "/matrix", "/matrix/ecus/12", "/ecus/v1.2", "/users/a.b", "/favicon.ico"]) {
     test(`${uri} は /index.html`, () => {
       assert.equal(web(event(OWNER, uri)).uri, "/index.html");
     });
   }
-  for (const uri of ["/index.html", "/assets/x.js", "/assets/x", "/assets/", "/favicon.ico"]) {
+  for (const uri of ["/index.html", "/assets/x.js", "/assets/x", "/assets/"]) {
     test(`${uri} はそのまま`, () => {
       assert.equal(web(event(OWNER, uri)).uri, uri);
     });

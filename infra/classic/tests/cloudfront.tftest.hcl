@@ -290,6 +290,20 @@ run "seed_password" {
   }
 }
 
+# T7b 画面のパスワードも、ほかの2つと同じく番号を上げれば作り直せる（レビュー2回目。番号が 1 の固定だと作り直せない）
+run "seed_password_version" {
+  command = apply
+
+  variables {
+    seed_password_version = 2
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.seed_password.value_wo_version == 2
+    error_message = "seed_password_version の値を、書き込みだけの値の番号に使う"
+  }
+}
+
 # T8 関数のコードは、テンプレートにオーナーの IP を埋めたものと同じ（F1・F2 で確かめたものを配る）
 run "functions_from_templates" {
   command = apply

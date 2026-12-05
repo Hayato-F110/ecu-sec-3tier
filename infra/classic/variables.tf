@@ -98,3 +98,11 @@ variable "jwt_secret_version" {
   type        = number
   default     = 1
 }
+
+# ---- SC3-20（S3・CloudFront） ----
+
+variable "seed_password_version" {
+  description = "画面のログインのパスワードを作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる。上げたら M1 の手順でパスワードを入れ直す）"
+  type        = number
+  default     = 1
+}

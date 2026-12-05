@@ -91,5 +91,5 @@ resource "aws_ssm_parameter" "seed_password" {
   type             = "SecureString"
   tier             = "Standard" # 標準（無料）
   value_wo         = ephemeral.random_password.seed_user.result
-  value_wo_version = 1
+  value_wo_version = var.seed_password_version
 }

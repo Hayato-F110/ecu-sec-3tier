@@ -233,7 +233,8 @@ export const problems = (files) => {
     // 例外は ALB への秘密のヘッダー（SC3-20 の D3）の1つだけ：CloudFront の custom_header と ALB の規則の
     // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
     // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
-    for (const m of text.matchAll(/resource\s+"random_password"\s+"(\w+)"/g)) {
+    // 名前は "…" の中を全部読む（Terraform の名前には - も使える。レビュー2回目）
+    for (const m of text.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)) {
       if (m[1] !== "origin_secret")
         found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
     }
@@ -348,10 +349,18 @@ export const problems = (files) => {
       }
     }
   }
-  // S3 のバケットを作るなら、公開を止める設定も同じ数だけ作る（全部のファイルで数える）
-  const count = (type) => Object.values(files).reduce((n, raw) => n + blocks(code(raw), type).length, 0);
-  if (count("aws_s3_bucket") > count("aws_s3_bucket_public_access_block"))
-    found.push("S3 のバケットに、公開を止める設定（aws_s3_bucket_public_access_block）がない");
+  // S3 のバケットごとに、そのバケットを指す公開を止める設定があるか（全部のファイルで見る）。
+  // 数だけでは、2つの設定が同じバケットを指すと見逃す（レビュー2回目）
+  const all = (type) => Object.values(files).flatMap((raw) => named(code(raw), type));
+  const blocked = new Set(
+    all("aws_s3_bucket_public_access_block")
+      .map(({ body }) => /^\s*bucket\s*=\s*aws_s3_bucket\.([\w-]+)\.id\s*$/m.exec(body)?.[1])
+      .filter(Boolean),
+  );
+  for (const { name } of all("aws_s3_bucket")) {
+    if (!blocked.has(name))
+      found.push(`S3 のバケット ${name} に、公開を止める設定（aws_s3_bucket_public_access_block）がない`);
+  }
   return found;
 };
 
@@ -751,6 +760,10 @@ resource "random_password" "origin_secret" {
     "公開を止める設定のないバケット": `${good}\nresource "aws_s3_bucket" "other" {\n  bucket = "x"\n}`,
     // 記録に残る乱数の例外は、秘密のヘッダー（origin_secret）の1つだけ
     "ほかの名前の random_password": `${good}\nresource "random_password" "db" {\n  length = 16\n}`,
+    // レビュー2回目：Terraform の名前には - も使える（\w だけで読むと素通りする）
+    "- を含む名前の random_password": `${good}\nresource "random_password" "db-pass" {\n  length = 16\n}`,
+    // レビュー2回目：数が合っていても、公開を止める設定が別のバケットを指していれば見つける
+    "公開を止める設定が別のバケットを指す": `${good}\nresource "aws_s3_bucket" "logs" {\n  bucket = "x"\n}\nresource "aws_s3_bucket_public_access_block" "logs" {\n  bucket                  = aws_s3_bucket.web.id\n  block_public_acls       = true\n  block_public_policy     = true\n  ignore_public_acls      = true\n  restrict_public_buckets = true\n}`,
   };
   it("見本の正しい書き方は通る", () => assert.deepEqual(problems({ "x.tf": good }), []));
   for (const [name, text] of Object.entries(broken)) {

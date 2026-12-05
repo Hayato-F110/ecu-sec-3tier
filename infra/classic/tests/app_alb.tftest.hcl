@@ -95,7 +95,7 @@ run "alb_ingress" {
     error_message = "受け付けの規則は alb の SG に付ける"
   }
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.alb_from_cloudfront.cidr_ipv4 == null && aws_vpc_security_group_ingress_rule.alb_from_cloudfront.referenced_security_group_id == null
+    condition     = aws_vpc_security_group_ingress_rule.alb_from_cloudfront.cidr_ipv4 == null && aws_vpc_security_group_ingress_rule.alb_from_cloudfront.cidr_ipv6 == null && aws_vpc_security_group_ingress_rule.alb_from_cloudfront.referenced_security_group_id == null
     error_message = "ALB の受け付けに IP の範囲（オーナーの IP・0.0.0.0/0）を書かない"
   }
 }
