@@ -49,3 +49,52 @@ variable "db_password_version" {
   type        = number
   default     = 1
 }
+
+# ---- SC3-19（ALB・EC2） ----
+
+variable "allowed_cidr" {
+  description = "ALB に届いてよい IP の範囲。オーナーの PC の IP の /32 だけ（独自ドメインがなく HTTP のため。D3）。値はファイルに書かず、plan のときに -var で渡す"
+  type        = string
+
+  validation {
+    condition     = can(regex("^([0-9]{1,3}[.]){3}[0-9]{1,3}/32$", var.allowed_cidr)) && can(cidrhost(var.allowed_cidr, 0))
+    error_message = "IPv4 の /32（1台だけ）で書く。0.0.0.0/0 や広い範囲は、パスワードが平文で流れる ALB をだれにでも開けてしまう"
+  }
+}
+
+variable "instance_type" {
+  description = "EC2 の大きさ。micro・small だけ（費用ゼロのガードレール）。手元と同じ x86 にそろえる"
+  type        = string
+  default     = "t3.micro"
+
+  validation {
+    condition     = contains(["t3.micro", "t3.small"], var.instance_type)
+    error_message = "t3.micro か t3.small だけを使う（大きいインスタンスは費用ゼロのガードレールで使わない）"
+  }
+}
+
+variable "app_git_ref" {
+  description = "EC2 が取り出して API のコンテナを作るコミット。小文字の 40 文字の SHA だけ（ブランチ名だと、どの版が動いたか分からない。D2）。/api/health・POSTGRES_SSLMODE・API_DOCS_ENABLED の入った main のコミット（SC3-19 PR 1 のマージより後）を渡す。古いコミットでは死活確認が 404 になり、設定も効かない"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.app_git_ref))
+    error_message = "コミットの SHA（小文字の 40 文字）で書く。ブランチ名・短い SHA は使わない"
+  }
+}
+
+variable "app_repository" {
+  description = "取り出す公開リポジトリ（https の URL）。人の名前を含みうるので既定を置かず、plan のときに -var で渡す（レビュー2回目（PR 2））"
+  type        = string
+
+  validation {
+    condition     = startswith(var.app_repository, "https://github.com/")
+    error_message = "GitHub の https の URL で書く"
+  }
+}
+
+variable "jwt_secret_version" {
+  description = "JWT の鍵を作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる）"
+  type        = number
+  default     = 1
+}

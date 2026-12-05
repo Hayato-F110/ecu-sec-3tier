@@ -62,7 +62,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=140 --min-tests compose.xml=30
+        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=145 --min-tests compose.xml=30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
@@ -197,8 +197,66 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  infra: # Terraform（infra/classic）の検査。AWS にはつながず、鍵も使わない（SC3-71）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3" # 版を固定する（2026-12-04 の最新）
+          terraform_wrapper: false # 終了コードと出力をそのまま使う
+      - name: 記録（コミットと版）
+        run: |
+          mkdir -p test-results
+          head=$(git rev-parse HEAD)
+          tree=$(git rev-parse HEAD:infra)
+          tf=$(terraform version | head -n 1)
+          node=$(node --version)
+          {
+            echo "- PR の先頭 $HEAD_SHA、検査した版 $head"
+            echo "- infra $tree、$tf、Node $node"
+          } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
+        run: terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+      - name: 書き方と設定の検査
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: |
+          terraform -chdir=infra/classic fmt -check -recursive
+          terraform -chdir=infra/classic validate
+      - name: Terraform のテスト（偽のプロバイダ。AWS につながない）
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          terraform -chdir=infra/classic test -no-color
+          -junit-xml="$GITHUB_WORKSPACE/test-results/terraform.xml"
+          > test-results/terraform.txt 2>&1
+      - name: 書いてはいけない書き方の検査
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          node --test --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=test-results/infra.xml
+          tests/infra/ > test-results/infra.txt 2>&1
+      - name: 結果のまとめ
+        id: report
+        if: always() # 検査が落ちても、件数と漏れの確かめをする
+        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=26 --min-tests infra.xml=76
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-infra
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90
+
   ci-ok: # 全部の job が成功したときだけ緑（飛ばされた・取り消された job も赤）
-    needs: [hooks, api, web]
+    needs: [hooks, api, web, infra]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -206,4 +264,4 @@ jobs:
       - name: 全部の job の結果を見る
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: echo "$RESULTS" | jq -e 'length == 3 and all(.[]; .result == "success")'
+        run: echo "$RESULTS" | jq -e 'length == 4 and all(.[]; .result == "success")'
