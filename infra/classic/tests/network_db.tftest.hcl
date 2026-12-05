@@ -15,6 +15,16 @@ mock_provider "aws" {
       arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/ecu-sec-classic-app/0123456789abcdef"
     }
   }
+  mock_resource "aws_lb_listener" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:listener/app/ecu-sec-classic/0123456789abcdef/0123456789abcdef"
+    }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = {
+      arn = "arn:aws:cloudfront::123456789012:function/ecu-sec-viewer"
+    }
+  }
 }
 mock_provider "random" {}
 

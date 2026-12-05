@@ -65,14 +65,23 @@ resource "aws_vpc_security_group_egress_rule" "admin_shell_to_db" {
 # ALB に付ける SG
 resource "aws_security_group" "alb" {
   name        = "ecu-sec-classic-alb"
-  description = "ALB: accept HTTP only from the owner PC"
+  description = "ALB: accept HTTP only from CloudFront origin-facing servers"
   vpc_id      = aws_vpc.main.id
 }
 
-# ALB の受け付け：80 番を、オーナーの PC の IP（/32）からだけ（D3）
-resource "aws_vpc_security_group_ingress_rule" "alb_from_owner" {
+# AWS が管理する「CloudFront の出口の IP の一覧」（SC3-20 の D3）。
+# SG の規則 55 個分として数える（上限 60）ので、この SG にはほかに5つまでしか足せない
+# 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/LocationsOfEdgeServers.html
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+# ALB の受け付け：80 番を、CloudFront の出口からだけ（SC3-20。前はオーナーの PC の IP だった）。
+# オーナーの IP の確かめは CloudFront の関数（functions/*.js）で行い、
+# ほかの人の CloudFront から来た要求は、ALB の秘密のヘッダーの規則（alb.tf）で 403 にする
+resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
   security_group_id = aws_security_group.alb.id
-  cidr_ipv4         = var.allowed_cidr
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
