@@ -22,7 +22,7 @@ AWS の練習の手順です。区分：$ARGUMENTS
 ## 終了（その日の作業が終わったら、必ず）
 
 0. CloudShell の VPC 環境を使ったなら、destroy の前にオーナーに消してもらう（CloudShell の画面）。環境がサブネットに作るネットワークの差し込み口（ENI）が SG とサブネットを使ったままだと、destroy が止まる（2026-12-03、SC3-18 の aws-cost-reviewer の指摘）
-1. destroy の前に、VPC の番号を `terraform -chdir=infra/<構成> output` で読んで devlog に控える（2 の ENI の確かめに使う。destroy のあとは読めない。SC3-18 のレビュー2回目）。`terraform -chdir=infra/<構成> destroy`（確認の画面が出る。裏で動かす）。終わったら `terraform -chdir=infra/<構成> state list` が空であることを確かめる
+1. destroy の前に、VPC の番号を `terraform -chdir=infra/<構成> output` で読んで devlog に控える（2 の ENI の確かめに使う。destroy のあとは読めない。SC3-18 のレビュー2回目）。`terraform -chdir=infra/<構成> destroy`（確認の画面が出る。裏で動かす）。**既定のない変数（`allowed_cidr`・`app_repository`・`app_git_ref` など）は、plan と同じく `-var` で渡す**（apply は plan のファイルに値が入っているが、destroy は入っていない。渡さないと変数の未設定で止まり、何も消えない。2026-12-05、SC3-19）。`allowed_cidr` は destroy では使われないので、オーナーの IP ではなく説明用の予約アドレス `192.0.2.1/32` を渡す（IP を記録に残さない）。終わったら `terraform -chdir=infra/<構成> state list` が空であることを確かめる
 2. Terraform の外に残りやすいものを確かめる（読むだけのコマンド）：EC2 のインスタンス、Elastic IP、ロードバランサー、RDS のインスタンスとスナップショット、NAT Gateway、CloudWatch Logs のロググループ（Lambda が自動で作る）、S3 のバケット、札 `Project=ecu-sec-3tier` の VPC・サブネット・SG。ENI は札が付かない（RDS・CloudShell が作るもの）ので、destroy の前に控えた VPC の番号で探す（`aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=<VPC の番号>`。2026-12-03、SC3-18 のレビュー1回目）
 3. オーナーにお願いする：「請求とコスト管理」で**その日の使用量**を見て、数字を教えてもらう。devlog の「AWS」の節に、作った時刻・消した時刻・使用量・残りのクレジットを書く
 4. RDS のパスワードと SSM の値がずれたとき（apply が RDS を作ったあとに SSM の作成で失敗し、次の apply で SSM だけ新しい値になった、など。接続で認証に失敗する）：`variables.tf` の `db_password_version` を1つ上げて plan・apply する。RDS と SSM の両方に、同じ実行の新しいパスワードが入る（SC3-18 のレビュー2回目）
