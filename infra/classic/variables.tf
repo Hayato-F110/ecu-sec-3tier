@@ -53,7 +53,7 @@ variable "db_password_version" {
 # ---- SC3-19（ALB・EC2） ----
 
 variable "allowed_cidr" {
-  description = "ALB に届いてよい IP の範囲。オーナーの PC の IP の /32 だけ（独自ドメインがなく HTTP のため。D3）。値はファイルに書かず、plan のときに -var で渡す"
+  description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ。SC3-20 から、CloudFront の関数（functions/*.js）がこの IP と完全に一致するかを見る（ALB は CloudFront からだけ受け付ける）。値はファイルに書かず、plan のときに -var で渡す"
   type        = string
 
   validation {

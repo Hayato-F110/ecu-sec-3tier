@@ -31,7 +31,7 @@ output "vpc_id" {
 # ---- SC3-19 ----
 
 output "alb_dns_name" {
-  description = "ALB の名前。オーナーの PC から http://<この名前>/api/health を開く"
+  description = "ALB の名前。SC3-20 から、ALB は CloudFront からだけ届く（PC から直接は開けない）。死活確認は https://<cloudfront_domain_name>/api/health で見る"
   value       = aws_lb.main.dns_name
 }
 

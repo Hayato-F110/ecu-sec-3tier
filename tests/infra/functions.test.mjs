@@ -69,10 +69,19 @@ describe("F2 画面用の関数：画面の中の住所を /index.html に読み
     });
   }
 
-  test("API 用の関数は住所を変えない", () => {
+  test("API 用の関数は、末尾のスラッシュだけを外す（それ以外の住所は変えない）", () => {
     const api = load("api-viewer.js");
-    for (const uri of ["/api/ecus", "/api/ecus/3/", "/api/matrix.csv"]) {
+    for (const uri of ["/api/ecus", "/api/ecus/3", "/api/matrix.csv"]) {
       assert.equal(api(event(OWNER, uri)).uri, uri);
+    }
+    // API が「スラッシュを外した住所」へ転送すると、CloudFront → ALB が HTTP なので転送先が http:// になる
+    // （レビュー1回目）。拠点で先に外し、API に転送を出させない
+    for (const [uri, want] of [
+      ["/api/ecus/", "/api/ecus"],
+      ["/api/ecus/3/", "/api/ecus/3"],
+      ["/api/ecus//", "/api/ecus"],
+    ]) {
+      assert.equal(api(event(OWNER, uri)).uri, want);
     }
   });
 });
