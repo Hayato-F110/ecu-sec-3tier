@@ -75,3 +75,21 @@ resource "aws_ssm_parameter" "jwt_secret" {
   value_wo         = ephemeral.random_password.jwt.result
   value_wo_version = var.jwt_secret_version
 }
+
+# ---- 画面のログインのパスワード（SC3-20 の M1） ----
+# AWS の DB のダミーの利用者にはパスワードがない（SC3-19 の D5）。この値を Run Command で
+# `python -m app.seed --set-passwords` に渡す。オーナーは SSM の画面で値を見てログインする。
+# JWT の鍵と同じく、その場だけの値を書き込みだけの値で置く（state・表示に残らない）
+ephemeral "random_password" "seed_user" {
+  length  = 24
+  special = false # 英数字だけ（画面で入力しやすく、環境変数で渡すときに困らない）
+}
+
+resource "aws_ssm_parameter" "seed_password" {
+  name             = "/ecu-sec/classic/api/seed-user-password"
+  description      = "Password for the dummy users (write-only from Terraform)"
+  type             = "SecureString"
+  tier             = "Standard" # 標準（無料）
+  value_wo         = ephemeral.random_password.seed_user.result
+  value_wo_version = 1
+}

@@ -62,7 +62,8 @@ resource "aws_instance" "app" {
 
   lifecycle {
     # 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら作り直す（レビュー1回目（PR 2））
-    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db_password, aws_ssm_parameter.jwt_secret]
+    # 画面のパスワード（SC3-20）も、EC2 が読める値なので同じ扱いにする（ダミーの利用者に入れ直すため）
+    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db_password, aws_ssm_parameter.jwt_secret, aws_ssm_parameter.seed_password]
     # AWS が新しい AMI を出すたびに作り直さない（作ったときの AMI のまま。レビュー1回目（PR 2））
     ignore_changes = [ami]
   }

@@ -42,8 +42,34 @@ resource "aws_lb_listener" "http" {
   port              = 80
   protocol          = "HTTP"
 
+  # 既定は 403（SC3-20 の D3）。下の規則（秘密のヘッダー）に当たった要求だけを EC2 に送る
   default_action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "text/plain"
+      status_code  = "403"
+      message_body = "Forbidden"
+    }
+  }
+}
+
+# CloudFront が付ける秘密のヘッダー（cloudfront.tf）がある要求だけを EC2 に送る。
+# SG の一覧はほかの人の CloudFront も含むので、この規則で「自分の CloudFront から」に絞る
+# 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html
+resource "aws_lb_listener_rule" "from_cloudfront" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.app.arn
+  }
+
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [random_password.origin_secret.result]
+    }
   }
 }
