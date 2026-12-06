@@ -191,6 +191,8 @@ class CommentsView(BaseModel):
     # 質問の対象に選べる対策項目（全社共通のマスタ）。承認済みの版がなければ空
     items: list[MatrixItem]
     threads: list[ThreadOut]
+    # この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う（SC3-57）
+    approved_versions: list[int] = []
 
 
 class ReviewOut(BaseModel):
@@ -227,6 +229,17 @@ class AssessmentView(BaseModel):
     # 画面はこの欄でボタンを出し分ける（決まりを API の1か所に置く）
     can_approve: bool = False
     can_reject: bool = False
+    # この ECU の承認済みの版の番号（小さい順）。画面が前の承認済みの版を読むのに使う（SC3-17 B）
+    approved_versions: list[int] = []
+
+
+class VersionView(BaseModel):
+    """承認済みの版の中身（読むだけ。SC3-17 B）。その版のあとに登録した対策項目は空（null）"""
+
+    version: int
+    # 承認済みの版では必ず入っている（DB の制約 approved_fields）。型の上だけ空を許す
+    approved_at: datetime | None
+    entries: list[EntryOut]
 
 
 # ---- 一括確認マトリクス（メーカー用）。返す欄はここで決めたものだけ ----
@@ -319,6 +332,52 @@ class CompanyOut(BaseModel):
     type: str
 
 
+# ---- マスタ管理（SC3-16 ②）。文字の値は、理由を日本語の文で返すため API の中で調べる ----
+
+
+class CompanyCreateIn(BaseModel):
+    """種類は選べない（いつもサプライヤ。メーカーの会社を増やすと、全社を見られる人が増えるため）"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+class EcuCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    supplier_id: RowId
+    name: str
+    part_no: str
+    vehicle_model: str
+
+
+class MeasureItemCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    title: str
+    description: str
+    sort_order: Annotated[int, Field(strict=True, ge=0, le=100_000)]
+
+
+class EcuMasterOut(BaseModel):
+    id: int
+    supplier_id: int
+    supplier_name: str
+    name: str
+    part_no: str
+    vehicle_model: str
+
+
+class MeasureItemOut(BaseModel):
+    id: int
+    code: str
+    title: str
+    description: str
+    sort_order: int
+
+
 class UsersView(BaseModel):
     users: list[UserOut]
     # 追加のときに選べる会社（サプライヤ管理者には自社だけ）
@@ -344,3 +403,26 @@ class TokenOut(BaseModel):
     # 画面がログインのあとに移る先を選ぶため（メーカーはマトリクス、サプライヤは自社 ECU 一覧）。
     # 権限の判断には使わない（API が毎回 DB の役割で判断する）
     role: str
+
+
+# ---- 監査ログ（SC3-16 ③）。読むだけ ----
+
+
+class AuditLogActor(BaseModel):
+    id: int
+    email: str
+    company_name: str | None
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    created_at: datetime
+    user: AuditLogActor | None  # した人がいない行（いない利用者のログインの失敗）は空
+    action: str
+    target: str
+    ip: str | None
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLogOut]
+    next_before_id: int | None  # 続きを読むときの before_id。続きがなければ空

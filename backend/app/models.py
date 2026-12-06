@@ -89,7 +89,11 @@ class Base(DeclarativeBase):
 
 class Company(Base):
     __tablename__ = "companies"
-    __table_args__ = (CheckConstraint(one_of("type", COMPANY_TYPES), name="type"),)
+    __table_args__ = (
+        CheckConstraint(one_of("type", COMPANY_TYPES), name="type"),
+        # 大文字・小文字を区別せずに一意（登録の重複。SC3-16 ②）
+        Index("uq_companies_name_lower", func.lower(text("name")), unique=True),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
@@ -115,6 +119,15 @@ class User(Base):
 
 class Ecu(Base):
     __tablename__ = "ecus"
+    # 品番は、同じ会社の中で一意（別の会社の同じ品番は通る。SC3-16 ②）
+    __table_args__ = (
+        Index(
+            "uq_ecus_supplier_id_part_no_lower",
+            "supplier_id",
+            func.lower(text("part_no")),
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     # 会社ごとのデータ分離の起点（Day 7 の絞り込みはこの列を使う）
@@ -126,6 +139,7 @@ class Ecu(Base):
 
 class MeasureItem(Base):
     __tablename__ = "measure_items"
+    __table_args__ = (Index("uq_measure_items_code_lower", func.lower(text("code")), unique=True),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     code: Mapped[str] = mapped_column(String(30), unique=True)

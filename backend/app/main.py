@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import security
-from app.api import auth, comments, ecus, matrix, users
+from app.api import audit, auth, comments, ecus, health, master, matrix, users
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 
@@ -17,9 +17,17 @@ from app.db import make_engine, make_session_factory
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     security.warm_up()
+    # API の説明の画面を出さないときは、/docs・/redoc・/openapi.json の3つとも外す（SC3-37）。
+    # openapi_url=None で /docs・/redoc も動かなくなるが、行き先が 404 になるよう
+    # 3つとも None にする。
+    # 出典：https://fastapi.tiangolo.com/tutorial/metadata/
+    docs = settings.api_docs_enabled
     app = FastAPI(
         title="ECU セキュリティ対策状況の管理システム（練習用・ダミーデータ）",
         version="0.1.0",
+        openapi_url="/openapi.json" if docs else None,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
     )
     app.state.settings = settings
     # 接続はここでは開かない（最初の問い合わせのときに開く）。
@@ -30,6 +38,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(comments.router)
     app.include_router(matrix.router)
     app.include_router(users.router)
+    app.include_router(master.router)
+    app.include_router(audit.router)
+    app.include_router(health.router)
     app.add_exception_handler(RequestValidationError, validation_error)
     return app
 

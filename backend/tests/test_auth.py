@@ -61,8 +61,9 @@ def bad_headers(api: Api) -> dict[str, dict[str, str]]:
 
 
 def call(api: Api, method: str, path: str, ecu_id: int, headers: dict[str, str]):
-    # 利用者の番号の API も同じ番号で呼ぶ（401 は番号を見る前なので、どの番号でも同じ）
-    url = path.format(ecu_id=ecu_id, user_id=ecu_id)
+    # 利用者の番号の API も同じ番号で呼ぶ（401 は番号を見る前なので、どの番号でも同じ）。
+    # 版の番号は 1（SC3-17 B）
+    url = path.format(ecu_id=ecu_id, user_id=ecu_id, version=1)
     if method == "GET":
         return api.client.get(url, headers=headers)
     # 表のメソッドのまま呼ぶ（POST の API を PUT で呼ぶと 405 になり、認証を確かめたことにならない）

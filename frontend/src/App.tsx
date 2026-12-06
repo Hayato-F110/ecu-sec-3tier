@@ -11,15 +11,19 @@ import {
 
 import {
   ADMIN_ROLES,
+  AUDIT_ROLES,
   homeOf,
+  MASTER_ROLES,
   OEM_ROLES,
   type Session,
   setUnauthorizedHandler,
 } from "./api";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
+import { AuditLog } from "./AuditLog";
 import { Comments } from "./Comments";
 import { EcuList } from "./EcuList";
 import { Login } from "./Login";
+import { Master } from "./Master";
 import { Matrix } from "./Matrix";
 import { PasswordForm } from "./PasswordForm";
 import { Users } from "./Users";
@@ -241,6 +245,18 @@ export const App = () => {
               {" ｜ "}
             </>
           )}
+          {MASTER_ROLES.has(session.role) && (
+            <>
+              <Link to="/master">マスタ管理</Link>
+              {" ｜ "}
+            </>
+          )}
+          {AUDIT_ROLES.has(session.role) && (
+            <>
+              <Link to="/audit-logs">監査ログ</Link>
+              {" ｜ "}
+            </>
+          )}
           <Link to="/password">パスワードの変更</Link>
           {" ｜ "}
           <button type="button" onClick={logout}>
@@ -295,6 +311,26 @@ export const App = () => {
                 <h2>ユーザー管理</h2>
                 {/* 管理者でない人が直接開いても、API が 403 を返し、中身は出ない */}
                 <Users key={token} token={token} />
+              </>
+            }
+          />
+          <Route
+            path="/master"
+            element={
+              <>
+                <h2>マスタ管理</h2>
+                {/* システム管理者でない人が直接開いても、API が 403 を返し、中身は出ない */}
+                <Master key={token} token={token} />
+              </>
+            }
+          />
+          <Route
+            path="/audit-logs"
+            element={
+              <>
+                <h2>監査ログ</h2>
+                {/* システム管理者でない人が直接開いても、API が 403 を返し、中身は出ない */}
+                <AuditLog key={token} token={token} />
               </>
             }
           />

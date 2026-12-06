@@ -126,6 +126,16 @@ OemUser = Annotated[User, Depends(oem_user)]
 EcuId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
 
 
+def sys_admin_user(user: OemUser) -> User:
+    """マスタ管理と監査ログ。メーカーの会社のシステム管理者だけ"""
+    if user.role != "sys_admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
+    return user
+
+
+SysAdminUser = Annotated[User, Depends(sys_admin_user)]
+
+
 def member_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
     """サプライヤとメーカーの両方が呼ぶ API（コメント）。役割と会社の種類が合う利用者だけ。"""
     company = db.get(Company, user.company_id)

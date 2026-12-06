@@ -1,57 +1,45 @@
 # 引き継ぎ
 
-最終更新：2026-12-01 18:48（5時間の使用量 94% で止め、`/end-day` を行った）
+最終更新：2026-12-05 17:31（5時間の使用量が 94% になったため、`/end-day` で区切った）
+
+**明日（12/6）はスプリント5の最終日**。作業のあと `/design-decisions` と `/retro` を行う（スプリントは 12/6 23:00 まで）
 
 ## いまの状態
 
-- スプリント4（11/30 17:43〜12/3 23:00）。今日の完了：SC3-40・SC3-68。マージ：[PR #68](https://github.com/Hayato-F110/ecu-sec-3tier/pull/68)（CI）・#69〜#72・[PR #73](https://github.com/Hayato-F110/ecu-sec-3tier/pull/73)（SC3-58 の論証の文書。リリースへの添付は**オーナーの承認待ち**なので SC3-58 はまだ完了にしない）
-- **SC3-16 ①**：[PR #74](https://github.com/Hayato-F110/ecu-sec-3tier/pull/74)（`feature/SC3-16-users`、元の作業場所）。レビュー2回で終了、直しの証拠の表あり。**最後のレビューのあとに直したので、マージはオーナーが決める**（まだ聞いていない）。CI の結果を PR の `@@CI@@` に書く（説明のファイル `tmp/pr-16-1.md`）
-- **SC3-53**：`feature/SC3-53-reject`（`b718fdf`、push 済み、`.claude/worktrees/SC3-53`）。赤51件→緑294件、API 10通り・画面5通りを外して全部落ちた（`tmp/run53-1201.txt`・`tmp/mut53w.mjs`）。① の後の版ではないので、① のマージのあと main を取り込む（`own_work` と ① の文「保存・申請した人」・`record_editor`、画面の文が食い違う）→ CI の件数を上げる → レビュー → PR
-- **SC3-16 ②（マスタ管理）**：`feature/SC3-16-master`（`f55d998`、push 済み、`.claude/worktrees/SC3-16m`）。API のテストと実装を書いた途中。**テストは1回も流していない。実装を赤より先に書いた**ので、`tmp/red16m.mjs` で実装を外した赤を見る（途中で止めると `app` の4ファイルが外れたまま残る。戻すのは `tmp/restore16m.py` と移行の `.off`）。M8 のテストは SC3-53 の `can_reject` を使う。画面・文書（`docs/test-plans/SC3-16.md` に ②③ と決定 E〜J）はまだ
-- 決定 O（SHA 固定の必須、main に `ci-ok` の必須）：オーナーが設定し、効いていることを確かめた。**文書だけの PR も CI の緑を待つ**
-
-## 確かめ用の使い捨て DB
-
-`tmp/testdb.sh up <番号>`・`run <番号> <コマンド>`（`MSYS_NO_PATHCONV=1` を付ける）。並べて流せる。全部止めた。`test_api_users` など全体は手元で約9分、CI では約3分
+- スプリント5（12/4 07:08〜12/6 23:00）。ゴール「AWS 従来型が完成し、DynamoDB のキー設計ができる」。12/5 に終わらなかった課題の期限は、オーナーの指示で 12/6 にした（SC3-5・17・20・27・33・36・41・67・69）
+- **完了（12/5）**：SC3-19・SC3-21・SC3-71・SC3-72。AWS は 16:54〜16:57 に destroy し、消し残しは 13 種類すべて 0
+- **SC3-20**：[PR #102](https://github.com/Hayato-F110/ecu-sec-3tier/pull/102)（`feature/SC3-20-cloudfront`、`.claude/worktrees/SC3-20`）。オーナーの許可で 12/5 にマージ済み（a74e88c）。残り：AWS での確かめ M0〜M9（apply の承認が要る。`app_git_ref` は SC3-33 のマージのあとの main のコミット）。Jira は「進行中」のまま
+- **SC3-33**：`feature/SC3-33-no-store`（`.claude/worktrees/SC3-33`、push 済み）。設計案 [docs/test-plans/SC3-33.md](test-plans/SC3-33.md) はオーナーが承認済み（ブランチの中）。次はテストを先に書く（`backend/tests/test_cache_control.py`）→ 赤を確かめる → pure ASGI の middleware → `/code-review`（API の守りなので2回まで）→ PR。**SC3-20 の apply の前にマージする**
+- **SC3-17**：`feature/SC3-17-csv`（`.claude/worktrees/SC3-17`）。CI の件数（api.xml=1367・test_permission_table=120）の変更がコミットされていない。`tests/ci` の検査は、出力先の `tmp/` がその作業場所になく失敗した（中身は未確認）。次は検査を流し直す → コミット → `/code-review`（2回まで）→ PR の説明の下書き `tmp/pr-body-sc3-17c-1205.md` の API の欄を埋める → PR
+- **SC3-27**：`.env` に2行を足すオーナーの作業待ち
 
 ## 次にやること
 
-1. PR #74 の CI を見て、オーナーにマージを聞く → SC3-53 → SC3-16 ②③（期限 12/2）
-2. SC3-17 B（差分・SC3-57）→ C（CSV・XSS）→ SC3-27 → SC3-18（PostgreSQL の版を決めてから）
-3. 12/2 の終わりに SC3-16 が閉じていなければ、版の差分表示を外すかを相談。12/3 はふりかえり（japanese-reply の回数、test-plan-reviewer の質、残りのポイント、`tmp/` の片付け）
-4. 片付け：マージ済みの worktree（SC3-17・SC3-16-tmp・SC3-68・SC3-58）とブランチ、手元の main の `git pull --ff-only`
-5. `aws-mcp` の道具の一覧が読めない（12/3 までに確かめる）
-6. 出力の乱れ（「では。」の行が並ぶ）：要約のあと再発していない。また起きたら記録する
+1. `/aws-session 開始`（クレジットの確認。12/5 の請求は $0.00、月末の予想 $0.08。反映が最大 24 時間遅れるので、もう一度見る）
+2. SC3-17 の CI の件数を、検査を流し直してからコミット（SC3-33 の前でも後でもよい）
+3. SC3-33 を実装して PR・マージ
+4. SC3-20 の M0〜M9（apply の承認 → 確かめ → destroy）。M6 で CloudFront を通した API の応答に `Cache-Control: no-store` があることも見る
+5. SC3-17 の PR
+6. スプリントの最後：`/design-decisions` → `/retro`
+7. 承認をもらって片付け：SC3-19 の作業場所、マージ済みのブランチ（`feature/SC3-19-infra`・SC3-21・`feature/SC3-19-aws-results`・`feature/SC3-20-cloudfront`・`feature/SC3-20-handoff-1205`・`feature/SC3-20-handoff-main-1205`）と作業場所 `.claude/worktrees/SC3-20`、`tmp/plan-1205-1625.bin`
 
 ## オーナーにお願いすること
 
-- PR #74 のマージの決定（CI が緑になってから、証拠の表つきで聞く）
-- SC3-58：CI の結果をリリースに付ける承認
-- SC3-27 の環境変数2行、SC3-18 の AWS の画面の作業（手順はこれから）
-
-## 申し送り
-
-- `frontend/src/api.ts` の先頭の注記（「Day 7 以降に自動生成を見直す」）は古い。SC3-30 で別の方法に決めた。SC3-47 で直す
-- 承認・差し戻し・確認のロックは、外しても落ちるテストがない（SC3-55）
-- 残るリスク（SC3-30）：ログインと書き込みの応答の見本は手書き、マトリクスの見本の未読は0件
+- AWS の請求とクレジットの確認（`/aws-session` の始め）
+- SC3-20 の apply の承認
+- SC3-27：`.env` に2行を足す（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）
 
 ## つまずき防止のメモ
 
-- **画面のテスト（Vitest）は、作業フォルダのドライブ名が小文字の `c:` だと全部落ちる**（「Vitest failed to find the current suite」）。Bash では `cd /c/...` してから流す。11/27 も、作業場所が `c:\` に変わった直後に起きた。11/28 には、`C:` でもバックグラウンドで流したときに1回だけ同じエラーが出た（前で流し直すと通った。原因は分からない）
-- `python` は `backend/.venv` を指す。python-pptx などはシステムの Python 3.14 に入っている
-- worktree には `.env` がないので、API のテストは元の作業場所で `git checkout --detach <ブランチ>` して流す
-- GitHub はマージのときにリモートのブランチを消す。`git push origin --delete` の「remote ref does not exist」は失敗ではない
-- Jira の遷移は `transitionId`（31 完了・21 進行中）。開始日（customfield_10015）は遷移と別に `editJiraIssue` で
-- Docker Desktop が起動していないと、テストは DB に接続できず全部止まる（`$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe`）
-- compose のネットワークを変えたら `docker compose down`（`-v` なし）→ `up -d`。起動直後は数秒待つ（`tmp/recreate-and-test.sh`）
-- nginx は 127.0.0.1・localhost の Host にだけ応答する（SC3-29）
-- 検査の出力はパイプにつながず、`tmp/` のファイルに書いてから読む（Hook が止める）
-- Git Bash で `origin/main:パス` を使うときは `MSYS_NO_PATHCONV=1`
-- `node -e` に正規表現のバックスラッシュを書くと Hook が止める。スクリプトは `tmp/` のファイルに
-- コマンドの中に `.env` の文字があると、Hook `protect-secrets` が止める
-- `tests/web/nginx.test.mjs` に `prettier --write` をかけない
-- FastAPI 0.165 の API の一覧は `tests/test_auth.py` の `api_routes` でたどる
-- 作業時間：前回の `/end-day` のコミットの時刻から `node tmp/worktime-since.mjs <時刻> < /dev/null`
-- Starlette の公式サイトが引けないときは `backend/.venv/Lib/site-packages/starlette/` のソースで確かめる
-- 前の会話で `/code-review` を済ませた PR も、Hook `review-before-pr` が数える（SC3-48。同じ場所・同じブランチ・最後のコミットのあと）
-- 判断を外す確かめ（`tmp/mut-sprint3.mjs`）のように元の場所のコードを書き換える処理の間は、元の場所で git の切り替えをしない
+- **destroy にも plan と同じ `-var` が要る**（`allowed_cidr` は文書用の 192.0.2.1/32 でよい）。手順は `/aws-session`
+- **`ci.yml` を変える PR を gh でマージできない**（workflow の権限がない）ときは、main をブランチに取り込んで git で push してからマージする
+- **lock file は Linux と Windows の両方のハッシュを持つ**。プロバイダを変えたら `terraform providers lock -platform=linux_amd64 -platform=windows_amd64`
+- **Windows で `-filter` を付けた `terraform test` は、0 件で通ってしまう**。付けない
+- Terraform は PowerShell から `C:\Users\hayat\AppData\Local\Microsoft\WinGet\Packages\Hashicorp.Terraform_Microsoft.Winget.Source_8wekyb3d8bbwe\terraform.exe` で呼ぶ
+- 守りを外す確かめで、プロバイダが先に止める書き換え（同時に書けない引数など）は、テストの確かめにならない。テストの条件だけが落ちる書き換えにする（12/5）
+- **止めた pytest が動き続けることがある**。止めたら `Get-CimInstance Win32_Process` で残りを確かめてから流し直す。DB を使うテストを2つ同時に流さない
+- `python3` は Windows ではストアの入口。`uv run python` を使う
+- コマンド・コミットのメッセージに状態ファイル・`.env` の文字があると、Hook `protect-secrets` が止める
+- 画面のテスト（Vitest）は、ドライブ名が小文字の `c:` だと全部落ちる。PowerShell で `Set-Location 'C:\…\frontend'` してから流す
+- `sed` は `\u` を大文字の指示と読む。文字の置き換えは編集の道具で
+- `cd` は単独で呼ぶ。検査の出力は `tmp/` のファイルに書いてから読む（作業場所ごとに `tmp/` があるか確かめる）

@@ -25,6 +25,7 @@ SUPPLIER = "supplier"
 OEM = "oem"
 BOTH = "both"
 ADMIN = "admin"  # サプライヤ管理者（自社）とシステム管理者（全社）だけ
+SYSADMIN = "sysadmin"  # システム管理者だけ（マスタ管理・監査ログ）
 SUPPLIER_ROLES = ("editor", "approver", "supplier_admin")
 OEM_ROLES = ("sys_admin", "reviewer")
 
@@ -104,6 +105,19 @@ def ecu_probes(s: Session) -> list[Params]:
 def ecu_pending(s: Session) -> Params:
     # 入力者が申請した承認待ちの ECU（承認者の承認・差し戻しが 200 になる形）
     return {"ecu_id": ecu_by_part_no(s, "DMY-A002").id}
+
+
+def with_version(make: Callable[[Session], Params]) -> Callable[[Session], Params]:
+    """版の番号を持つ URL 用（SC3-17 B）。v1 は DMY-A001 の承認済みの版"""
+    return lambda s: make(s) | {"version": 1}
+
+
+def ecu_foreign_v1(s: Session) -> list[tuple[str, Params]]:
+    return [(email, params | {"version": 1}) for email, params in ecu_foreign(s)]
+
+
+def ecu_probes_v1(s: Session) -> list[Params]:
+    return [params | {"version": 1} for params in ecu_probes(s)]
 
 
 def reject_body(_s: Session) -> dict:
@@ -195,6 +209,23 @@ def new_user_body(s: Session) -> dict:
     return {"email": "new-user@example.com", "password": NEW_PASSWORD, "role": "editor"}
 
 
+def company_body(_s: Session) -> dict:
+    return {"name": "架空新設電装"}
+
+
+def ecu_master_body(s: Session) -> dict:
+    return {
+        "supplier_id": company_named_like(s, SUPPLIER, "a").id,
+        "name": "新しい ECU",
+        "part_no": "DMY-NEW1",
+        "vehicle_model": "架空セダン",
+    }
+
+
+def item_body(_s: Session) -> dict:
+    return {"code": "NEW_ITEM", "title": "新しい対策", "description": "説明", "sort_order": 500}
+
+
 def patch_body(_s: Session) -> dict:
     return {"is_active": False}
 
@@ -242,6 +273,10 @@ SUPPLIER_READ = dict.fromkeys(SUPPLIER_ROLES, 200) | dict.fromkeys(OEM_ROLES, 40
 # 管理者の行は、サプライヤ管理者を先頭にする（余計な欄のテストが、先頭の役割で呼ぶ）
 ADMIN_ONLY = {"supplier_admin": 200, "sys_admin": 200} | dict.fromkeys(
     ("editor", "approver", "reviewer"), 403
+)
+
+SYSADMIN_ONLY = {"sys_admin": 200} | dict.fromkeys(
+    ("supplier_admin", "editor", "approver", "reviewer"), 403
 )
 
 ROUTES: tuple[Route, ...] = (
@@ -329,6 +364,17 @@ ROUTES: tuple[Route, ...] = (
         missing=ecu_missing,
         probes=ecu_probes,
     ),
+    # 前の承認済みの版を読む（SC3-17 B）。コメントを読むのと同じ人が読める。他社には 404
+    Route(
+        "GET",
+        "/api/ecus/{ecu_id}/versions/{version}",
+        BOTH,
+        dict.fromkeys(SUPPLIER_ROLES + OEM_ROLES, 200),
+        own=with_version(ecu_unreviewed),
+        foreign=ecu_foreign_v1,
+        missing=with_version(ecu_missing),
+        probes=ecu_probes_v1,
+    ),
     # 質問の行。回答（承認者だけ）は tests/test_api_comments.py で確かめる
     Route(
         "POST",
@@ -375,7 +421,21 @@ ROUTES: tuple[Route, ...] = (
         probes=lambda s: [with_current_passwords(s)],
         body=password_body,
     ),
+    # マスタ管理（SC3-16 ②）
+    Route("GET", "/api/companies", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/companies", SYSADMIN, SYSADMIN_ONLY, body=company_body),
+    Route("GET", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY, body=ecu_master_body),
+    Route("GET", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY),
+    Route("POST", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY, body=item_body),
+    # 監査ログ（SC3-16 ③）。読むだけ
+    Route("GET", "/api/audit-logs", SYSADMIN, SYSADMIN_ONLY),
 )
 
 # だれでも呼べる API（権限の表の対象外。test_api_auth.py で確かめる）
-PUBLIC = {("POST", "/api/auth/login")}
+PUBLIC = {
+    ("POST", "/api/auth/login"),
+    # ALB の死活確認の先。会社のデータを返さないので、他社 404 の対象外
+    # （SC3-19。tests/test_health.py）
+    ("GET", "/api/health"),
+}

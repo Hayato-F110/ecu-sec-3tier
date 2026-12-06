@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Claude Code の最近の新機能を調べてください。
 
-1. `claude --version` で今の版を確かめる
+1. 今の版を確かめる。`claude --version` はターミナルの CLI の版で、VS Code の会話は拡張機能の版で動く（別の版のことがある）。`echo $CLAUDE_CODE_ENTRYPOINT` が `claude-vscode` なら、`ls -d ~/.vscode/extensions/anthropic.claude-code-*` の版も見て、両方を書く（2026-12-03 に、CLI の版だけを見て「更新するまで使えない」と誤って書いたため）
 2. 公式の変更履歴（https://code.claude.com/docs/en/changelog）を読み、`docs/devlog/` の「Claude Code の新機能メモ」に記録した版より新しい変更を把握する（`grep -rn "新機能メモ" docs/devlog` で前回の記録を探す。記録がなければ、最近2週間の変更を見る）。新しい変更がなければ「新しいものなし」と伝えて終える
    - `/release-notes` はオーナーが実行する組み込みコマンドなので、必要なら実行と結果の貼り付けを頼む
 3. 次の観点で **最大3つ** 選ぶ（役立つものが少なければ、数を合わせずに減らす）

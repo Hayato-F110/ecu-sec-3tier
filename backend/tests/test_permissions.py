@@ -31,6 +31,7 @@ from tests.permissions_table import (
     ROUTES,
     SUPPLIER,
     SUPPLIER_ROLES,
+    SYSADMIN,
     Route,
     company_named_like,
     ecu_by_part_no,
@@ -124,9 +125,11 @@ def test_routes_with_ids_say_how_to_reach_other_company_data(api: Api, route: Ro
 def test_routes_with_ids_use_known_ids() -> None:
     """#3 の前提の確かめは、ECU の番号と利用者の番号の形だけ。
     ほかの番号（コメントの番号など）の API を足したら、#3 にその形の前提の確かめを足す。
+    版の番号（SC3-17 B）は ECU の中の番号なので、ECU の番号の確かめで足りる
     """
+    known = ({"ecu_id"}, {"ecu_id", "version"}, {"user_id"})
     for route in PARAM_ROUTES:
-        assert set(re.findall(r"{(\w+)}", route.path)) in ({"ecu_id"}, {"user_id"}), route.path
+        assert set(re.findall(r"{(\w+)}", route.path)) in known, route.path
 
 
 def test_there_are_routes_with_ids() -> None:
@@ -260,7 +263,8 @@ def test_query_parameters_do_not_widen_scope(api: Api, path: str, part_no: str) 
     ("route", "email"),
     [(r, A_USERS[0]) for r in ROUTES if not r.writes and r.kind in (SUPPLIER, BOTH)]
     + [(r, OEM_USERS[1]) for r in ROUTES if not r.writes and r.kind in (OEM, BOTH)]
-    + [(r, A_ADMIN) for r in ROUTES if not r.writes and r.kind == ADMIN],
+    + [(r, A_ADMIN) for r in ROUTES if not r.writes and r.kind == ADMIN]
+    + [(r, OEM_USERS[0]) for r in ROUTES if not r.writes and r.kind == SYSADMIN],
     ids=lambda v: v.path if isinstance(v, Route) else v,
 )
 def test_extra_headers_do_not_change_anything(api: Api, route: Route, email: str) -> None:
@@ -325,6 +329,11 @@ def test_extra_fields_in_other_write_bodies_are_422(api: Api, route) -> None:
     url = route.url(route.own(api.session))
     before = snapshot(api.session)
     for extra in ({"ecu_id": b_ecu.id}, {"supplier_id": b.id}, {"company_id": b.id}):
+        if extra.keys() <= base.keys():
+            # 飛ばしてよいのは、その API の正しい欄だけ（ECU の登録の supplier_id）。
+            # ほかの API の本文に同じ名前の欄が増えたら、確かめを黙って飛ばさずに落とす
+            assert (route.path, *extra) == ("/api/ecus-master", "supplier_id"), (route, extra)
+            continue
         res = api.client.request(route.method, url, json=base | extra, headers=api.headers(email))
         assert res.status_code == 422, (extra, res.text)
     assert snapshot(api.session) == before

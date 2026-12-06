@@ -231,6 +231,7 @@
       "PowerShell(aws iam put-user-policy*)",
       "PowerShell(aws organizations*)",
       "PowerShell(aws account*)",
+      "PowerShell(aws freetier*)",
       "PowerShell(terraform state rm*)",
       "PowerShell(terraform force-unlock*)",
       "PowerShell(Set-ExecutionPolicy*)",

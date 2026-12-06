@@ -5,14 +5,20 @@ AWS では同じ名前の値を SSM Parameter Store から渡す（Phase 3）。
 """
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 # backend/app/config.py → リポジトリの直下
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIN_KEY_BYTES = 32
+# libpq の sslmode の6つの値（https://www.postgresql.org/docs/current/libpq-ssl.html ）
+SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
+# 相手の証明書を確かめる形。CA の証明書の場所の設定がなければ、起動のときに断る
+# （ファイルがあるかまでは見ない。なければ、DB につなぐときに失敗する）
+VERIFYING = {"verify-ca", "verify-full"}
 
 
 class DbPlace(BaseSettings):
@@ -26,8 +32,35 @@ class DbPlace(BaseSettings):
     # docker compose は 127.0.0.1 で待ち受けているので、それに合わせる
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
+    # DB への SSL（SC3-19）。既定（None）は接続の URL に何も足さない（手元の compose は今のまま）。
+    # AWS の EC2 → RDS では verify-full と、RDS の CA の証明書の場所を渡す
+    # （相手が本物の RDS かを確かめる）
+    postgres_sslmode: SslMode | None = None
+    postgres_sslrootcert: str | None = None
+
+    @model_validator(mode="after")
+    def verifying_needs_certificate(self):
+        if self.postgres_sslmode in VERIFYING and not self.postgres_sslrootcert:
+            raise ValueError(
+                "POSTGRES_SSLMODE が verify-ca・verify-full のときは "
+                "POSTGRES_SSLROOTCERT が要ります"
+            )
+        # 証明書だけを書いて形を書き忘れると、libpq の既定（prefer）で相手を確かめずにつながる
+        # （レビュー1回目）。確かめる形と証明書は、必ず両方そろえる
+        if self.postgres_sslrootcert and self.postgres_sslmode not in VERIFYING:
+            raise ValueError(
+                "POSTGRES_SSLROOTCERT を書くときは、POSTGRES_SSLMODE を verify-ca か "
+                "verify-full にします"
+            )
+        return self
 
     def _url(self, user: str, password: SecretStr, database: str | None) -> URL:
+        # DB への SSL の設定（SC3-19）は、持ち主・API 用のどちらの接続にも付ける
+        query = {}
+        if self.postgres_sslmode is not None:
+            query["sslmode"] = self.postgres_sslmode
+        if self.postgres_sslrootcert:
+            query["sslrootcert"] = self.postgres_sslrootcert
         return URL.create(
             "postgresql+psycopg",
             username=user,
@@ -35,6 +68,7 @@ class DbPlace(BaseSettings):
             host=self.postgres_host,
             port=self.postgres_port,
             database=database or self.postgres_db,
+            query=query,
         )
 
 
@@ -75,6 +109,10 @@ class Settings(AppDbSettings):
     # トークンの有効期限（分）。切れたらログインし直す。
     # 上限は1日：取り消しの仕組みがないので長くしない（大きすぎる値は日時の計算で 500 にもなる）
     access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
+    # API の説明の画面（/docs・/redoc・/openapi.json）を出すか（SC3-37）。
+    # 手元は出す（2026-11-25 に決めた）。
+    # AWS では false にして、API の形を外に見せない（2026-12-04 にオーナーが決めた）
+    api_docs_enabled: bool = True
 
     @field_validator("jwt_secret_key")
     @classmethod

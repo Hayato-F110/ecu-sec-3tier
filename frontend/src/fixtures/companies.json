@@ -1,0 +1,27 @@
+[
+  {
+    "id": 301,
+    "name": "架空自動車 株式会社",
+    "type": "oem"
+  },
+  {
+    "id": 302,
+    "name": "架空電装 A 社",
+    "type": "supplier"
+  },
+  {
+    "id": 303,
+    "name": "架空電装 B 社",
+    "type": "supplier"
+  },
+  {
+    "id": 304,
+    "name": "架空電装 C 社",
+    "type": "supplier"
+  },
+  {
+    "id": 305,
+    "name": "架空電装 D 社",
+    "type": "supplier"
+  }
+]
