@@ -90,3 +90,30 @@ describe("自社 ECU 一覧", () => {
     );
   });
 });
+
+// SC3-17 画面 C3：サプライヤ・メーカーが書ける値（ECU の名前・品番・車種）は、文字として出す
+describe("自社 ECU 一覧の XSS（SC3-17 画面 C3）", () => {
+  it("差し込まれた HTML は文字のまま出て動かない", async () => {
+    const attack = (label: string) =>
+      `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;
+    stubFetch(200, [
+      like(real, {
+        id: 3,
+        name: attack("name"),
+        part_no: `DMY-${attack("part")}`,
+        vehicle_model: attack("model"),
+      }),
+    ]);
+    const { container } = renderList();
+    expect(
+      (await screen.findAllByText(attack("name"), { exact: false })).length,
+    ).toBeGreaterThan(0);
+    for (const label of ["part", "model"]) {
+      expect(
+        screen.getAllByText(attack(label), { exact: false }).length,
+      ).toBeGreaterThan(0);
+    }
+    expect((window as { __hacked?: unknown }).__hacked).toBeUndefined();
+    expect(container.querySelector("script, img")).toBeNull();
+  });
+});
