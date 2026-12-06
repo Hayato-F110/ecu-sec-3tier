@@ -7,11 +7,16 @@ import { describe, expect, it } from "vitest";
 
 const RISKY = [
   /dangerouslySetInnerHTML/,
-  /\.(inner|outer)HTML\s*=/,
+  /\.(inner|outer)HTML\s*\+?=/,
   /insertAdjacentHTML/,
   /\beval\s*\(/,
-  /\bnew\s+Function\s*\(/,
+  // new あり・なしの両方（SC3-17 レビュー2回目の3）
+  /\bFunction\s*\(/,
   /document\.write/,
+  // iframe の中身を文字で渡す・javascript: の住所・文字を渡すタイマー（同じく2回目の3）
+  /srcdoc/i,
+  /javascript:/i,
+  /\bset(Timeout|Interval)\s*\(\s*["'`]/,
 ];
 
 export const findRisky = (text: string): string[] =>

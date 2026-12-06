@@ -70,8 +70,10 @@ export const Matrix = ({
       },
       (e: unknown) => {
         if (!active) return;
-        // 同じ条件の一時的な失敗では、前に読んだ表と書きかけの理由を残す
-        if (isHidden(e)) setLoaded(null);
+        // 同じ条件の一時的な失敗では、前に読んだ表と書きかけの理由を残す。
+        // 403・404 で消すのは、同じ条件の表だけ（ほかの条件の表は、今の条件の下にもともと出さない。
+        // 全部消すと条件の欄も消え、ほかの条件に戻せない。SC3-17 レビュー2回目の1）
+        if (isHidden(e)) setLoaded((prev) => (prev?.key === key ? null : prev));
         setFailed({ key, error: e });
       },
     );
