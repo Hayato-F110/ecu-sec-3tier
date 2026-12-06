@@ -696,6 +696,9 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(run([sw], "2026-11-22T12:00:00Z"), true);
       // 切り替えのあとのレビューは数える
       assert.equal(run([sw], "2026-11-22T14:00:00Z"), false);
+      // 時刻のない切り替えの行が混ざっても、時刻のある切り替えで見る
+      const noTime = { ...bash(WT, "git switch main", "s0") };
+      assert.equal(run([noTime, sw], "2026-11-22T12:00:00Z"), true);
       // 前の会話の中の切り替えも見る
       const pastWithSwitch = [...past("2026-11-22T12:00:00Z"), { ...sw, timestamp: "2026-11-22T12:30:00Z" }];
       assert.equal(

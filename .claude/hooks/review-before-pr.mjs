@@ -20,7 +20,10 @@
 // あれば、PR のブランチと同じときだけ数え、場所は元のリポジトリの中（作業場所も含む。tmp/ の中は外す）なら問わない（cd と
 // 同じ返答で呼ぶと、記録の場所は移る前になる）。HEAD・コミットの番号・ファイルの住所は対象のブランチとみなさない。引数に
 // なければ「その場所」で数え（上の 4〜5 行目）、そのあとに PR の場所で git switch・git checkout <ブランチ> をしていれば数えない。
-// 残るリスク：引数なしで呼び、git の切り替え以外の方法（人の操作など）でブランチを変えたときは見分けられない。
+// 切り替えは git switch・git checkout <ブランチ>・gh pr checkout を、コマンドの中の全部で見る。前の会話の引数なしの
+// レビューも、どの記録でも PR の場所で最後に切り替えた時刻より前なら数えない（SC3-66 のレビュー2回目の1・3・4）。
+// 残るリスク：引数なしで呼び、ほかの方法（人の操作・git reset --hard <ほかのブランチ> など）でブランチの中身を変えたときは
+// 見分けられない。
 // 止める側に倒れる限界（SC3-66 のレビュー1回目の4・5。直さない）：引数なしのレビューのあと、ほかのブランチへ移って戻った・
 // git checkout . でファイルを戻したときも数えない（引数にブランチを付けて呼び直せば通る）。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
@@ -111,14 +114,22 @@ export const commitPlace = (command, cwd) => {
   return norm(c === null ? base : resolveIn(base, c));
 };
 
-/** コマンドがブランチの切り替え（git switch・git checkout <ブランチ>）なら、その場所。ファイルを戻す checkout（-- のあるもの）は null */
-export const switchPlace = (command, cwd) => {
+/**
+ * コマンドの中のブランチの切り替え（git switch・git checkout <ブランチ>・gh pr checkout）の場所の一覧。
+ * ファイルを戻す checkout（-- のあるもの）は数えない。1つのコマンドの中を全部見る（SC3-66 のレビュー2回目の3・4）
+ */
+export const switchPlaces = (command, cwd) => {
   const s = stripQuoted(command);
-  const m = s.match(new RegExp(String.raw`${AT_COMMAND}git${GIT_OPTS}\s+(switch|checkout)\b([^\n;&|]*)`, "m"));
-  if (m === null || (m[2] === "checkout" && /(^|\s)--(\s|$)/.test(m[3]))) return null;
   const base = resolveIn(cwd ?? ".", leadingDir(s) ?? ".");
-  const c = unquote(String(m[1] ?? "").match(new RegExp(String.raw`-C\s+${PATH_ARG}(?=\s|$)`)));
-  return norm(c === null ? base : resolveIn(base, c));
+  const places = [];
+  const git = new RegExp(String.raw`${AT_COMMAND}git${GIT_OPTS}\s+(switch|checkout)\b([^\n;&|]*)`, "gm");
+  for (const m of s.matchAll(git)) {
+    if (m[2] === "checkout" && /(^|\s)--(\s|$)/.test(m[3])) continue;
+    const c = unquote(String(m[1] ?? "").match(new RegExp(String.raw`-C\s+${PATH_ARG}(?=\s|$)`)));
+    places.push(norm(c === null ? base : resolveIn(base, c)));
+  }
+  if (new RegExp(`${AT_COMMAND}gh\\s+pr\\s+checkout\\b`, "m").test(s)) places.push(norm(base));
+  return places;
 };
 
 const isReview = (input) => {
@@ -132,19 +143,21 @@ const LEVELS = /^(low|medium|high|xhigh|max|ultra)$/i;
 // 番号・ファイルの住所（docs/…・../backend/…）は対象にせず、場所で数える（SC3-66 のレビュー1回目の1・2）
 const BRANCH_NAME = /^feature\/[A-Za-z0-9_-]+$/;
 
-/** ブランチ名の前置き（refs/heads/・origin/）を外してそろえる（レビュー1回目の6） */
+/** PR のブランチ（--head）の前置き（refs/heads/・origin/）を外してそろえる（レビュー1回目の6） */
 export const branchName = (name) =>
   name === null || name === undefined ? null : String(name).replace(/^refs\/heads\//, "").replace(/^origin\//, "");
 
 /**
  * /code-review の引数から、対象のブランチを読む（SC3-66・76）。「X...B」「X..B」の B か、feature/… の語。
- * 重さ・--comment などの指定・PR の番号は飛ばす。対象がブランチ名でなければ null（場所で数える）
+ * 重さ・--comment などの指定・PR の番号は飛ばす。対象がブランチ名でなければ null（場所で数える）。
+ * origin/feature/…（GitHub 側の写し。手元より古いことがある）は、手元のブランチのレビューとみなさない（レビュー2回目の2）
  */
 export const reviewTarget = (args) => {
   for (const word of String(args ?? "").trim().split(/\s+/)) {
     if (word === "" || word.startsWith("-") || word.startsWith("#") || LEVELS.test(word)) continue;
-    const range = word.match(/^[^.]+\.\.\.?(.+)$/);
-    const name = branchName(range ? range[1] : word);
+    // 左側は点を含んでもよい（v0.1...feature/… 。レビュー2回目の7）
+    const range = word.match(/^(.+?)\.\.\.?([^.].*)$/);
+    const name = (range ? range[2] : word).replace(/^refs\/heads\//, "");
     if (BRANCH_NAME.test(name)) return name;
   }
   return null;
@@ -157,7 +170,22 @@ export const reviewTarget = (args) => {
 const inRepo = (here, root) => {
   if (typeof here !== "string" || root === null) return false;
   if (here === root) return true;
-  return here.startsWith(`${root}/`) && !here.slice(root.length).startsWith("/tmp/");
+  // 作業場所の中の tmp/ も外す（レビュー2回目の5）
+  return here.startsWith(`${root}/`) && !`${here.slice(root.length)}/`.includes("/tmp/");
+};
+
+/** PR の場所でのブランチの切り替え（i は記録の中の順、t は時刻） */
+const switchesAt = (entries, place, startCwd) => {
+  const found = [];
+  let here = startCwd;
+  entries.forEach((entry, i) => {
+    if (typeof entry?.cwd === "string") here = entry.cwd;
+    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
+      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
+      if (switchPlaces(c.input?.command, here).some((p) => within(p, place))) found.push({ i, t: Date.parse(entry?.timestamp ?? "") });
+    }
+  });
+  return found;
 };
 
 /**
@@ -180,13 +208,13 @@ const reviewsAt = (entries, place, startCwd, branch = null, repoRoot = null) => 
     }
   }
   const found = [];
-  let lastSwitch = -1; // PR の場所での最後のブランチの切り替え
+  // PR の場所での最後のブランチの切り替え
+  const lastSwitch = Math.max(-1, ...switchesAt(entries, place, startCwd).map((s) => s.i));
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
     for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
       if (c?.type !== "tool_use") continue;
-      if ((c.name === "Bash" || c.name === "PowerShell") && within(switchPlace(c.input?.command, here), place)) lastSwitch = i;
       if (c.name !== "Skill" || !isReview(c.input) || results.get(c.id) !== false) continue;
       const target = reviewTarget(c.input?.args);
       const at = norm(here ?? ".");
@@ -264,10 +292,17 @@ export const reviewDecision = ({
   const inWorktree = place.includes("/.claude/worktrees/");
   const start = Date.parse(branchStart ?? "");
   const timeOf = (r) => Date.parse(r.entry?.timestamp ?? "");
+  // どの会話の記録でも、PR の場所で最後に切り替えた時刻（引数なしの前の会話のレビューは、これより後だけ数える。レビュー2回目の1）
+  const lastSwitchAt = Math.max(...[
+    -Infinity,
+    ...switchesAt(entries, place, cwd).map((s) => s.t),
+    ...pastEntries.flatMap((list) => switchesAt(talkOnly(list), place, null).map((s) => s.t)),
+  ].filter(Number.isFinite)); // 時刻のない行は比べられないので除く（除かないと NaN になり、絞り込みが効かない）
   const pastReviews = pastEntries
     .flatMap((list) => reviewsAt(talkOnly(list), place, null, branch, root))
     // 対象のブランチを指したレビューは、記録のブランチ名より引数を使う（SC3-66・76）
-    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
+    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start)
+    .filter((r) => r.target !== null || !(timeOf(r) <= lastSwitchAt));
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = within(commitPlace(command, cwd), place);
   if (!commitsNow && pastReviews.some((r) => timeOf(r) > Date.parse(lastCommitAt ?? ""))) return { block: false, reason: "" };
