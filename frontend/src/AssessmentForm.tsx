@@ -113,11 +113,12 @@ const Notice = ({
 }) => {
   const a = view.assessment;
   if (a === null) return <p>まだ入力がありません</p>;
+  // 保存できない人には、承認待ちの「あとに入力できます」も出さない（読むだけの知らせと食い違うため。レビュー1回目の4）
+  if (!canSave) return null;
   if (a.status === "pending")
     return (
       <p>承認待ちの版は保存できません（承認か差し戻しのあとに入力できます）</p>
     );
-  if (!canSave) return null;
   if (a.status === "approved")
     return <p>保存すると新しい版（版 {a.version + 1}）の下書きになります</p>;
   if (a.status === "rejected")
@@ -158,6 +159,8 @@ export const AssessmentForm = ({
   const [skipped, setSkipped] = useState(false);
   // 最初の読み込みのときの値だけを使う（読み込みの途中で props が変わっても読み直さない）
   const restoreAtMount = useRef(restore);
+  // 入力を戻してよいか（入力者だけ）。戻すのは最初の読み込みのときだけなので、そのときの役割で決める（SC3-54）
+  const editorAtMount = useRef(role === "editor");
   const onRestoredRef = useRef(onRestored);
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -214,7 +217,10 @@ export const AssessmentForm = ({
       (result) => {
         if (!active) return;
         setView(result);
-        const kept = takeKept();
+        // 入力者でない人には戻さず、使い終えたことにして捨てる（保存も捨てもできない入力を残さない。
+        // 承認・差し戻しが「保存していない入力があります」で止まらないように。SC3-54 のレビュー1回目の2）
+        const taken = takeKept();
+        const kept = editorAtMount.current ? taken : undefined;
         if (kept !== undefined && sameBase(kept.base, result.assessment)) {
           setRows(restoreInto(rowsOf(result), kept.rows));
           setChanged(new Set(kept.rows.map((k) => k.item_id)));
@@ -256,6 +262,8 @@ export const AssessmentForm = ({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    // 読むだけのときは、ボタン以外から送られても保存しない（ボタンを使えなくするだけに頼らない。レビュー1回目の3）
+    if (locked) return;
     const sentFor = target;
     setSaving(true);
     // 前の操作（申請など）のエラーと知らせも消す（成功のあとに古い失敗を残さない。SC3-14 のレビュー1回目）

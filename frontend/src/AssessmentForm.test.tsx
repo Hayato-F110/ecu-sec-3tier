@@ -998,7 +998,9 @@ describe("読むだけの入力の画面：レビューの直し（SC3-54）", (
     const evidence = (await screen.findByLabelText(
       "セキュアブート の根拠",
     )) as HTMLTextAreaElement;
-    expect(evidence.value).toBe("ROM の公開鍵で署名を検証");
+    // サーバーの値のまま（戻すはずの入力が入っていない）
+    expect(evidence.value).toBe(draft.entries[0]!.evidence);
+    expect(evidence.value).not.toBe("戻すはずのない入力");
     expect(screen.queryByText(/ログインし直す前の入力を戻しました/)).toBeNull();
     expect(screen.queryByText(/前の入力は戻していません/)).toBeNull();
     // 預かった入力は使い終えたことにして、上の部品に捨ててもらう
