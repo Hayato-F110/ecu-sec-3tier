@@ -87,6 +87,22 @@ def test_validation_error_422_is_no_store(api: Api) -> None:
     assert_no_store(res, "422")
 
 
+# ---- C3 /api/ でない住所には付けない（範囲の確かめ） ----
+
+
+def test_non_api_path_is_not_marked() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    from app.main import create_app
+
+    # 環境変数で説明の画面を止めた環境（EC2 など）でも、出す設定で作って確かめる
+    settings = get_settings().model_copy(update={"api_docs_enabled": True})
+    res = TestClient(create_app(settings)).get("/openapi.json")
+    assert res.status_code == 200
+    assert "cache-control" not in res.headers
+
+
 # ---- C4 API がすでに付けた Cache-Control も、no-store の1つに置きかえる（D5） ----
 
 
@@ -111,17 +127,31 @@ def test_existing_cache_control_is_replaced() -> None:
     assert_no_store(res, "置きかえ")
 
 
-# ---- C3 /api/ でない住所には付けない（範囲の確かめ） ----
+# ---- C5 入口の前に住所（root_path）が付いても付ける ----
+# API Gateway のステージの名前（/prod など）や uvicorn の --root-path で、
+# アプリに届く住所の前に入口の住所が付く。Starlette は scope["path"] にそれを含める。
 
 
-def test_non_api_path_is_not_marked() -> None:
+@pytest.mark.parametrize("root", ["/prod", "/stage/v1"])
+def test_no_store_under_root_path(root: str) -> None:
     from fastapi.testclient import TestClient
 
     from app.config import get_settings
     from app.main import create_app
 
-    # 環境変数で説明の画面を止めた環境（EC2 など）でも、出す設定で作って確かめる
-    settings = get_settings().model_copy(update={"api_docs_enabled": True})
-    res = TestClient(create_app(settings)).get("/openapi.json")
+    client = TestClient(create_app(get_settings()), root_path=root)
+    res = client.get(f"{root}/api/health")
     assert res.status_code == 200
+    assert_no_store(res, f"{root} の下")
+    # 入口の住所の下でも、/api/ でない住所には付けない
+    res = client.get(f"{root}/not-api")
     assert "cache-control" not in res.headers
+
+
+# ---- C6 /api ちょうど（末尾のスラッシュなし）にも付ける ----
+
+
+def test_bare_api_path_is_no_store(api: Api) -> None:
+    res = api.get("/api", EDITOR)
+    assert res.status_code == 404
+    assert_no_store(res, "/api ちょうど")
