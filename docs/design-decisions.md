@@ -434,7 +434,7 @@
 
 ### スプリント5（2026-12-04〜12-06。SC3-19・20・21・33・71・72）
 
-「外すと落ちるテスト」は、各 PR の守りを外す確かめ（PR の説明の「テスト自体の妥当性」）で実際に落ちたものを書いた。この日に外し直してはいない。SC3-33（API の no-store）はこの日の時点でマージ前なので、PR の番号は次のスプリントの節で足す。
+「外すと落ちるテスト」は、各 PR の守りを外す確かめ（PR の説明の「テスト自体の妥当性」）で実際に落ちたものを書いた。この日に外し直してはいない。SC3-33（API の no-store）は 12/6 に [PR #108](https://github.com/Hayato-F110/ecu-sec-3tier/pull/108) でマージした。
 
 #### 1. EC2 への接続に SSH ではなく Systems Manager（Session Manager）を使う
 
@@ -487,7 +487,7 @@
 #### 4. 画面は非公開の S3 から CloudFront だけで配り、API の応答は2重に「覚えさせない」（新しく決めた判断。SC3-20・33）
 
 - **判断**：S3 は公開しない（公開を止める4つの設定、CloudFront の OAC からだけ読める）。CloudFront の `/api/*` はキャッシュしない設定（CachingDisabled）にし、API の側でも全部の応答に `Cache-Control: no-store` を付ける。エラーの応答の差し替え（404 を画面のファイルにする設定）は使わない
-- **実際のコード**：`infra/classic/cloudfront.tf:26-27`・`:53`・`:175`・`:185`、`backend/app/cache_control.py`（SC3-33。この日の時点でマージ前）
+- **実際のコード**：`infra/classic/cloudfront.tf:26-27`・`:53`・`:175`・`:185`、`backend/app/cache_control.py`（SC3-33）
 
   ```hcl
   block_public_acls       = true
