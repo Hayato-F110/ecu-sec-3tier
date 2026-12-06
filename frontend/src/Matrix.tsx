@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import {
+  downloadMatrixCsv,
+  type EntryStatus,
   getMatrix,
   isHidden,
   type MatrixView,
@@ -12,8 +14,9 @@ import {
 import { ErrorMessage } from "./ErrorMessage";
 import { ReviewCell } from "./ReviewCell";
 
-/** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるかは API が決める。
- *  画面は受け取った行を、サプライヤ・確認状況で絞って並べるだけ */
+/** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるか・どの行が条件に
+ *  当たるかは API が決める（SC3-17。決まりを API の1か所に持つ）。画面は条件を送り、
+ *  受け取った行をそのまま並べるだけ */
 export const Matrix = ({
   token,
   role = "",
@@ -22,39 +25,85 @@ export const Matrix = ({
   /** ログインした人の役割。確認のボタンを出し分けるだけで、できるかどうかは API が決める */
   role?: string;
 }) => {
-  const [view, setView] = useState<MatrixView | null>(null);
-  const [error, setError] = useState<unknown>(null);
   const [supplier, setSupplier] = useState(""); // "" は「すべて」
   const [review, setReview] = useState<"" | ReviewStatus>("");
+  const [item, setItem] = useState<"" | EntryStatus>("");
+  // 読んだ表と失敗は、どのログイン・条件のものかと一緒に持つ。今の条件と違う表は出さない
+  // （条件を変えた取り直しの間や失敗のときに、前の条件の行を新しい条件の下に出さない。SC3-17 レビュー1回目の2）
+  const key = JSON.stringify([token, supplier, review, item]);
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    view: MatrixView;
+  } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(
+    null,
+  );
   // 増えるたびに読み直す（確認のあと）
   const [reload, setReload] = useState(0);
+  // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）。
+  // ログインが変わったら作り直す（前の人の応答から作った選択肢を使わない。レビュー1回目の5）
+  const [suppliers, setSuppliers] = useState<{
+    token: string;
+    list: [number, string][];
+  }>({ token, list: [] });
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<unknown>(null);
 
   useEffect(() => {
-    let active = true; // ログインした人が変わったとき、前の応答で上書きしない
-    getMatrix(token).then(
+    let active = true; // ログインした人・条件が変わったとき、前の応答で上書きしない
+    getMatrix(token, {
+      supplierId: supplier,
+      reviewStatus: review,
+      itemStatus: item,
+    }).then(
       (result) => {
         if (!active) return;
-        setView(result);
-        setError(null);
+        setLoaded({ key, view: result });
+        setFailed(null);
+        setSuppliers((known) => {
+          const byId = new Map(known.token === token ? known.list : []);
+          for (const r of result.rows) byId.set(r.supplier_id, r.supplier_name);
+          return known.token === token && byId.size === known.list.length
+            ? known
+            : { token, list: [...byId] };
+        });
       },
       (e: unknown) => {
         if (!active) return;
-        // 一時的な失敗では、前に読んだ表と書きかけの理由を残す
-        if (isHidden(e)) setView(null);
-        setError(e);
+        // 同じ条件の一時的な失敗では、前に読んだ表と書きかけの理由を残す。
+        // 403・404 で消すのは、同じ条件の表だけ（ほかの条件の表は、今の条件の下にもともと出さない。
+        // 全部消すと条件の欄も消え、ほかの条件に戻せない。SC3-17 レビュー2回目の1）
+        if (isHidden(e)) setLoaded((prev) => (prev?.key === key ? null : prev));
+        setFailed({ key, error: e });
       },
     );
     return () => {
       active = false;
     };
-  }, [token, reload]);
+  }, [token, reload, supplier, review, item, key]);
 
-  // 選択肢のサプライヤは、応答の行から作る（重ねない）
-  const suppliers = useMemo(() => {
-    const byId = new Map<number, string>();
-    for (const r of view?.rows ?? []) byId.set(r.supplier_id, r.supplier_name);
-    return [...byId];
-  }, [view]);
+  const view = loaded?.view ?? null;
+  const fresh = loaded?.key === key; // 表が今のログイン・条件のものか
+  const error = failed?.key === key ? failed.error : null;
+  const supplierList = suppliers.token === token ? suppliers.list : [];
+  // 条件を変えたら、前の CSV の失敗の表示を消す（レビュー1回目の4）
+  const changeFilter = (apply: () => void) => {
+    setExportError(null);
+    apply();
+  };
+
+  // 今の条件の CSV。送っている間は押せない（重ねて送らない）。失敗しても表は残す
+  const exportCsv = () => {
+    setExporting(true);
+    setExportError(null);
+    downloadMatrixCsv(token, {
+      supplierId: supplier,
+      reviewStatus: review,
+      itemStatus: item,
+    })
+      .catch((e: unknown) => setExportError(e))
+      .finally(() => setExporting(false));
+  };
 
   // 失敗したときも読み直せるようにする（ブラウザの再読み込みはログアウトになるため）
   const retry = (
@@ -71,12 +120,7 @@ export const Matrix = ({
     );
   if (view === null) return <p>読み込み中…</p>;
 
-  // 確認状況で絞ると、承認済みの版がない行（確認状況が空）はどれにも当たらない
-  const rows = view.rows.filter(
-    (r) =>
-      (supplier === "" || String(r.supplier_id) === supplier) &&
-      (review === "" || r.review_status === review),
-  );
+  const rows = fresh ? view.rows : [];
 
   return (
     <>
@@ -85,10 +129,13 @@ export const Matrix = ({
           サプライヤ
           <select
             value={supplier}
-            onChange={(e) => setSupplier(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              changeFilter(() => setSupplier(value));
+            }}
           >
             <option value="">すべて</option>
-            {suppliers.map(([id, name]) => (
+            {supplierList.map(([id, name]) => (
               <option key={id} value={String(id)}>
                 {name}
               </option>
@@ -99,7 +146,10 @@ export const Matrix = ({
           確認状況
           <select
             value={review}
-            onChange={(e) => setReview(e.target.value as "" | ReviewStatus)}
+            onChange={(e) => {
+              const value = e.target.value as "" | ReviewStatus;
+              changeFilter(() => setReview(value));
+            }}
           >
             <option value="">すべて</option>
             {Object.entries(REVIEW_LABELS).map(([value, label]) => (
@@ -109,10 +159,34 @@ export const Matrix = ({
             ))}
           </select>
         </label>
+        <label>
+          状態
+          <select
+            value={item}
+            onChange={(e) => {
+              const value = e.target.value as "" | EntryStatus;
+              changeFilter(() => setItem(value));
+            }}
+          >
+            <option value="">すべて</option>
+            {Object.entries(STATUS_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         {retry}
+        <button type="button" onClick={exportCsv} disabled={exporting}>
+          CSV を出力
+        </button>
       </div>
       {error !== null && <ErrorMessage error={error} />}
-      {rows.length === 0 ? (
+      {exportError !== null && <ErrorMessage error={exportError} />}
+      {!fresh ? (
+        // 今の条件の表をまだ読めていない（取り直しの間・失敗）。前の条件の行は出さない
+        error === null && <p>読み込み中…</p>
+      ) : rows.length === 0 ? (
         <p>該当なし</p>
       ) : (
         <table>

@@ -56,7 +56,8 @@ const sentBody = (fetchMock: ReturnType<typeof stubFetch>, call: number) => {
   return JSON.parse(init.body as string) as unknown;
 };
 
-const renderForm = () => render(<AssessmentForm token="5" ecuId={12} />);
+const renderForm = () =>
+  render(<AssessmentForm token="5" ecuId={12} role="editor" />);
 
 describe("対策状況の入力", () => {
   it("項目ごとに状態・根拠・予定日の欄が出て、保存済みの値が入っている", async () => {
@@ -188,22 +189,36 @@ describe("対策状況の入力", () => {
     expect(screen.queryByRole("button", { name: "下書きを保存" })).toBeNull();
   });
 
-  it("承認待ちの版では、保存できないことを示し、保存が 409 なら API の理由を出す", async () => {
-    const user = userEvent.setup();
-    stubFetch(
-      {
-        status: 200,
-        body: view({ assessment: { id: 7, version: 2, status: "pending" } }),
-      },
-      { status: 409, body: { detail: "承認待ちの版は編集できません" } },
-    );
+  it("承認待ちの版では、保存できないことを示し、保存のボタンを押せない（SC3-54）", async () => {
+    stubFetch({
+      status: 200,
+      body: view({ assessment: { id: 7, version: 2, status: "pending" } }),
+    });
     renderForm();
     expect(
       await screen.findByText(
         "承認待ちの版は保存できません（承認か差し戻しのあとに入力できます）",
       ),
     ).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "下書きを保存",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
+  it("開いたあとにほかの人が申請して、保存が 409 なら API の理由を出す", async () => {
+    const user = userEvent.setup();
+    stubFetch(
+      { status: 200, body: view() },
+      { status: 409, body: { detail: "承認待ちの版は編集できません" } },
+    );
+    renderForm();
+    await user.click(
+      await screen.findByRole("button", { name: "下書きを保存" }),
+    );
     const alert = await screen.findByRole("alert");
     // 申請・承認の 409 にも同じ文言が出るので、「保存」に限らない言い方（SC3-14）
     expect(within(alert).getByText("操作できませんでした")).toBeTruthy();
@@ -265,11 +280,13 @@ describe("対策状況の入力", () => {
       "fetch",
       vi.fn<typeof fetch>(() => replies.shift()!()),
     );
-    const { rerender } = render(<AssessmentForm token="5" ecuId={12} />);
+    const { rerender } = render(
+      <AssessmentForm token="5" ecuId={12} role="editor" />,
+    );
     await user.click(
       await screen.findByRole("button", { name: "下書きを保存" }),
     );
-    rerender(<AssessmentForm token="7" ecuId={12} />);
+    rerender(<AssessmentForm token="7" ecuId={12} role="editor" />);
     expect(await screen.findByText("版 4：下書き")).toBeTruthy();
 
     await act(async () => {
@@ -780,14 +797,22 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
         await screen.findByLabelText("差し戻しの理由"),
         "根拠が足りません",
       );
-      await user.type(screen.getByLabelText("セキュアブート の根拠"), "追記");
+      // SC3-54 から、承認者は入力欄に書けない（読むだけ）。書こうとしても値は変わらない
+      const evidence = screen.getByLabelText(
+        "セキュアブート の根拠",
+      ) as HTMLTextAreaElement;
+      expect(evidence.disabled).toBe(true);
+      const before = evidence.value;
+      await user.type(evidence, "追記");
+      expect(evidence.value).toBe(before);
+      // 保存していない入力はないので、知らせずにそのまま送る
       await user.click(screen.getByRole("button", { name }));
       expect(
-        await screen.findByText(
+        screen.queryByText(
           "保存していない入力があります。先に下書きを保存してください",
         ),
-      ).toBeTruthy();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      ).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -814,5 +839,202 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
       }),
     );
     expect(await screen.findByText("版 2：差し戻し")).toBeTruthy();
+  });
+});
+
+// SC3-54：保存できない人（入力者でない・役割が分からない）と承認待ちの版では、入力欄と保存のボタンを読むだけにする
+describe("読むだけの入力の画面（docs/test-plans/SC3-54.md）", () => {
+  const fields = () => [
+    ...screen.getAllByRole("combobox"),
+    ...screen
+      .getAllByRole("textbox")
+      .filter((e) => /の根拠$/.test(e.getAttribute("aria-label") ?? "")),
+    ...screen.getAllByLabelText(/の対応予定日$/),
+  ];
+  const draft = view({ assessment: { id: 7, version: 2, status: "draft" } });
+  const pending = view({
+    assessment: { id: 7, version: 2, status: "pending" },
+    can_approve: true,
+    can_reject: true,
+  });
+  const open = async (role: string, body: AssessmentView) => {
+    stubFetch({ status: 200, body });
+    render(<AssessmentForm token="5" ecuId={12} role={role} />);
+    await screen.findByLabelText("セキュアブート の状態");
+  };
+  const allDisabled = () => {
+    expect(fields().length).toBe(9); // 3項目 × 状態・根拠・予定日
+    for (const f of fields())
+      expect((f as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "下書きを保存",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  };
+
+  it.each(["approver", "supplier_admin", "sys_admin", "reviewer"])(
+    "R1 入力者でない役割（%s）では、下書きの版でも欄と保存が使えず、読むだけと知らせる",
+    async (role) => {
+      await open(role, draft);
+      allDisabled();
+      expect(
+        screen.getByText(
+          "入力者だけが入力・保存できます（この画面は読むだけです）",
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  it("R2 入力者でも、承認待ちの版では欄と保存が使えない", async () => {
+    await open("editor", pending);
+    allDisabled();
+  });
+
+  it("R3 役割が分からない（空）ときも、読むだけにする", async () => {
+    await open("", draft);
+    allDisabled();
+  });
+
+  it.each([
+    ["まだ入力がない", null],
+    ["下書き", "draft"],
+    ["差し戻し", "rejected"],
+    ["承認済み", "approved"],
+  ] as const)(
+    "R4 入力者は、%s の版で欄を変えて保存できる",
+    async (_name, status) => {
+      const body = view({
+        assessment: status === null ? null : { id: 7, version: 2, status },
+      });
+      const fetchMock = stubFetch({ status: 200, body }, { status: 200, body });
+      render(<AssessmentForm token="5" ecuId={12} role="editor" />);
+      const evidence = await screen.findByLabelText("メッセージ認証 の根拠");
+      expect((evidence as HTMLTextAreaElement).disabled).toBe(false);
+      const user = userEvent.setup();
+      await user.selectOptions(
+        screen.getByLabelText("メッセージ認証 の状態"),
+        "done",
+      );
+      await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+      // 保存が終わるのを待つ（応答があとの テストに漏れないように。レビュー1回目の6）
+      expect(await screen.findByText("保存しました")).toBeTruthy();
+      expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("PUT");
+      expect(
+        screen.queryByText(
+          "入力者だけが入力・保存できます（この画面は読むだけです）",
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it("R5 承認者は、承認待ちの版で欄は使えないが、承認・差し戻しの理由・差し戻しは使える", async () => {
+    await open("approver", pending);
+    allDisabled();
+    expect(
+      (screen.getByRole("button", { name: "承認" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    const reason = screen.getByLabelText(
+      "差し戻しの理由",
+    ) as HTMLTextAreaElement;
+    expect(reason.disabled).toBe(false);
+    await userEvent.setup().type(reason, "根拠が足りない");
+    expect(
+      (screen.getByRole("button", { name: "差し戻し" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+});
+
+describe("読むだけの入力の画面：保存の説明（SC3-54）", () => {
+  it("R6 入力者でない人には「保存すると…」の説明を出さない。入力者には出す", async () => {
+    const approved = view({
+      assessment: { id: 7, version: 2, status: "approved" },
+    });
+    stubFetch({ status: 200, body: approved });
+    const { unmount } = render(
+      <AssessmentForm token="5" ecuId={12} role="approver" />,
+    );
+    await screen.findByLabelText("セキュアブート の状態");
+    expect(screen.queryByText(/保存すると/)).toBeNull();
+    unmount();
+    stubFetch({ status: 200, body: approved });
+    render(<AssessmentForm token="5" ecuId={12} role="editor" />);
+    expect(
+      await screen.findByText("保存すると新しい版（版 3）の下書きになります"),
+    ).toBeTruthy();
+  });
+});
+
+// SC3-54 のレビュー1回目の2〜4
+describe("読むだけの入力の画面：レビューの直し（SC3-54）", () => {
+  const draft = view({ assessment: { id: 7, version: 2, status: "draft" } });
+
+  it("R7 入力者でない人には、ログインし直す前の入力を戻さない（保存も捨てもできない入力を残さない）", async () => {
+    stubFetch({ status: 200, body: draft });
+    const onRestored = vi.fn();
+    render(
+      <AssessmentForm
+        token="5"
+        ecuId={12}
+        role="approver"
+        restore={{
+          base: draft.assessment,
+          rows: [
+            {
+              item_id: draft.entries[0]!.item_id,
+              status: "done",
+              evidence: "戻すはずのない入力",
+              planned_date: "",
+            },
+          ],
+        }}
+        onRestored={onRestored}
+      />,
+    );
+    const evidence = (await screen.findByLabelText(
+      "セキュアブート の根拠",
+    )) as HTMLTextAreaElement;
+    // サーバーの値のまま（戻すはずの入力が入っていない）
+    expect(evidence.value).toBe(draft.entries[0]!.evidence);
+    expect(evidence.value).not.toBe("戻すはずのない入力");
+    expect(screen.queryByText(/ログインし直す前の入力を戻しました/)).toBeNull();
+    expect(screen.queryByText(/前の入力は戻していません/)).toBeNull();
+    // 預かった入力は使い終えたことにして、上の部品に捨ててもらう
+    expect(onRestored).toHaveBeenCalledTimes(1);
+  });
+
+  it("R8 入力者でない人は、保存のボタン以外から送っても（フォームの送信）保存しない", async () => {
+    const fetchMock = stubFetch({ status: 200, body: draft });
+    const { container } = render(
+      <AssessmentForm token="5" ecuId={12} role="approver" />,
+    );
+    await screen.findByLabelText("セキュアブート の状態");
+    act(() => {
+      container.querySelector("form")!.requestSubmit();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 読み込みだけ。PUT を送らない
+  });
+
+  it("R9 入力者でない人には、承認待ちの版で「あとに入力できます」と出さない（読むだけの知らせと食い違うため）", async () => {
+    stubFetch({
+      status: 200,
+      body: view({
+        assessment: { id: 7, version: 2, status: "pending" },
+        can_approve: true,
+        can_reject: true,
+      }),
+    });
+    render(<AssessmentForm token="5" ecuId={12} role="approver" />);
+    await screen.findByLabelText("セキュアブート の状態");
+    expect(screen.queryByText(/承認待ちの版は保存できません/)).toBeNull();
+    expect(
+      screen.getByText(
+        "入力者だけが入力・保存できます（この画面は読むだけです）",
+      ),
+    ).toBeTruthy();
   });
 });

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app import security
 from app.api import audit, auth, comments, ecus, health, master, matrix, users
+from app.cache_control import NoStoreMiddleware
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 
@@ -41,6 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit.router)
     app.include_router(health.router)
     app.add_exception_handler(RequestValidationError, validation_error)
+    # API の応答を中継・ブラウザに保存させない（SC3-33）
+    app.add_middleware(NoStoreMiddleware)
     return app
 
 
