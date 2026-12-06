@@ -240,6 +240,30 @@ def test_csv_quotes_every_value_and_neutralizes_formulas(api: Api) -> None:
     assert body.startswith('"')
 
 
+TRICKY_SPACED = [
+    # 表計算ソフトによっては、読み込むときに先頭の空白を外したり、全角の ＝ を式とみなしたりする
+    # （SC3-17 レビュー1回目の6）
+    (' =HYPERLINK("http://example.invalid","x")', "CSV-T-5"),
+    ("＝1+1", "CSV-T-6"),
+    ("　@SUM(A1)", "CSV-T-7"),
+    ("＋1", "CSV-T-8"),
+    ("－1", "CSV-T-9"),
+    ("＠SUM(A1)", "CSV-T-10"),
+]
+
+
+@pytest.mark.parametrize(("name", "part_no"), TRICKY_SPACED)
+def test_csv_neutralizes_formulas_after_spaces_and_fullwidth(
+    api: Api, name: str, part_no: str
+) -> None:
+    s = api.session
+    new_ecu(s, part_no, name)
+    s.flush()
+    _, table = read_csv(api)
+    row = next(r for r in table[1:] if r[2] == part_no)
+    assert row[1] == "'" + name
+
+
 # ---- C5 根拠・コメントを出さない ----
 
 

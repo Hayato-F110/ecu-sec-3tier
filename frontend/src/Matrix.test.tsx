@@ -291,6 +291,122 @@ describe("一括確認マトリクス", () => {
     expect(revoked).toHaveBeenCalledWith("blob:matrix");
   });
 
+  // SC3-17 レビュー1回目の1・3：ブラウザによっては、クリックのあとで保存のための読み込みが始まる。
+  // 一時的な住所をすぐ取り消すと保存されない。また、画面に置いていないリンクの click を無視するブラウザがある
+  it("画面 C2 保存のリンクは画面に置いてから押し、一時的な住所はクリックのあとで取り消す", async () => {
+    stubMatrixServer();
+    renderMatrix();
+    await screen.findByRole("table");
+    const created = vi.fn(() => "blob:matrix");
+    const revoked = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: created,
+        revokeObjectURL: revoked,
+      }),
+    );
+    let connectedAtClick: boolean | null = null;
+    let revokedAtClick = -1;
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        connectedAtClick = this.isConnected;
+        revokedAtClick = revoked.mock.calls.length;
+      });
+    fireEvent.click(screen.getByRole("button", { name: "CSV を出力" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(connectedAtClick).toBe(true);
+    // クリックのその場では取り消さない
+    expect(revokedAtClick).toBe(0);
+    expect(revoked).not.toHaveBeenCalled();
+    // 少しあとに取り消す（一時的な住所を残し続けない）。リンクも画面から外す
+    await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:matrix"), {
+      timeout: 3000,
+    });
+    const anchor = click.mock.contexts[0] as HTMLAnchorElement;
+    expect(anchor.isConnected).toBe(false);
+  });
+
+  // SC3-17 レビュー1回目の2：条件を変えた取り直しの間・失敗のとき、前の条件の行を新しい条件の下に出さない
+  it("画面 C1 条件を変えた取り直しが失敗したら、前の条件の行を出さない", async () => {
+    const fetchMock = stubMatrixServer();
+    renderMatrix();
+    await screen.findByRole("table");
+    let fail: (r: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (fail = resolve)),
+    );
+    fireEvent.change(screen.getByLabelText("サプライヤ"), {
+      target: { value: "200" },
+    });
+    // 取り直しの間：A 社の行を B 社の条件の下に出さない
+    expect(await screen.findByText("読み込み中…")).toBeTruthy();
+    expect(screen.queryByText("DMY-A001")).toBeNull();
+    fail(new Response(JSON.stringify({ detail: "x" }), { status: 500 }));
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "API の呼び出しに失敗しました（500）",
+    );
+    expect(screen.queryByText("DMY-A001")).toBeNull();
+    // 条件は選んだまま残り、ほかの条件に変えられる
+    expect(screen.getByLabelText("サプライヤ")).toHaveProperty("value", "200");
+    // 同じ条件の読み直しが成功すれば、その条件の行が出る
+    fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
+    await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
+  });
+
+  // SC3-17 レビュー1回目の4：前の CSV の失敗の表示を、条件を変えたあとに残さない
+  it("画面 C2 CSV の出力の失敗の表示は、条件を変えると消える", async () => {
+    const fetchMock = stubMatrixServer();
+    renderMatrix();
+    await screen.findByRole("table");
+    fetchMock.mockImplementationOnce(
+      async () => new Response(JSON.stringify({ detail: "x" }), { status: 500 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "CSV を出力" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("サプライヤ"), {
+      target: { value: "200" },
+    });
+    await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // SC3-17 レビュー1回目の5：ログインし直したら、前の人の応答から作った選択肢を使わない
+  it("画面 C1 ログインが変わったら、サプライヤの選択肢を作り直す", async () => {
+    const fetchMock = stubMatrixServer();
+    const { rerender } = renderMatrix();
+    await screen.findByRole("table");
+    expect(
+      within(screen.getByLabelText("サプライヤ"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["すべて", "架空電装 A 社", "架空電装 B 社"]);
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ...SAMPLE,
+            rows: SAMPLE.rows.filter((r) => r.supplier_id === 200),
+          }),
+          { status: 200 },
+        ),
+    );
+    rerender(
+      <MemoryRouter>
+        <Matrix token="3" />
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText("サプライヤ"))
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["すべて", "架空電装 B 社"]),
+    );
+  });
+
   it.each([
     [403, "この操作の権限がありません"],
     [500, "API の呼び出しに失敗しました（500）"],
