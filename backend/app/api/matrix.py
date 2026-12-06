@@ -87,15 +87,18 @@ def get_matrix(
     return build_matrix(db, user, supplier_id, review_status, item_status)
 
 
-# CSV の値がこの文字で始まると、表計算ソフトが式として動かす（CSV injection）
-FORMULA_FIRST = ("=", "+", "-", "@", "\t", "\r")
+# CSV の値がこの文字で始まると、表計算ソフトが式として動かす（CSV injection）。
+# 全角の ＝＋－＠ も式とみなすソフトがあるので含める（SC3-17 レビュー1回目の6）
+FORMULA_FIRST = ("=", "+", "-", "@", "\t", "\r", "＝", "＋", "－", "＠")
+# 読み込むときに先頭の空白を外すソフトがあるので、空白（半角・全角）を飛ばしてから見る
+LEADING_SPACES = " 　"
 # UTF-8 の印（BOM）。Excel が文字コードを取り違えないように、CSV の先頭に付ける
 BOM = chr(0xFEFF)
 
 
 def _cell(value: object) -> str:
     text = "" if value is None else str(value)
-    return "'" + text if text.startswith(FORMULA_FIRST) else text
+    return "'" + text if text.lstrip(LEADING_SPACES).startswith(FORMULA_FIRST) else text
 
 
 @router.get(".csv", response_class=Response)

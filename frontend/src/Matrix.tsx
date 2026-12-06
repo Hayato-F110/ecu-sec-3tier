@@ -25,15 +25,27 @@ export const Matrix = ({
   /** ログインした人の役割。確認のボタンを出し分けるだけで、できるかどうかは API が決める */
   role?: string;
 }) => {
-  const [view, setView] = useState<MatrixView | null>(null);
-  const [error, setError] = useState<unknown>(null);
   const [supplier, setSupplier] = useState(""); // "" は「すべて」
   const [review, setReview] = useState<"" | ReviewStatus>("");
   const [item, setItem] = useState<"" | EntryStatus>("");
+  // 読んだ表と失敗は、どのログイン・条件のものかと一緒に持つ。今の条件と違う表は出さない
+  // （条件を変えた取り直しの間や失敗のときに、前の条件の行を新しい条件の下に出さない。SC3-17 レビュー1回目の2）
+  const key = JSON.stringify([token, supplier, review, item]);
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    view: MatrixView;
+  } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(
+    null,
+  );
   // 増えるたびに読み直す（確認のあと）
   const [reload, setReload] = useState(0);
-  // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）
-  const [suppliers, setSuppliers] = useState<[number, string][]>([]);
+  // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）。
+  // ログインが変わったら作り直す（前の人の応答から作った選択肢を使わない。レビュー1回目の5）
+  const [suppliers, setSuppliers] = useState<{
+    token: string;
+    list: [number, string][];
+  }>({ token, list: [] });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
 
@@ -46,25 +58,37 @@ export const Matrix = ({
     }).then(
       (result) => {
         if (!active) return;
-        setView(result);
-        setError(null);
+        setLoaded({ key, view: result });
+        setFailed(null);
         setSuppliers((known) => {
-          const byId = new Map(known);
+          const byId = new Map(known.token === token ? known.list : []);
           for (const r of result.rows) byId.set(r.supplier_id, r.supplier_name);
-          return byId.size === known.length ? known : [...byId];
+          return known.token === token && byId.size === known.list.length
+            ? known
+            : { token, list: [...byId] };
         });
       },
       (e: unknown) => {
         if (!active) return;
-        // 一時的な失敗では、前に読んだ表と書きかけの理由を残す
-        if (isHidden(e)) setView(null);
-        setError(e);
+        // 同じ条件の一時的な失敗では、前に読んだ表と書きかけの理由を残す
+        if (isHidden(e)) setLoaded(null);
+        setFailed({ key, error: e });
       },
     );
     return () => {
       active = false;
     };
-  }, [token, reload, supplier, review, item]);
+  }, [token, reload, supplier, review, item, key]);
+
+  const view = loaded?.view ?? null;
+  const fresh = loaded?.key === key; // 表が今のログイン・条件のものか
+  const error = failed?.key === key ? failed.error : null;
+  const supplierList = suppliers.token === token ? suppliers.list : [];
+  // 条件を変えたら、前の CSV の失敗の表示を消す（レビュー1回目の4）
+  const changeFilter = (apply: () => void) => {
+    setExportError(null);
+    apply();
+  };
 
   // 今の条件の CSV。送っている間は押せない（重ねて送らない）。失敗しても表は残す
   const exportCsv = () => {
@@ -94,7 +118,7 @@ export const Matrix = ({
     );
   if (view === null) return <p>読み込み中…</p>;
 
-  const rows = view.rows;
+  const rows = fresh ? view.rows : [];
 
   return (
     <>
@@ -103,10 +127,13 @@ export const Matrix = ({
           サプライヤ
           <select
             value={supplier}
-            onChange={(e) => setSupplier(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              changeFilter(() => setSupplier(value));
+            }}
           >
             <option value="">すべて</option>
-            {suppliers.map(([id, name]) => (
+            {supplierList.map(([id, name]) => (
               <option key={id} value={String(id)}>
                 {name}
               </option>
@@ -117,7 +144,10 @@ export const Matrix = ({
           確認状況
           <select
             value={review}
-            onChange={(e) => setReview(e.target.value as "" | ReviewStatus)}
+            onChange={(e) => {
+              const value = e.target.value as "" | ReviewStatus;
+              changeFilter(() => setReview(value));
+            }}
           >
             <option value="">すべて</option>
             {Object.entries(REVIEW_LABELS).map(([value, label]) => (
@@ -131,7 +161,10 @@ export const Matrix = ({
           状態
           <select
             value={item}
-            onChange={(e) => setItem(e.target.value as "" | EntryStatus)}
+            onChange={(e) => {
+              const value = e.target.value as "" | EntryStatus;
+              changeFilter(() => setItem(value));
+            }}
           >
             <option value="">すべて</option>
             {Object.entries(STATUS_LABELS).map(([value, label]) => (
@@ -148,7 +181,10 @@ export const Matrix = ({
       </div>
       {error !== null && <ErrorMessage error={error} />}
       {exportError !== null && <ErrorMessage error={exportError} />}
-      {rows.length === 0 ? (
+      {!fresh ? (
+        // 今の条件の表をまだ読めていない（取り直しの間・失敗）。前の条件の行は出さない
+        error === null && <p>読み込み中…</p>
+      ) : rows.length === 0 ? (
         <p>該当なし</p>
       ) : (
         <table>

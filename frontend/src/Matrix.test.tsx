@@ -288,7 +288,10 @@ describe("一括確認マトリクス", () => {
     const anchor = click.mock.contexts[0] as HTMLAnchorElement;
     expect(anchor.download).toBe("matrix.csv");
     expect(anchor.href).toBe("blob:matrix");
-    expect(revoked).toHaveBeenCalledWith("blob:matrix");
+    // 取り消しはクリックの少しあと（レビュー1回目の1）
+    await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:matrix"), {
+      timeout: 3000,
+    });
   });
 
   // SC3-17 レビュー1回目の1・3：ブラウザによっては、クリックのあとで保存のための読み込みが始まる。
@@ -362,7 +365,8 @@ describe("一括確認マトリクス", () => {
     renderMatrix();
     await screen.findByRole("table");
     fetchMock.mockImplementationOnce(
-      async () => new Response(JSON.stringify({ detail: "x" }), { status: 500 }),
+      async () =>
+        new Response(JSON.stringify({ detail: "x" }), { status: 500 }),
     );
     fireEvent.click(screen.getByRole("button", { name: "CSV を出力" }));
     expect(await screen.findByRole("alert")).toBeTruthy();

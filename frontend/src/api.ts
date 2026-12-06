@@ -273,6 +273,9 @@ const matrixQuery = (filters: MatrixFilters) => {
 export const getMatrix = (token: string, filters: MatrixFilters = {}) =>
   request<MatrixView>(token, `/api/matrix${matrixQuery(filters)}`);
 
+/** 保存のための一時的な住所を取り消すまでの時間（ミリ秒） */
+const REVOKE_DELAY_MS = 1000;
+
 /** 今の条件の CSV を読み、ブラウザに保存させる。失敗なら ApiError（表示は画面が決める） */
 export const downloadMatrixCsv = async (
   token: string,
@@ -286,13 +289,19 @@ export const downloadMatrixCsv = async (
   // 失敗の本文は JSON なので、いつもの読み方で ApiError にする
   if (!response.ok) await readResponse<never>(response);
   const url = URL.createObjectURL(await response.blob());
+  // リンクは画面に置いてから押す（置いていないリンクの click を無視するブラウザがある）。
+  // 一時的な住所は、押したあと少し待ってから取り消す（ブラウザによっては、押したあとで保存のための
+  // 読み込みが始まり、すぐ取り消すと保存されない）。SC3-17 レビュー1回目の1・3
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "matrix.csv";
+  anchor.hidden = true;
+  document.body.append(anchor);
   try {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "matrix.csv";
     anchor.click();
   } finally {
-    URL.revokeObjectURL(url);
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
   }
 };
 
