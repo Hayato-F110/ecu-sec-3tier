@@ -5,16 +5,23 @@
 - 承認済みの版だけを見せる。新しい版が承認されるまで、前の承認済みの版を見せる（決まり4）
 - 下書き・承認待ち・差し戻しの版の中身は、どの形でも返さない
 - 一覧は読むだけなので監査ログは書かない。確認完了・修正依頼は監査ログに残す
+- 絞り込み（SC3-17）は API で行う。値が決まりの外なら 422。知らない名前の条件は無視する
+- CSV の出力（SC3-17）は状態だけを出す（根拠の文・コメントは出さない）。表計算ソフトが式として
+  動かさないよう、すべての値を " で囲み、式の始まりの文字で始まる値の先頭に ' を付ける。
+  会社の外へ持ち出せる形なので、出力は監査ログに残す（条件と件数）
 """
 
-from typing import Annotated
+import csv
+import io
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, commit_with_log
-from app.deps import Db, OemUser, recheck_user, reviewer_of_ecu
+from app.deps import BIGINT_MAX, Db, OemUser, recheck_user, reviewer_of_ecu
 from app.models import (
     Assessment,
     AssessmentEntry,
@@ -28,6 +35,7 @@ from app.models import (
 from app.schemas import (
     ChangeRequestIn,
     ConfirmIn,
+    EntryStatus,
     MatrixCell,
     MatrixItem,
     MatrixRow,
@@ -38,9 +46,123 @@ from app.unread import unread_counts
 
 router = APIRouter(prefix="/api/matrix", tags=["matrix"])
 
+# 絞り込みの条件（docs/test-plans/SC3-17.md の決めたこと Q・R）。省略は「すべて」
+SupplierFilter = Annotated[int | None, Query(gt=0, le=BIGINT_MAX)]
+ReviewFilter = Annotated[Literal["unreviewed", "confirmed", "change_requested"] | None, Query()]
+ItemFilter = Annotated[EntryStatus | None, Query()]
+
+
+def build_matrix(
+    db: Db,
+    user: OemUser,
+    supplier_id: int | None,
+    review_status: str | None,
+    item_status: str | None,
+) -> MatrixView:
+    """マトリクスを作り、条件で行を絞る（JSON と CSV で同じ関数を使い、意味をそろえる）。
+    - supplier_id：その会社の ECU だけ（メーカーの会社・ない番号なら0行）
+    - review_status：承認済みの版の確認状況（承認済みの版がない行は、どれにも当たらない）
+    - item_status：その状態の対策項目を1つ以上もつ ECU（承認済みの版の状態で見る）
+    列（対策項目）は絞らない
+    """
+    view = _whole_matrix(user, db)
+    view.rows = [
+        r
+        for r in view.rows
+        if (supplier_id is None or r.supplier_id == supplier_id)
+        and (review_status is None or r.review_status == review_status)
+        and (item_status is None or any(c.status == item_status for c in r.cells))
+    ]
+    return view
+
 
 @router.get("", response_model=MatrixView)
-def get_matrix(user: OemUser, db: Db) -> MatrixView:
+def get_matrix(
+    user: OemUser,
+    db: Db,
+    supplier_id: SupplierFilter = None,
+    review_status: ReviewFilter = None,
+    item_status: ItemFilter = None,
+) -> MatrixView:
+    return build_matrix(db, user, supplier_id, review_status, item_status)
+
+
+# CSV の値がこの文字で始まると、表計算ソフトが式として動かす（CSV injection）。
+# 全角の ＝＋－＠ も式とみなすソフトがあるので含める（SC3-17 レビュー1回目の6）
+FORMULA_FIRST = ("=", "+", "-", "@", "\t", "\r", "＝", "＋", "－", "＠")
+# 読み込むときに先頭の空白を外すソフトがあるので、空白（半角・全角）を飛ばしてから見る
+LEADING_SPACES = " 　"
+# UTF-8 の印（BOM）。Excel が文字コードを取り違えないように、CSV の先頭に付ける
+BOM = chr(0xFEFF)
+
+
+def _cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text.lstrip(LEADING_SPACES).startswith(FORMULA_FIRST) else text
+
+
+@router.get(".csv", response_class=Response)
+def export_matrix_csv(
+    user: OemUser,
+    db: Db,
+    request: Request,
+    supplier_id: SupplierFilter = None,
+    review_status: ReviewFilter = None,
+    item_status: ItemFilter = None,
+) -> Response:
+    """今の条件のマトリクスを CSV で返す（決めたこと M・P）。出力したことを監査ログに残す。
+    Excel で文字化けしないよう、先頭に BOM（UTF-8 の印）を付ける
+    """
+    view = build_matrix(db, user, supplier_id, review_status, item_status)
+    out = io.StringIO()
+    writer = csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
+    writer.writerow(
+        [_cell(v) for v in ("会社", "ECU", "品番", "車種", "版", "確認状況")]
+        + [_cell(i.code) for i in view.items]
+    )
+    for r in view.rows:
+        writer.writerow(
+            [
+                _cell(v)
+                for v in (
+                    r.supplier_name,
+                    r.ecu_name,
+                    r.part_no,
+                    r.vehicle_model,
+                    r.version,
+                    r.review_status,
+                    *(c.status for c in r.cells),
+                )
+            ]
+        )
+
+    # 条件は決まりの中の値だけ（入口で確かめ済み）なので、そのまま書いても 200 文字を超えない
+    conditions = "&".join(
+        f"{k}={v}"
+        for k, v in (
+            ("supplier_id", supplier_id),
+            ("review_status", review_status),
+            ("item_status", item_status),
+        )
+        if v is not None
+    )
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            action="matrix_exported",
+            target=f"matrix:{conditions or 'all'};rows={len(view.rows)}",
+            ip=client_ip(request),
+        )
+    )
+    db.commit()
+    return Response(
+        content=BOM + out.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="matrix.csv"'},
+    )
+
+
+def _whole_matrix(user: OemUser, db: Db) -> MatrixView:
     items = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)).all()
 
     # ECU ごとの、承認済みの版の中でいちばん大きい番号（作業中の版は見ない）
