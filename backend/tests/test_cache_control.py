@@ -114,7 +114,14 @@ def test_existing_cache_control_is_replaced() -> None:
 # ---- C3 /api/ でない住所には付けない（範囲の確かめ） ----
 
 
-def test_non_api_path_is_not_marked(api: Api) -> None:
-    res = api.client.get("/openapi.json")
-    assert res.status_code == 200, "説明の画面を出す設定で流す（既定）"
+def test_non_api_path_is_not_marked() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    from app.main import create_app
+
+    # 環境変数で説明の画面を止めた環境（EC2 など）でも、出す設定で作って確かめる
+    settings = get_settings().model_copy(update={"api_docs_enabled": True})
+    res = TestClient(create_app(settings)).get("/openapi.json")
+    assert res.status_code == 200
     assert "cache-control" not in res.headers
