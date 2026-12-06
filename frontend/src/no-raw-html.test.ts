@@ -46,13 +46,22 @@ describe("検査 C4 画面のコードに、文字を HTML・プログラムと�
     ["eval(x);"],
     ["const f = new Function('return 1');"],
     ["document.write(x);"],
+    // SC3-17 レビュー2回目の3：書き足し・new なしの Function・iframe の中身・javascript: の住所・文字のタイマー
+    ["el.innerHTML += x;"],
+    ["const f = Function('return 1');"],
+    ["<iframe srcdoc={x} />"],
+    ['<a href="javascript:alert(1)">x</a>'],
+    ["setTimeout('alert(1)', 0);"],
+    ['setInterval("alert(1)", 1000);'],
   ])("見本「%s」を見つける（1つずつ足すと落ちる）", (sample) => {
     expect(findRisky(sample)).not.toEqual([]);
   });
 
   it("ふつうの書き方は見つけない", () => {
     expect(
-      findRisky("<p>{value}</p>; el.textContent = x; evaluate(x);"),
+      findRisky(
+        "<p>{value}</p>; el.textContent = x; evaluate(x); isFunction(x); setTimeout(() => x, 0);",
+      ),
     ).toEqual([]);
   });
 });

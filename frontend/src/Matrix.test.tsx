@@ -359,6 +359,37 @@ describe("一括確認マトリクス", () => {
     await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
   });
 
+  // SC3-17 レビュー2回目の1：条件を変えた取り直しが 403・404 でも、条件の欄は残し、ほかの条件に戻せる
+  it.each([403, 404])(
+    "画面 C1 条件を変えた取り直しが %i でも、条件の欄を残し、前の条件に戻せる",
+    async (status) => {
+      const fetchMock = stubMatrixServer();
+      renderMatrix();
+      await screen.findByRole("table");
+      fetchMock.mockImplementationOnce(
+        async () => new Response(JSON.stringify({ detail: "x" }), { status }),
+      );
+      fireEvent.change(screen.getByLabelText("サプライヤ"), {
+        target: { value: "200" },
+      });
+      expect(await screen.findByRole("alert")).toBeTruthy();
+      // 前の条件の行は出さない
+      expect(screen.queryByText("DMY-A001")).toBeNull();
+      // 条件の欄は残り、「すべて」に戻すと読み直して出る
+      fireEvent.change(screen.getByLabelText("サプライヤ"), {
+        target: { value: "" },
+      });
+      await waitFor(() =>
+        expect(partNos()).toEqual([
+          "DMY-A001",
+          "DMY-A002",
+          "DMY-B001",
+          "DMY-B004",
+        ]),
+      );
+    },
+  );
+
   // SC3-17 レビュー1回目の4：前の CSV の失敗の表示を、条件を変えたあとに残さない
   it("画面 C2 CSV の出力の失敗の表示は、条件を変えると消える", async () => {
     const fetchMock = stubMatrixServer();
