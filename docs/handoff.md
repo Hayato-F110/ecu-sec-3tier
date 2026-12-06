@@ -1,44 +1,44 @@
 # 引き継ぎ
 
-最終更新：2026-12-04 09:25（5時間の使用量が 94% になったため、作業を区切った）
+最終更新：2026-12-05 17:31（5時間の使用量が 94% になったため、`/end-day` で区切った）
+
+**明日（12/6）はスプリント5の最終日**。作業のあと `/design-decisions` と `/retro` を行う（スプリントは 12/6 23:00 まで）
 
 ## いまの状態
 
-- スプリント5（12/4 07:08〜12/6 23:00）。ゴール「AWS 従来型が完成し、DynamoDB のキー設計ができる」。今日は Day 13（SC3-19・SC3-71）の途中
-- **マージ済み（12/4）**：[PR #90](https://github.com/Hayato-F110/ecu-sec-3tier/pull/90)（SC3-73。Jira も完了）、[PR #91](https://github.com/Hayato-F110/ecu-sec-3tier/pull/91)（SC3-19 PR 1：`/api/health`・DB の TLS・API の説明の画面を消す設定）、[PR #92](https://github.com/Hayato-F110/ecu-sec-3tier/pull/92)（守りの決まり7の例外）
-- **SC3-19 PR 2・SC3-71**：[PR #93](https://github.com/Hayato-F110/ecu-sec-3tier/pull/93)（`feature/SC3-19-infra`、`.claude/worktrees/SC3-19`。空の tfstate があるのはこの作業場所）。レビュー2回済み、CI は全部緑。最後のレビューのあとに直したので、**マージはオーナーが決める**（AWS で M1〜M5 を確かめてから聞く）
-- **SC3-72**：`feature/SC3-72-copy-tfstate`（`.claude/worktrees/SC3-72`、push 済み）。実装・テスト（Hook 143 件）・守りを外す確かめ（9 通り中 8 通り落ちた。結果は `tmp/aws-1204/mut-sc3-72-1204.txt`）は済み。残り：`/code-review`（Hook なので2回まで）→ CI の Hook の下限を 143 に → 全体の検査 → PR
-- **SC3-27**：`feature/SC3-27-db-roles`（`.claude/worktrees/SC3-27`）。12/3 の引き継ぎのまま（main の取り込みから。`.env` に2行を足すオーナーの作業が要る）
-- SC3-17：C（CSV・絞り込み・XSS）が残り、開いたまま。SC3-37 は M4（AWS で `/docs` が出ないこと）で閉じる
+- スプリント5（12/4 07:08〜12/6 23:00）。ゴール「AWS 従来型が完成し、DynamoDB のキー設計ができる」。12/5 に終わらなかった課題の期限は、オーナーの指示で 12/6 にした（SC3-5・17・20・27・33・36・41・67・69）
+- **完了（12/5）**：SC3-19・SC3-21・SC3-71・SC3-72。AWS は 16:54〜16:57 に destroy し、消し残しは 13 種類すべて 0
+- **SC3-20**：[PR #102](https://github.com/Hayato-F110/ecu-sec-3tier/pull/102)（`feature/SC3-20-cloudfront`、`.claude/worktrees/SC3-20`）。オーナーの許可で 12/5 にマージ済み（a74e88c）。残り：AWS での確かめ M0〜M9（apply の承認が要る。`app_git_ref` は SC3-33 のマージのあとの main のコミット）。Jira は「進行中」のまま
+- **SC3-33**：`feature/SC3-33-no-store`（`.claude/worktrees/SC3-33`、push 済み）。設計案 [docs/test-plans/SC3-33.md](test-plans/SC3-33.md) はオーナーが承認済み（ブランチの中）。次はテストを先に書く（`backend/tests/test_cache_control.py`）→ 赤を確かめる → pure ASGI の middleware → `/code-review`（API の守りなので2回まで）→ PR。**SC3-20 の apply の前にマージする**
+- **SC3-17**：`feature/SC3-17-csv`（`.claude/worktrees/SC3-17`）。CI の件数（api.xml=1367・test_permission_table=120）の変更がコミットされていない。`tests/ci` の検査は、出力先の `tmp/` がその作業場所になく失敗した（中身は未確認）。次は検査を流し直す → コミット → `/code-review`（2回まで）→ PR の説明の下書き `tmp/pr-body-sc3-17c-1205.md` の API の欄を埋める → PR
+- **SC3-27**：`feature/SC3-27-db-roles`（`.claude/worktrees/SC3-27`、12/2 の途中のコミット 49d83e1）。`.env` の2行（`POSTGRES_APP_USER=ecu_sec_api`・`POSTGRES_APP_PASSWORD`）は 12/4 にオーナーが足し、件数の確かめも済んでいる。残りは Claude の作業：main の取り込み → 守りを外す確かめ・全体の検査 → `/code-review`（2回まで）→ PR。説明の「RDS でも同じ分け方」も残る
 
 ## 次にやること
 
-1. `/aws-session 開始`：残りのクレジットの確認（オーナー）→ IP は Claude が `curl -s https://checkip.amazonaws.com` で確かめる（ファイル・コミット・PR に書かない）→ `.claude/worktrees/SC3-19` で plan（`-var allowed_cidr=<IP>/32 -var app_repository=https://github.com/Hayato-F110/ecu-sec-3tier.git -var app_git_ref=37a59c1…`（main の PR #91 のマージのコミット。完全な40文字は `git rev-parse 37a59c1` で））→ 費用の表（1時間あたり約 $0.09 と EBS 30GB）→ オーナーの承認 → apply → M1〜M5 → CloudShell の VPC 環境を消す → destroy → 請求の確認
-2. PR #93 のマージをオーナーに聞く。マージしたら [docs/test-plans/SC3-19.md](test-plans/SC3-19.md) に PR 2 の決定（EBS 30GB、CPU クレジット standard、`key_name`・`replace_triggered_by` をファイルの検査に移した、残るリスク：Docker のコンテナの設定に秘密の値が残る・中継のヘッダーを信じる範囲がサブネット全体）を書き足す
-3. SC3-72 の PR（上）
-4. Day 14（SC3-20：S3 ＋ CloudFront）。スプリントの範囲が多いので、SC3-36・54・62・63・67・70 を削る案をオーナーに出す（範囲の変更はオーナーの承認が要る）
+1. `/aws-session 開始`（クレジットの確認。12/5 の請求は $0.00、月末の予想 $0.08。反映が最大 24 時間遅れるので、もう一度見る）
+2. SC3-17 の CI の件数を、検査を流し直してからコミット（SC3-33 の前でも後でもよい）
+3. SC3-33 を実装して PR・マージ
+4. SC3-20 の M0〜M9（apply の承認 → 確かめ → destroy）。M6 で CloudFront を通した API の応答に `Cache-Control: no-store` があることも見る
+5. SC3-17 の PR
+6. スプリントの最後：`/design-decisions` → `/retro`
+7. 承認をもらって片付け：SC3-19 の作業場所、マージ済みのブランチ（`feature/SC3-19-infra`・SC3-21・`feature/SC3-19-aws-results`・`feature/SC3-20-cloudfront`・`feature/SC3-20-handoff-1205`・`feature/SC3-20-handoff-main-1205`）と作業場所 `.claude/worktrees/SC3-20`、`tmp/plan-1205-1625.bin`
 
 ## オーナーにお願いすること
 
 - AWS の請求とクレジットの確認（`/aws-session` の始め）
-- apply の承認、PR #93 のマージの判断
-- SC3-27：`.env` に2行を足す（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）
+- SC3-20 の apply の承認
 
 ## つまずき防止のメモ
 
-- **`ci.yml` を変える PR を gh でマージできない**（workflow の権限がない）ときは、ブランチを分けたあとに main も `ci.yml` を変えている。main をブランチに取り込んで git で push すれば、権限を広げずにマージできる（12/4 の PR #91）
-- **lock file は Linux と Windows の両方のハッシュを持つ**。プロバイダを変えたら `terraform providers lock -platform=linux_amd64 -platform=windows_amd64`（`tests/infra` が確かめる）
+- **destroy にも plan と同じ `-var` が要る**（`allowed_cidr` は文書用の 192.0.2.1/32 でよい）。手順は `/aws-session`
+- **`ci.yml` を変える PR を gh でマージできない**（workflow の権限がない）ときは、main をブランチに取り込んで git で push してからマージする
+- **lock file は Linux と Windows の両方のハッシュを持つ**。プロバイダを変えたら `terraform providers lock -platform=linux_amd64 -platform=windows_amd64`
 - **Windows で `-filter` を付けた `terraform test` は、0 件で通ってしまう**。付けない
-- Terraform は winget で入れたので Git Bash の検索パスにない。PowerShell から `C:\Users\hayat\AppData\Local\Microsoft\WinGet\Packages\Hashicorp.Terraform_Microsoft.Winget.Source_8wekyb3d8bbwe\terraform.exe` で呼ぶ
-- **止めた pytest が動き続けることがある**（12/4 にも起きた）。止めたら `Get-CimInstance Win32_Process` で残りを確かめてから流し直す。DB を使うテストを2つ同時に流さない
+- Terraform は PowerShell から `C:\Users\hayat\AppData\Local\Microsoft\WinGet\Packages\Hashicorp.Terraform_Microsoft.Winget.Source_8wekyb3d8bbwe\terraform.exe` で呼ぶ
+- 守りを外す確かめで、プロバイダが先に止める書き換え（同時に書けない引数など）は、テストの確かめにならない。テストの条件だけが落ちる書き換えにする（12/5）
+- **止めた pytest が動き続けることがある**。止めたら `Get-CimInstance Win32_Process` で残りを確かめてから流し直す。DB を使うテストを2つ同時に流さない
 - `python3` は Windows ではストアの入口。`uv run python` を使う
-- コマンド・コミットのメッセージに状態ファイル・`.env` の文字があると、Hook `protect-secrets` が止める。文書の追記は編集の道具で
-- `infra` を `tmp` に写さない。確かめ用の写しは、写すファイルを名前で選ぶ
+- コマンド・コミットのメッセージに状態ファイル・`.env` の文字があると、Hook `protect-secrets` が止める
 - 画面のテスト（Vitest）は、ドライブ名が小文字の `c:` だと全部落ちる。PowerShell で `Set-Location 'C:\…\frontend'` してから流す
-- 守りを外す確かめの道具は `read_bytes`・`write_bytes` で書き換える（`write_text` は Windows で改行が CRLF になる）
-- ruff は `backend/` から CLAUDE.md の形で流す
-- `cd` は単独で呼ぶ。全体の検査は push の直前に1回。検査の出力は `tmp/` のファイルに書いてから読む
-- `/code-review` の結果は、受け取ったらすぐ `tmp/review-SC3-xx-<回>-MMDD.md` に保存する
-- GitHub はマージのときにリモートのブランチを消す。`git push origin --delete` の「remote ref does not exist」は失敗ではない
-- Jira の遷移は `transitionId`（31 完了・21 進行中）。開始日（customfield_10015）は遷移と別に `editJiraIssue` で
-- Docker Desktop が起動していないと、API のテストは DB に接続できず全部止まる
+- `sed` は `\u` を大文字の指示と読む。文字の置き換えは編集の道具で
+- `cd` は単独で呼ぶ。検査の出力は `tmp/` のファイルに書いてから読む（作業場所ごとに `tmp/` があるか確かめる）

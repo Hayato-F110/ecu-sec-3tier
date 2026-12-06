@@ -16,6 +16,16 @@ mock_provider "aws" {
       arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/ecu-sec-classic-app/0123456789abcdef"
     }
   }
+  mock_resource "aws_lb_listener" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:listener/app/ecu-sec-classic/0123456789abcdef/0123456789abcdef"
+    }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = {
+      arn = "arn:aws:cloudfront::123456789012:function/ecu-sec-viewer"
+    }
+  }
 }
 mock_provider "random" {}
 
@@ -55,8 +65,10 @@ run "alb" {
     error_message = "リスナーは ALB の 80 番（独自ドメインがないので HTTP。D3）"
   }
   assert {
-    condition     = aws_lb_listener.http.default_action[0].type == "forward" && aws_lb_listener.http.default_action[0].target_group_arn == aws_lb_target_group.app.arn
-    error_message = "リスナーは API のターゲットグループへ送る"
+    # SC3-20：既定は 403 に変えた。API のターゲットグループへ送るのは、秘密のヘッダーの規則に当たった要求だけ
+    # （cloudfront.tftest.hcl の T5）
+    condition     = aws_lb_listener.http.default_action[0].type == "fixed-response" && one(aws_lb_listener_rule.from_cloudfront.action).target_group_arn == aws_lb_target_group.app.arn
+    error_message = "リスナーの既定は 403 で、規則に当たった要求だけを API のターゲットグループへ送る"
   }
   assert {
     condition     = aws_lb_target_group.app.port == 8000 && aws_lb_target_group.app.protocol == "HTTP" && aws_lb_target_group.app.vpc_id == aws_vpc.main.id
@@ -72,21 +84,19 @@ run "alb" {
   }
 }
 
-# T2 alb の SG：80 番を allowed_cidr からだけ
+# T2 alb の SG：SC3-20 で「オーナーの IP からだけ」から「CloudFront の出口の一覧からだけ」に変えた。
+# 受け付けの規則は cloudfront.tftest.hcl の T4、オーナーの IP の確かめは CloudFront の関数（F1・T8）で見る。
+# ここでは、ALB の SG の受け付けの規則が、CloudFront の一覧の1つだけであることを確かめる
 run "alb_ingress" {
   command = apply
 
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.alb_from_owner.security_group_id == aws_security_group.alb.id
+    condition     = aws_vpc_security_group_ingress_rule.alb_from_cloudfront.security_group_id == aws_security_group.alb.id
     error_message = "受け付けの規則は alb の SG に付ける"
   }
   assert {
-    condition     = aws_vpc_security_group_ingress_rule.alb_from_owner.cidr_ipv4 == "203.0.113.10/32" && aws_vpc_security_group_ingress_rule.alb_from_owner.cidr_ipv6 == null && aws_vpc_security_group_ingress_rule.alb_from_owner.referenced_security_group_id == null
-    error_message = "ALB は allowed_cidr（オーナーの PC の IP /32）からだけ受け付ける"
-  }
-  assert {
-    condition     = aws_vpc_security_group_ingress_rule.alb_from_owner.from_port == 80 && aws_vpc_security_group_ingress_rule.alb_from_owner.to_port == 80 && aws_vpc_security_group_ingress_rule.alb_from_owner.ip_protocol == "tcp"
-    error_message = "ALB の受け付けは 80 番の TCP だけ"
+    condition     = aws_vpc_security_group_ingress_rule.alb_from_cloudfront.cidr_ipv4 == null && aws_vpc_security_group_ingress_rule.alb_from_cloudfront.cidr_ipv6 == null && aws_vpc_security_group_ingress_rule.alb_from_cloudfront.referenced_security_group_id == null
+    error_message = "ALB の受け付けに IP の範囲（オーナーの IP・0.0.0.0/0）を書かない"
   }
 }
 
@@ -284,8 +294,8 @@ run "iam" {
   assert {
     condition = toset(flatten([
       for s in jsondecode(aws_iam_role_policy.read_parameters.policy).Statement : s.Resource
-    ])) == toset([aws_ssm_parameter.db_password.arn, aws_ssm_parameter.jwt_secret.arn])
-    error_message = "読めるのは DB のパスワードと JWT の鍵の2つのパラメータだけ"
+    ])) == toset([aws_ssm_parameter.db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn])
+    error_message = "読めるのは DB のパスワード・JWT の鍵・画面のパスワード（SC3-20）の3つのパラメータだけ"
   }
   assert {
     condition     = aws_iam_instance_profile.app.role == aws_iam_role.app.name
