@@ -11,7 +11,7 @@
 - **SC3-20**：[PR #102](https://github.com/Hayato-F110/ecu-sec-3tier/pull/102)（`feature/SC3-20-cloudfront`、`.claude/worktrees/SC3-20`）。オーナーの許可で 12/5 にマージ済み（a74e88c）。残り：AWS での確かめ M0〜M9（apply の承認が要る。`app_git_ref` は SC3-33 のマージのあとの main のコミット）。Jira は「進行中」のまま
 - **SC3-33**：`feature/SC3-33-no-store`（`.claude/worktrees/SC3-33`、push 済み）。設計案 [docs/test-plans/SC3-33.md](test-plans/SC3-33.md) はオーナーが承認済み（ブランチの中）。次はテストを先に書く（`backend/tests/test_cache_control.py`）→ 赤を確かめる → pure ASGI の middleware → `/code-review`（API の守りなので2回まで）→ PR。**SC3-20 の apply の前にマージする**
 - **SC3-17**：`feature/SC3-17-csv`（`.claude/worktrees/SC3-17`）。CI の件数（api.xml=1367・test_permission_table=120）の変更がコミットされていない。`tests/ci` の検査は、出力先の `tmp/` がその作業場所になく失敗した（中身は未確認）。次は検査を流し直す → コミット → `/code-review`（2回まで）→ PR の説明の下書き `tmp/pr-body-sc3-17c-1205.md` の API の欄を埋める → PR
-- **SC3-27**：`.env` に2行を足すオーナーの作業待ち
+- **SC3-27**：`feature/SC3-27-db-roles`（`.claude/worktrees/SC3-27`、12/2 の途中のコミット 49d83e1）。`.env` の2行（`POSTGRES_APP_USER=ecu_sec_api`・`POSTGRES_APP_PASSWORD`）は 12/4 にオーナーが足し、件数の確かめも済んでいる。残りは Claude の作業：main の取り込み → 守りを外す確かめ・全体の検査 → `/code-review`（2回まで）→ PR。説明の「RDS でも同じ分け方」も残る
 
 ## 次にやること
 
@@ -27,7 +27,6 @@
 
 - AWS の請求とクレジットの確認（`/aws-session` の始め）
 - SC3-20 の apply の承認
-- SC3-27：`.env` に2行を足す（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）
 
 ## つまずき防止のメモ
 
