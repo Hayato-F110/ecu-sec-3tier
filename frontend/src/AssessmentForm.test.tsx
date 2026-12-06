@@ -919,6 +919,8 @@ describe("読むだけの入力の画面（docs/test-plans/SC3-54.md）", () => 
         "done",
       );
       await user.click(screen.getByRole("button", { name: "下書きを保存" }));
+      // 保存が終わるのを待つ（応答があとの テストに漏れないように。レビュー1回目の6）
+      expect(await screen.findByText("保存しました")).toBeTruthy();
       expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("PUT");
       expect(
         screen.queryByText(
@@ -963,6 +965,74 @@ describe("読むだけの入力の画面：保存の説明（SC3-54）", () => {
     render(<AssessmentForm token="5" ecuId={12} role="editor" />);
     expect(
       await screen.findByText("保存すると新しい版（版 3）の下書きになります"),
+    ).toBeTruthy();
+  });
+});
+
+// SC3-54 のレビュー1回目の2〜4
+describe("読むだけの入力の画面：レビューの直し（SC3-54）", () => {
+  const draft = view({ assessment: { id: 7, version: 2, status: "draft" } });
+
+  it("R7 入力者でない人には、ログインし直す前の入力を戻さない（保存も捨てもできない入力を残さない）", async () => {
+    stubFetch({ status: 200, body: draft });
+    const onRestored = vi.fn();
+    render(
+      <AssessmentForm
+        token="5"
+        ecuId={12}
+        role="approver"
+        restore={{
+          base: draft.assessment,
+          rows: [
+            {
+              item_id: draft.entries[0]!.item_id,
+              status: "done",
+              evidence: "戻すはずのない入力",
+              planned_date: "",
+            },
+          ],
+        }}
+        onRestored={onRestored}
+      />,
+    );
+    const evidence = (await screen.findByLabelText(
+      "セキュアブート の根拠",
+    )) as HTMLTextAreaElement;
+    expect(evidence.value).toBe("ROM の公開鍵で署名を検証");
+    expect(screen.queryByText(/ログインし直す前の入力を戻しました/)).toBeNull();
+    expect(screen.queryByText(/前の入力は戻していません/)).toBeNull();
+    // 預かった入力は使い終えたことにして、上の部品に捨ててもらう
+    expect(onRestored).toHaveBeenCalledTimes(1);
+  });
+
+  it("R8 入力者でない人は、保存のボタン以外から送っても（フォームの送信）保存しない", async () => {
+    const fetchMock = stubFetch({ status: 200, body: draft });
+    const { container } = render(
+      <AssessmentForm token="5" ecuId={12} role="approver" />,
+    );
+    await screen.findByLabelText("セキュアブート の状態");
+    act(() => {
+      container.querySelector("form")!.requestSubmit();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 読み込みだけ。PUT を送らない
+  });
+
+  it("R9 入力者でない人には、承認待ちの版で「あとに入力できます」と出さない（読むだけの知らせと食い違うため）", async () => {
+    stubFetch({
+      status: 200,
+      body: view({
+        assessment: { id: 7, version: 2, status: "pending" },
+        can_approve: true,
+        can_reject: true,
+      }),
+    });
+    render(<AssessmentForm token="5" ecuId={12} role="approver" />);
+    await screen.findByLabelText("セキュアブート の状態");
+    expect(screen.queryByText(/承認待ちの版は保存できません/)).toBeNull();
+    expect(
+      screen.getByText(
+        "入力者だけが入力・保存できます（この画面は読むだけです）",
+      ),
     ).toBeTruthy();
   });
 });
