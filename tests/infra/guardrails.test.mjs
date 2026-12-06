@@ -159,6 +159,12 @@ const FORBIDDEN = {
   // 練習用の IAM ユーザー・鍵は Claude からは作らない（CLAUDE.md の費用ゼロのガードレール）
   aws_iam_user: "IAM ユーザー（Terraform で作らない）",
   aws_iam_access_key: "IAM のアクセスキー（Terraform で作らない）",
+  // G1（SC3-20）：S3 ＋ CloudFront で使わないもの
+  aws_wafv2_web_acl: "WAF（月 5 ドルから。IP の制限は CloudFront の関数で行う）",
+  aws_s3_bucket_website_configuration: "S3 の静的ウェブサイト（CloudFront を通らずに公開される。OAC も使えない）",
+  aws_s3_bucket_acl: "S3 の ACL（公開の入口になる。バケットポリシーだけで許す）",
+  aws_s3_bucket_versioning: "S3 のバージョニング（古い版が残り、消し残しになる）",
+  aws_s3_bucket_logging: "S3 のアクセスの記録（記録が溜まり、消し残しになる）",
 };
 
 // T3 SG の規則の表（SC3-19）。どの SG に、どの名前の規則を置いてよいか。ここにない規則は止める
@@ -167,7 +173,7 @@ const ALLOWED_RULES = {
   ingress: {
     db: ["db_from_app", "db_from_admin_shell"],
     app: ["app_from_alb"],
-    alb: ["alb_from_owner"],
+    alb: ["alb_from_cloudfront"], // SC3-20：CloudFront の出口の一覧からだけ（オーナーの IP は関数で見る）
   },
   egress: {
     app: ["app_to_db", "app_https"],
@@ -224,8 +230,14 @@ export const problems = (files) => {
       if (/^\s*(insecure_)?value\s*=/m.test(b))
         found.push(`${path}: SSM に value・insecure_value（記録に残る）`);
     }
-    if (/resource\s+"random_password"/.test(text))
-      found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
+    // 例外は ALB への秘密のヘッダー（SC3-20 の D3）の1つだけ：CloudFront の custom_header と ALB の規則の
+    // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
+    // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
+    // 名前は "…" の中を全部読む（Terraform の名前には - も使える。レビュー2回目）
+    for (const m of text.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)) {
+      if (m[1] !== "origin_secret")
+        found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
+    }
     // 0.0.0.0/0・::/0 から受け付けない
     for (const b of blocks(text, "aws_vpc_security_group_ingress_rule")) {
       if (/0\.0\.0\.0\/0|::\/0/.test(b)) found.push(`${path}: だれからでも受け付ける規則`);
@@ -325,6 +337,29 @@ export const problems = (files) => {
       if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
         found.push(`${path}: RDS を作り直しても SSM のパスワードが古いまま（replace_triggered_by がない）`);
     }
+    // G1（SC3-20）：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
+    for (const b of blocks(text, "aws_cloudfront_distribution")) {
+      if (/^\s*logging_config\s*\{/m.test(b)) found.push(`${path}: CloudFront のアクセスの記録（logging_config）`);
+    }
+    // S3 の公開を止める4つは、どれも true で書く（false・書き忘れは公開の入口になる）
+    for (const b of blocks(text, "aws_s3_bucket_public_access_block")) {
+      for (const key of ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]) {
+        if (!new RegExp(`^\\s*${key}\\s*=\\s*true\\s*$`, "m").test(b))
+          found.push(`${path}: S3 の公開を止める設定 ${key} が true でない`);
+      }
+    }
+  }
+  // S3 のバケットごとに、そのバケットを指す公開を止める設定があるか（全部のファイルで見る）。
+  // 数だけでは、2つの設定が同じバケットを指すと見逃す（レビュー2回目）
+  const all = (type) => Object.values(files).flatMap((raw) => named(code(raw), type));
+  const blocked = new Set(
+    all("aws_s3_bucket_public_access_block")
+      .map(({ body }) => /^\s*bucket\s*=\s*aws_s3_bucket\.([\w-]+)\.id\s*$/m.exec(body)?.[1])
+      .filter(Boolean),
+  );
+  for (const { name } of all("aws_s3_bucket")) {
+    if (!blocked.has(name))
+      found.push(`S3 のバケット ${name} に、公開を止める設定（aws_s3_bucket_public_access_block）がない`);
   }
   return found;
 };
@@ -473,9 +508,9 @@ resource "aws_route" "public_internet" {
   route_table_id = aws_route_table.public.id
   gateway_id     = aws_internet_gateway.main.id
 }
-resource "aws_vpc_security_group_ingress_rule" "alb_from_owner" {
+resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
   security_group_id = aws_security_group.alb.id
-  cidr_ipv4         = var.allowed_cidr
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
@@ -687,5 +722,60 @@ describe("プロバイダの lock file（SC3-19 PR 2）", () => {
 }
 `;
     assert.equal(lockProblems(text).length, 1);
+  });
+});
+
+describe("S3 ＋ CloudFront の決まり（SC3-20 の G1）", () => {
+  const good = `
+resource "aws_s3_bucket" "web" {
+  bucket        = "ecu-sec-web-1"
+  force_destroy = true
+}
+resource "aws_s3_bucket_public_access_block" "web" {
+  bucket                  = aws_s3_bucket.web.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+resource "aws_cloudfront_distribution" "main" {
+  enabled = true
+  origin {
+    origin_id = "web"
+  }
+}
+resource "random_password" "origin_secret" {
+  length = 48
+}
+`;
+  const broken = {
+    WAF: `${good}\nresource "aws_wafv2_web_acl" "w" {}`,
+    "S3 の静的ウェブサイト": `${good}\nresource "aws_s3_bucket_website_configuration" "w" {}`,
+    "S3 の ACL": `${good}\nresource "aws_s3_bucket_acl" "w" {}`,
+    "S3 のバージョニング": `${good}\nresource "aws_s3_bucket_versioning" "w" {}`,
+    "S3 のアクセスの記録": `${good}\nresource "aws_s3_bucket_logging" "w" {}`,
+    "CloudFront のアクセスの記録": good.replace('origin_id = "web"\n  }', 'origin_id = "web"\n  }\n  logging_config {\n    bucket = "x"\n  }'),
+    "公開を止める設定の false": good.replace("restrict_public_buckets = true", "restrict_public_buckets = false"),
+    "公開を止める設定の書き忘れ": good.replace("  ignore_public_acls      = true\n", ""),
+    "公開を止める設定のないバケット": `${good}\nresource "aws_s3_bucket" "other" {\n  bucket = "x"\n}`,
+    // 記録に残る乱数の例外は、秘密のヘッダー（origin_secret）の1つだけ
+    "ほかの名前の random_password": `${good}\nresource "random_password" "db" {\n  length = 16\n}`,
+    // レビュー2回目：Terraform の名前には - も使える（\w だけで読むと素通りする）
+    "- を含む名前の random_password": `${good}\nresource "random_password" "db-pass" {\n  length = 16\n}`,
+    // レビュー2回目：数が合っていても、公開を止める設定が別のバケットを指していれば見つける
+    "公開を止める設定が別のバケットを指す": `${good}\nresource "aws_s3_bucket" "logs" {\n  bucket = "x"\n}\nresource "aws_s3_bucket_public_access_block" "logs" {\n  bucket                  = aws_s3_bucket.web.id\n  block_public_acls       = true\n  block_public_policy     = true\n  ignore_public_acls      = true\n  restrict_public_buckets = true\n}`,
+  };
+  it("見本の正しい書き方は通る", () => assert.deepEqual(problems({ "x.tf": good }), []));
+  for (const [name, text] of Object.entries(broken)) {
+    it(`${name}を見つける`, () => {
+      assert.notEqual(text, good); // 置き換えが空振りしていない
+      assert.equal(problems({ "x.tf": text }).length, 1, problems({ "x.tf": text }).join("\n"));
+    });
+  }
+  it("今のファイルに、S3 のバケット・公開を止める設定・ディストリビューションがある（ないことで通らない）", () => {
+    const text = Object.values(readTf()).map(code).join("\n");
+    for (const type of ["aws_s3_bucket", "aws_s3_bucket_public_access_block", "aws_cloudfront_distribution"]) {
+      assert.ok(blocks(text, type).length > 0, `${type} がない`);
+    }
   });
 });
