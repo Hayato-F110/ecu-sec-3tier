@@ -50,6 +50,7 @@ import {
   pastTranscripts,
   prBodyOf,
   reviewDecision,
+  reviewTarget,
 } from "../../.claude/hooks/review-before-pr.mjs";
 import { idleStopReason } from "../../.claude/hooks/no-idle-stop.mjs";
 import { findWaitWithoutNext, waitStopReason } from "../../.claude/hooks/wait-needs-next.mjs";
@@ -617,6 +618,135 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         reviewDecision({ ...base, cwd, entries: [], branchStart, branch: BRANCH, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past] }).block;
       assert.equal(decide(WT), false);
       assert.equal(decide(`${WT}b`), true);
+    });
+  });
+
+  // SC3-66・76：レビューの引数の対象のブランチで見分ける。引数がなければ場所で数え、そのあとの切り替えで数えなおす
+  describe("レビューの対象のブランチ（SC3-66・76）", () => {
+    const MAIN = "c:\\w\\repo";
+    const WT = "C:/w/repo/.claude/worktrees/SC3-33";
+    const X = "feature/SC3-33-no-store";
+    const reviewArgs = (cwd, args, id = "n") => [
+      { cwd, message: { content: [{ type: "tool_use", id, name: "Skill", input: { skill: "code-review", ...(args === undefined ? {} : { args }) } }] } },
+      { cwd, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: "ok" }] } },
+    ];
+    const bash = (cwd, command, id = "b") => ({
+      cwd,
+      message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] },
+    });
+    // repoRoot：元のリポジトリのいちばん上（git の共通の場所から）。ブランチ名つきのレビューは、この中だけで数える
+    const decide = (entries, extra = {}) =>
+      reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries, ...extra }).block;
+
+    test("B1 元の場所の cwd で、PR のブランチを指したレビューを数える（cd と同じ返答で呼んだ形。SC3-76）", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(`${MAIN}\\backend`, `origin/main...${X}`)]), false);
+    });
+    test("B2 同じ場所でも、ほかのブランチを指したレビューは数えない", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT, "origin/main...feature/SC3-98-y")]), true);
+    });
+    test("B3 引数なしのレビューのあとに、同じ場所でブランチを切り替えたら数えない", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(WT, "git switch feature/SC3-98-y")]), true);
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(WT, "git checkout feature/SC3-98-y")]), true);
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(MAIN, `cd ${WT} && git switch -c feature/z`)]), true);
+    });
+    test("B4 ファイルを戻す checkout は、切り替えに数えない", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(WT, "git checkout -- a.txt")]), false);
+    });
+    test("B5 ほかの場所での切り替えは、この場所のレビューを消さない", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(MAIN, "git switch main")]), false);
+    });
+    test("B6 引数から対象のブランチを読む", () => {
+      for (const args of [`origin/main...${X}`, `origin/main..${X}`, X, `high origin/main...${X}`, `--comment ${X}`]) {
+        assert.equal(reviewTarget(args), X, args);
+      }
+      for (const args of ["#105", "", undefined, "high", "--fix"]) assert.equal(reviewTarget(args), null, String(args));
+      // レビュー1回目の1・2：ブランチ名でないもの（HEAD・コミットの番号・ファイルの住所）は対象にしない（場所で数える）
+      for (const args of [
+        "origin/main...HEAD",
+        "high origin/main..@",
+        "origin/main...0c337b7",
+        "docs/test-plans/SC3-66.md",
+        "../backend/app.py",
+        "fix/x.py",
+        "feature/SC3-1-x/../../a.txt",
+      ]) {
+        assert.equal(reviewTarget(args), null, args);
+      }
+    });
+    test("B6b 対象がブランチ名でなければ、場所で数える（レビュー1回目の1）", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT, "origin/main...HEAD")]), false);
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, "origin/main...HEAD")]), true);
+    });
+    test("B10 ブランチ名つきのレビューも、tmp/ の中・ほかのリポジトリでは数えない（レビュー1回目の3）", () => {
+      const commit = bash(WT, 'git commit -m "x"');
+      assert.equal(decide([commit, ...reviewArgs(`${MAIN}\\tmp\\hook-tests-pr-1`, `origin/main...${X}`)]), true);
+      assert.equal(decide([commit, ...reviewArgs("C:/other/repo", `origin/main...${X}`)]), true);
+      // 元の場所の下・ほかの作業場所の中は、同じリポジトリなので数える
+      assert.equal(decide([commit, ...reviewArgs(`${MAIN}\\.claude\\worktrees\\SC3-20-docs`, `origin/main...${X}`)]), false);
+      // 元のリポジトリが分からなければ、PR の場所の中だけで数える
+      assert.equal(decide([commit, ...reviewArgs(MAIN, `origin/main...${X}`)], { repoRoot: null }), true);
+      assert.equal(decide([commit, ...reviewArgs(WT, `origin/main...${X}`)], { repoRoot: null }), false);
+    });
+    test("B12 前の会話の引数なしのレビューも、そのあとに PR の場所で切り替えたら数えない（レビュー2回目の1）", () => {
+      const past = (at) =>
+        reviewArgs(WT, undefined, "p").map((e) => ({ ...e, gitBranch: "main", timestamp: at }));
+      const sw = { ...bash(WT, "git switch feature/SC3-33-no-store", "s"), timestamp: "2026-11-22T13:00:00Z" };
+      const run = (entries, at) =>
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries, branchStart, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past(at)] }).block;
+      assert.equal(run([sw], "2026-11-22T12:00:00Z"), true);
+      // 切り替えのあとのレビューは数える
+      assert.equal(run([sw], "2026-11-22T14:00:00Z"), false);
+      // 時刻のない切り替えの行が混ざっても、時刻のある切り替えで見る
+      const noTime = { ...bash(WT, "git switch main", "s0") };
+      assert.equal(run([noTime, sw], "2026-11-22T12:00:00Z"), true);
+      // 前の会話の中の切り替えも見る
+      const pastWithSwitch = [...past("2026-11-22T12:00:00Z"), { ...sw, timestamp: "2026-11-22T12:30:00Z" }];
+      assert.equal(
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries: [], branchStart, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [pastWithSwitch] }).block,
+        true,
+      );
+    });
+    test("B13 origin/feature/…（GitHub 側の写し）を指したレビューは、手元のブランチのレビューに数えない（レビュー2回目の2）", () => {
+      assert.equal(reviewTarget(`origin/main...origin/${X}`), null);
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, `origin/main...origin/${X}`)]), true);
+    });
+    test("B14 1つのコマンドの中の、2つ目以降の切り替えも見る（レビュー2回目の3）", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(WT, "git checkout -- a.txt && git switch feature/SC3-98-y")]), true);
+    });
+    test("B15 gh pr checkout も切り替えに数える（レビュー2回目の4）", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT), bash(WT, "gh pr checkout 120")]), true);
+    });
+    test("B16 作業場所の中の tmp/ で呼んだ、ブランチ名つきのレビューも数えない（レビュー2回目の5）", () => {
+      const commit = bash(WT, 'git commit -m "x"');
+      assert.equal(decide([commit, ...reviewArgs(`${WT}/tmp/scratch`, `origin/main...${X}`)]), true);
+      assert.equal(decide([commit, ...reviewArgs(`${MAIN}\\.claude\\worktrees\\SC3-20\\tmp\\x`, `origin/main...${X}`)]), true);
+    });
+    test("B17 左側に点を含む範囲も読む（レビュー2回目の7）", () => {
+      assert.equal(reviewTarget(`v0.1...${X}`), X);
+      assert.equal(reviewTarget(`HEAD~1..${X}`), X);
+    });
+    test("B11 PR のブランチの前置き（refs/heads/・origin/）をそろえて比べる（レビュー1回目の6）", () => {
+      for (const branch of [`refs/heads/${X}`, `origin/${X}`]) {
+        assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, `origin/main...${X}`)], { branch }), false, branch);
+      }
+    });
+    test("B7 前の会話のレビューも、引数のブランチで見る（記録のブランチ名より引数を使う）", () => {
+      const at = "2026-11-22T12:00:00Z";
+      const past = (args) =>
+        reviewArgs(MAIN, args, "p").map((e) => ({ ...e, gitBranch: "main", timestamp: at }));
+      const run = (args) =>
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries: [], branchStart, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past(args)] }).block;
+      assert.equal(run(`origin/main...${X}`), false);
+      assert.equal(run("origin/main...feature/SC3-98-y"), true);
+    });
+    test("B8 PR のブランチが分からなければ、引数つきのレビューで通さない", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, `origin/main...${X}`)], { branch: null }), true);
+    });
+    test("B9 引数つきのレビューのあとに PR の場所でコミットしたら止める。表があれば通す", () => {
+      const entries = [...reviewArgs(MAIN, `origin/main...${X}`), bash(WT, 'git commit -m "x"')];
+      assert.equal(decide(entries, { branchStart }), true);
+      const timed = entries.map((e) => ({ ...e, timestamp: "2026-11-22T10:00:00Z" }));
+      assert.equal(decide(timed, { branchStart, prBody: TABLE }), false);
     });
   });
 
