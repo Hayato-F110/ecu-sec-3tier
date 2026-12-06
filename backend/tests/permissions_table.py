@@ -339,6 +339,13 @@ ROUTES: tuple[Route, ...] = (
         OEM,
         dict.fromkeys(OEM_ROLES, 200) | dict.fromkeys(SUPPLIER_ROLES, 403),
     ),
+    # CSV の出力（SC3-17 C1）。URL に番号がないので、マトリクスと同じくサプライヤは 403
+    Route(
+        "GET",
+        "/api/matrix.csv",
+        OEM,
+        dict.fromkeys(OEM_ROLES, 200) | dict.fromkeys(SUPPLIER_ROLES, 403),
+    ),
     # メーカー用で URL に番号を持つ。サプライヤは ECU を探す前に 403 なので、他社（B 社）から
     # 呼んでも存在しない番号と同じ 403（存在は漏れない。#5 で確かめる）
     Route(
