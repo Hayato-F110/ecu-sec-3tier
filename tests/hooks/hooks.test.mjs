@@ -634,7 +634,9 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       cwd,
       message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] },
     });
-    const decide = (entries, extra = {}) => reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, entries, ...extra }).block;
+    // repoRoot：元のリポジトリのいちばん上（git の共通の場所から）。ブランチ名つきのレビューは、この中だけで数える
+    const decide = (entries, extra = {}) =>
+      reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries, ...extra }).block;
 
     test("B1 元の場所の cwd で、PR のブランチを指したレビューを数える（cd と同じ返答で呼んだ形。SC3-76）", () => {
       assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(`${MAIN}\\backend`, `origin/main...${X}`)]), false);
@@ -658,13 +660,44 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         assert.equal(reviewTarget(args), X, args);
       }
       for (const args of ["#105", "", undefined, "high", "--fix"]) assert.equal(reviewTarget(args), null, String(args));
+      // レビュー1回目の1・2：ブランチ名でないもの（HEAD・コミットの番号・ファイルの住所）は対象にしない（場所で数える）
+      for (const args of [
+        "origin/main...HEAD",
+        "high origin/main..@",
+        "origin/main...0c337b7",
+        "docs/test-plans/SC3-66.md",
+        "../backend/app.py",
+        "fix/x.py",
+        "feature/SC3-1-x/../../a.txt",
+      ]) {
+        assert.equal(reviewTarget(args), null, args);
+      }
+    });
+    test("B6b 対象がブランチ名でなければ、場所で数える（レビュー1回目の1）", () => {
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(WT, "origin/main...HEAD")]), false);
+      assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, "origin/main...HEAD")]), true);
+    });
+    test("B10 ブランチ名つきのレビューも、tmp/ の中・ほかのリポジトリでは数えない（レビュー1回目の3）", () => {
+      const commit = bash(WT, 'git commit -m "x"');
+      assert.equal(decide([commit, ...reviewArgs(`${MAIN}\\tmp\\hook-tests-pr-1`, `origin/main...${X}`)]), true);
+      assert.equal(decide([commit, ...reviewArgs("C:/other/repo", `origin/main...${X}`)]), true);
+      // 元の場所の下・ほかの作業場所の中は、同じリポジトリなので数える
+      assert.equal(decide([commit, ...reviewArgs(`${MAIN}\\.claude\\worktrees\\SC3-20-docs`, `origin/main...${X}`)]), false);
+      // 元のリポジトリが分からなければ、PR の場所の中だけで数える
+      assert.equal(decide([commit, ...reviewArgs(MAIN, `origin/main...${X}`)], { repoRoot: null }), true);
+      assert.equal(decide([commit, ...reviewArgs(WT, `origin/main...${X}`)], { repoRoot: null }), false);
+    });
+    test("B11 PR のブランチの前置き（refs/heads/・origin/）をそろえて比べる（レビュー1回目の6）", () => {
+      for (const branch of [`refs/heads/${X}`, `origin/${X}`]) {
+        assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, `origin/main...${X}`)], { branch }), false, branch);
+      }
     });
     test("B7 前の会話のレビューも、引数のブランチで見る（記録のブランチ名より引数を使う）", () => {
       const at = "2026-11-22T12:00:00Z";
       const past = (args) =>
         reviewArgs(MAIN, args, "p").map((e) => ({ ...e, gitBranch: "main", timestamp: at }));
       const run = (args) =>
-        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, entries: [], branchStart, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past(args)] }).block;
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries: [], branchStart, lastCommit: "2026-11-22T11:00:00Z", pastEntries: [past(args)] }).block;
       assert.equal(run(`origin/main...${X}`), false);
       assert.equal(run("origin/main...feature/SC3-98-y"), true);
     });
