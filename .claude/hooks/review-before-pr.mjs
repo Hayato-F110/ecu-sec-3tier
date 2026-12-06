@@ -16,8 +16,10 @@
 // 別のリポジトリを置く所）は数えない。PR の場所は git のいちばん上（rev-parse --show-toplevel）にそろえる。
 // 限界（レビュー2回目。止める側に倒れる）：junction・subst などで開いて、git の場所と記録の場所の書き方が違うと、
 // レビューを数えずに止める。tmp/ の中のただのフォルダで呼んだレビューも数えない（作業場所の中で呼び直す）。
-// 残るリスク（SC3-48 のレビュー1回目。前からある。SC3-66）：今の会話のレビューは、ブランチ名を見ない。同じ場所でほかの
-// ブランチをレビューしてから切り替えて PR を出すと、通ることがある。
+// レビューの対象のブランチ（SC3-66・76。2026-12-06 にオーナーが承認）：/code-review の引数に対象のブランチ（X...B など）が
+// あれば、PR のブランチと同じときだけ数え、場所は見ない（cd と同じ返答で呼ぶと、記録の場所は移る前になる）。引数に
+// なければ場所で数え、そのあとに PR の場所で git switch・git checkout <ブランチ> をしていれば数えない。
+// 残るリスク：引数なしで呼び、git の切り替え以外の方法（人の操作など）でブランチを変えたときは見分けられない。
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
@@ -106,9 +108,38 @@ export const commitPlace = (command, cwd) => {
   return norm(c === null ? base : resolveIn(base, c));
 };
 
+/** コマンドがブランチの切り替え（git switch・git checkout <ブランチ>）なら、その場所。ファイルを戻す checkout（-- のあるもの）は null */
+export const switchPlace = (command, cwd) => {
+  const s = stripQuoted(command);
+  const m = s.match(new RegExp(String.raw`${AT_COMMAND}git${GIT_OPTS}\s+(switch|checkout)\b([^\n;&|]*)`, "m"));
+  if (m === null || (m[2] === "checkout" && /(^|\s)--(\s|$)/.test(m[3]))) return null;
+  const base = resolveIn(cwd ?? ".", leadingDir(s) ?? ".");
+  const c = unquote(String(m[1] ?? "").match(new RegExp(String.raw`-C\s+${PATH_ARG}(?=\s|$)`)));
+  return norm(c === null ? base : resolveIn(base, c));
+};
+
 const isReview = (input) => {
   const name = String(input?.skill ?? "");
   return name === "code-review" || name.endsWith(":code-review");
+};
+
+// レビューの重さの指定（/code-review の最初の語）。対象のブランチではない
+const LEVELS = /^(low|medium|high|xhigh|max|ultra)$/i;
+// ブランチ名とみなす頭（このプロジェクトは feature/ だけ。ファイルの住所 backend/app/x.py を取り違えない）
+const BRANCH_HEAD = /^(feature|bugfix|fix|hotfix|release|chore|docs)\//;
+
+/**
+ * /code-review の引数から、対象のブランチを読む（SC3-66・76）。「X...B」「X..B」の B か、feature/… などの語。
+ * 重さ・--comment などの指定・PR の番号は飛ばす。対象のブランチがなければ null
+ */
+export const reviewTarget = (args) => {
+  for (const word of String(args ?? "").trim().split(/\s+/)) {
+    if (word === "" || word.startsWith("-") || word.startsWith("#") || LEVELS.test(word)) continue;
+    const range = word.match(/\.\.\.?(.+)$/);
+    const name = (range ? range[1] : word).replace(/^origin\//, "");
+    if (range || BRANCH_HEAD.test(name)) return name;
+  }
+  return null;
 };
 
 /**
@@ -117,8 +148,13 @@ const isReview = (input) => {
  */
 const talkOnly = (entries) => entries.filter((e) => e?.type === undefined || e.type === "assistant" || e.type === "user");
 
-/** 成功した code-review の呼び出し（その場所のもの）。i は記録の中の順、entry は記録の行 */
-const reviewsAt = (entries, place, startCwd) => {
+/**
+ * 成功した code-review の呼び出しのうち、この PR のもの。i は記録の中の順、entry は記録の行、target は引数の対象のブランチ。
+ * 対象のブランチがあれば、PR のブランチ（branch）と同じときだけ数え、場所は見ない（cd と同じ返答で呼ぶと、記録の場所は
+ * 移る前になるため。SC3-76）。PR のブランチが分からなければ数えない。対象のブランチがなければ、場所で数え、そのあとに
+ * PR の場所でブランチを切り替えていれば数えない（ほかのブランチのレビューで通さない。SC3-66）
+ */
+const reviewsAt = (entries, place, startCwd, branch = null) => {
   const results = new Map(); // tool_use の id → エラーだったか（記録のファイルごとに見る）
   for (const e of entries) {
     for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
@@ -126,15 +162,21 @@ const reviewsAt = (entries, place, startCwd) => {
     }
   }
   const found = [];
+  let lastSwitch = -1; // PR の場所での最後のブランチの切り替え
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
     for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
-      if (c?.type !== "tool_use" || c.name !== "Skill" || !isReview(c.input)) continue;
-      if (results.get(c.id) === false && within(norm(here ?? "."), place)) found.push({ i, entry });
+      if (c?.type !== "tool_use") continue;
+      if ((c.name === "Bash" || c.name === "PowerShell") && within(switchPlace(c.input?.command, here), place)) lastSwitch = i;
+      if (c.name !== "Skill" || !isReview(c.input) || results.get(c.id) !== false) continue;
+      const target = reviewTarget(c.input?.args);
+      if (target !== null ? branch !== null && target === branch : within(norm(here ?? "."), place)) {
+        found.push({ i, entry, target });
+      }
     }
   });
-  return found;
+  return found.filter((r) => r.target !== null || r.i > lastSwitch);
 };
 
 /** 前の会話の記録のファイル：同じフォルダの、ブランチの始まりより後に変わった、今の会話でない jsonl */
@@ -192,7 +234,7 @@ export const reviewDecision = ({
       if (within(commitPlace(c.input?.command, lastCwd), place)) lastCommit = i;
     }
   });
-  const reviews = reviewsAt(entries, place, cwd);
+  const reviews = reviewsAt(entries, place, cwd, branch);
   const ok = lastCommit >= 0 ? reviews.some((r) => r.i > lastCommit) : reviews.length > 0;
   if (ok) return { block: false, reason: "" };
   // 前の会話のレビュー（SC3-48）。ブランチが分からなければ数えない（安全な側）
@@ -200,8 +242,9 @@ export const reviewDecision = ({
   const start = Date.parse(branchStart ?? "");
   const timeOf = (r) => Date.parse(r.entry?.timestamp ?? "");
   const pastReviews = pastEntries
-    .flatMap((list) => reviewsAt(talkOnly(list), place, null))
-    .filter((r) => branch !== null && (inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
+    .flatMap((list) => reviewsAt(talkOnly(list), place, null, branch))
+    // 対象のブランチを指したレビューは、記録のブランチ名より引数を使う（SC3-66・76）
+    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && timeOf(r) > start);
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = within(commitPlace(command, cwd), place);
   if (!commitsNow && pastReviews.some((r) => timeOf(r) > Date.parse(lastCommitAt ?? ""))) return { block: false, reason: "" };
