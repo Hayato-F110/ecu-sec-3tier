@@ -87,6 +87,30 @@ def test_validation_error_422_is_no_store(api: Api) -> None:
     assert_no_store(res, "422")
 
 
+# ---- C4 API がすでに付けた Cache-Control も、no-store の1つに置きかえる（D5） ----
+
+
+def test_existing_cache_control_is_replaced() -> None:
+    from fastapi import Response
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    from app.main import create_app
+
+    app = create_app(get_settings())
+
+    @app.get("/api/test-cached")
+    def cached() -> Response:
+        res = Response("x")
+        res.headers.append("Cache-Control", "max-age=60")
+        res.headers.append("Cache-Control", "public")
+        return res
+
+    res = TestClient(app).get("/api/test-cached")
+    assert res.status_code == 200
+    assert_no_store(res, "置きかえ")
+
+
 # ---- C3 /api/ でない住所には付けない（範囲の確かめ） ----
 
 
