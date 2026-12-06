@@ -10,12 +10,12 @@
 - **main**：39aa5ed（#108・#109・#110 をマージしたあと）
 - **SC3-20**：AWS での確かめ M0〜M9 が残り。前提の SC3-33 はマージ済みなので、`app_git_ref` は main のコミット（39aa5ed 以降）で plan できる
 - **SC3-27**：`feature/SC3-27-db-roles`（push 済み 6484569）。AWS の追記 A1〜A4 はオーナーが承認済みで、実装は未着手。SC3-20 の確かめのあとにマージ
-- **スプリント5の設計判断とふりかえり**：このブランチ（`feature/SC3-20-design-decisions-s5`）の `docs/design-decisions.md`・`docs/retro/sprint-5.md`。数は Jira の今の値（46 ポイント入れて 28 完了）。**オーナーの承認待ち**
+- **スプリント5の設計判断とふりかえり**：このブランチ（`feature/SC3-20-design-decisions-s5`）の `docs/design-decisions.md`・`docs/retro/sprint-5.md`。数は Jira の今の値（46 ポイント入れて 28 完了）。12/6 21:30 にオーナーが承認した
 - **未済**：CI の画面のテストの最低件数（`web.xml=282`）を 298 に上げていない（SC3-54 の分）
 
 ## 次にやること
 
-1. ふりかえりの承認をもらったら、「承認」の行を書いて Jira（SC3-20）にコメント → この PR をマージ
+1. （済み）ふりかえりの承認・Jira のコメント・PR #111 のマージ
 2. スプリント6の計画（ふりかえりの T2：入れるポイントを前の2回の完了の数 20・28 に合わせる）
 3. SC3-20：main のコミットで plan → 費用の確認（aws-cost-reviewer）→ apply の承認 → M0〜M9 → destroy。そのあと SC3-27 の A1〜A4
 4. CI の `web.xml` の最低件数を 298 に上げる（`ci.yml` と `tests/ci/ci.expected.json`）
@@ -23,7 +23,6 @@
 
 ## オーナーにお願いすること
 
-- スプリント5のふりかえりと設計判断の承認
 - SC3-20 の apply の承認（plan と費用の確認のあと）
 
 ## つまずき防止のメモ

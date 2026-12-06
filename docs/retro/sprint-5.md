@@ -1,6 +1,6 @@
 # スプリント5のふりかえり（2026-12-04〜12-06）
 
-承認：（オーナーの承認待ち）
+承認：2026-12-06 21:30 にオーナーが承認した（設計判断 `docs/design-decisions.md` のスプリント5も同時に承認）
 
 ゴール：「AWS 従来型が完成し、DynamoDB のキー設計ができる」。形は KPT（[スクラムガイド 2020](https://scrumguides.org/scrum-guide.html)「Sprint Retrospective」）。
 
