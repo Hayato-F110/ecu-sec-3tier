@@ -116,6 +116,99 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
     assert.equal(planned.status, 0);
     assert.equal(planned.stdout, "");
   });
+  // ---- /code-review 1回目の指摘の直し（R1〜R9） ----
+  test("R1：閉じない引用符（コメントの don't など）のあとの呼び出しも見る", () => {
+    const read = files({ "tmp/x/d.sh": `# don't run twice\nTF=${TF_BASH}\n"$TF" destroy -auto-approve\n` });
+    assert.ok(ask("bash tmp/x/d.sh", read));
+    assert.ok(ask("echo it\\'s && terraform apply"));
+    assert.ok(ask("cat > n.txt <<'EOF'\nit's done\nEOF\nterraform apply"));
+    // 引用符は行をまたがせないので、2行目の閉じの引用符のあとが見えなくなる。変える操作が並んでいれば確認を出す
+    assert.ok(ask('git commit -m "a\nb" && terraform apply'));
+    // terraform の名前だけの複数行のコミットのメッセージでは出さない（毎回の確認を避ける）
+    assert.ok(!ask('git commit -m "SC3-79 terraform の確かめ\n\n本文"'));
+  });
+  test("R2：決まった語・包む命令・サブシェル・& のうしろの呼び出しも見る", () => {
+    for (const command of [
+      "if true; then terraform apply plan.bin; fi",
+      "nohup terraform destroy -auto-approve > log &",
+      "(cd infra/classic && terraform apply)",
+      "terraform plan & terraform apply",
+      "echo $(terraform apply -auto-approve)",
+      "echo `terraform destroy`",
+      "time terraform apply",
+      "timeout 600 terraform destroy",
+      "sudo -E terraform apply",
+      "for d in a; do terraform -chdir=$d destroy; done",
+      "{ terraform apply; }",
+    ]) {
+      assert.ok(ask(command), command);
+    }
+  });
+  test("R3：source・.・パイプでシェルに渡す・cmd /c・iex で流すスクリプトも見る", () => {
+    const read = files({ "tmp/x/d.sh": `"${TF_BASH}" destroy\n`, "tmp/x/a.ps1": `& '${TF_WIN}' apply\n`, "tmp/x/d.bash": "terraform destroy\n" });
+    assert.ok(ask("source tmp/x/d.sh", read));
+    assert.ok(ask(". tmp/x/d.sh", read));
+    assert.ok(ask(". ./tmp/x/a.ps1", read));
+    assert.ok(ask("cat tmp/x/d.sh | bash", read));
+    assert.ok(ask("./tmp/x/d.bash", read));
+    assert.ok(ask('cmd /c "terraform apply"'));
+    assert.ok(ask("iex 'terraform destroy'"));
+    assert.ok(ask('Invoke-Expression "terraform apply"'));
+  });
+  test("R4：置き換えられない変数で呼ぶ変える操作は、確認を出す", () => {
+    assert.ok(ask('TF=$(command -v terraform); "$TF" -chdir=infra/classic destroy -auto-approve'));
+    assert.ok(ask(`export TF=${TF_BASH}; "$TF" apply`));
+    assert.ok(ask(`$tf='${TF_WIN}'; & $tf apply`));
+    assert.ok(ask("$env:TF apply"));
+    assert.ok(ask(`\uFEFF$tf = '${TF_WIN}'\n& $tf apply`));
+    // 変える操作の言葉がなければ出さない
+    assert.ok(!ask('"$TF" plan'));
+  });
+  test("R5：行の続きの記号を、もう一方のシェルのものと取り違えない", () => {
+    assert.ok(ask("echo started at `date`\nterraform apply plan.bin"));
+    assert.ok(ask("Set-Location C:\\work\\\nterraform destroy"));
+    // 続きの記号でつないだ apply は、今までどおり見る
+    assert.ok(ask("terraform \\\n  -chdir=infra/classic \\\n  apply plan.bin"));
+    assert.ok(ask("terraform `\n  -chdir=infra/classic `\n  destroy"));
+  });
+  test("R6：settings で禁じている操作は、置き場所つきでも止める", () => {
+    const aws = "'/c/Program Files/Amazon/AWSCLIV2/aws.exe'";
+    assert.equal(decideCli(`${aws} iam create-access-key --user-name x`, none).decision, "block");
+    assert.equal(decideCli(`'${TF_BASH}' state rm aws_s3_bucket.a`, none).decision, "block");
+    assert.equal(decideCli(`'${TF_BASH}' force-unlock 1`, none).decision, "block");
+    assert.equal(decideCli("aws.exe organizations list-accounts", none).decision, "block");
+  });
+  test("R7：作る・動かす・開ける操作と、terraform の state を変える操作も確認を出す", () => {
+    for (const command of [
+      "aws rds restore-db-instance-from-db-snapshot --db-instance-identifier x",
+      "aws ec2 authorize-security-group-ingress --port 22 --cidr 0.0.0.0/0",
+      "aws ec2 start-instances --instance-ids i-1",
+      "aws ssm send-command --document-name x",
+      "aws lambda invoke --function-name f out.json",
+      "terraform taint aws_instance.a",
+      "terraform untaint aws_instance.a",
+      "terraform state mv a b",
+      "terraform state push s.tfstate",
+      "terraform workspace delete w",
+      "terraform refresh",
+    ]) {
+      assert.ok(ask(command), command);
+    }
+    for (const command of ["aws ec2 describe-security-groups", "aws ssm get-parameter --name /a", "terraform state show a", "terraform workspace list"]) {
+      assert.ok(!ask(command), command);
+    }
+  });
+  test("R8：= で書いた旗と、値をとらない旗で、サービス名を読み飛ばさない", () => {
+    assert.ok(ask("aws --cli-read-timeout=0 ec2 terminate-instances --instance-ids i-1"));
+    assert.ok(ask("aws --cli-auto-prompt ec2 terminate-instances --instance-ids i-1"));
+    assert.ok(ask("aws --region=ap-northeast-1 ec2 terminate-instances --instance-ids i-1"));
+    assert.ok(ask("aws --cli-read-timeout 0 ec2 terminate-instances --instance-ids i-1"));
+  });
+  test("R9：出力の行き先がくっついていても見る", () => {
+    assert.ok(ask("terraform -chdir=infra/classic destroy>tmp/d.log"));
+    assert.ok(ask("terraform apply 2>tmp/e.log"));
+    assert.ok(ask("terraform apply &>tmp/e.log"));
+  });
   test("A10：止める判定と確認の判定が両方当たれば、止めるほうにする", () => {
     assert.equal(decideCli("aws ec2 create-nat-gateway --subnet-id x", none).decision, "block");
     assert.equal(decideCli("terraform apply", none).decision, "ask");

@@ -63,28 +63,95 @@ export const checkCli = (command) => {
 // settings の ask の決まり（Bash(terraform apply*) など）は、置き場所つき（'/c/…/terraform.exe' apply）・
 // 変数（"$TF" destroy）・スクリプトのファイルの中の呼び出しには当たらない（公式：
 // https://code.claude.com/docs/en/permissions 「What a Bash rule doesn't match」）。Hook が ask を返せば確認の画面が出る。
-// 設計案と残るリスク：docs/test-plans/SC3-79.md
+// 文字列で見るので完全ではない。迷ったら確認を出す（安全な側に倒す）。設計案と残るリスク：docs/test-plans/SC3-79.md
 
-const TF_CHANGE = new Set(["apply", "destroy", "import", "force-unlock"]);
-const AWS_CHANGE = /^(delete|terminate|create|put|modify|update)|^run-instances$/;
-const S3_CHANGE = new Set(["rm", "rb", "sync", "cp", "mv"]);
-// aws の全体の旗のうち、値を1つとるもの（値をサービス名と取り違えないため）
-const AWS_VALUE_FLAGS = new Set(["--region", "--profile", "--output", "--endpoint-url", "--query", "--color", "--ca-bundle"]);
-const SHELLS = new Set(["bash", "sh", "zsh"]);
+// 確認を出す terraform の操作（サブコマンド。state・workspace はその次の語も見る）
+const TF_CHANGE = new Set(["apply", "destroy", "import", "taint", "untaint", "refresh"]);
+const TF_STATE_CHANGE = new Set(["mv", "push", "replace-provider"]);
+// settings で禁じている（deny）操作。置き場所つきで呼んでも止める
+const TF_DENY = (words) => words[0] === "force-unlock" || (words[0] === "state" && words[1] === "rm");
+const AWS_DENY = (service, op) =>
+  (service === "iam" && /^(create-access-key|create-user|attach-user-policy|put-user-policy)$/.test(op)) ||
+  service === "organizations" ||
+  service === "account" ||
+  service === "freetier";
+// 確認を出す aws の操作（settings の ask と、作る・動かす・開ける操作）
+const AWS_CHANGE =
+  /^(delete|terminate|create|put|modify|update|start|stop|reboot|restore|authorize|revoke|attach|detach|associate|disassociate|copy|run|send|invoke|register|deregister|import|request|allocate|release|enable|disable|tag|untag|set|add|remove|reset|replace|purchase|accept|cancel)(-|$)/;
+const S3_CHANGE = new Set(["rm", "rb", "sync", "cp", "mv", "mb"]);
+// aws の全体の旗のうち、値を1つとるもの（= で書かないとき、次の語を値として飛ばす）
+const AWS_VALUE_FLAGS = new Set([
+  "--region",
+  "--profile",
+  "--output",
+  "--endpoint-url",
+  "--query",
+  "--color",
+  "--ca-bundle",
+  "--cli-read-timeout",
+  "--cli-connect-timeout",
+  "--cli-binary-format",
+  "--cli-input-json",
+  "--cli-input-yaml",
+]);
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const POWERSHELLS = new Set(["pwsh", "powershell"]);
+// 先頭に付いて、そのうしろのコマンドを動かすもの（シェルの決まった語・包む命令）
+const PREFIX_WORDS = new Set([
+  "&",
+  "!",
+  "then",
+  "do",
+  "else",
+  "elif",
+  "time",
+  "nohup",
+  "command",
+  "exec",
+  "sudo",
+  "xargs",
+  "builtin",
+  "{",
+  "(",
+]);
+const SCRIPT_EXT = /\.(sh|bash|ps1|cmd|bat)$/i;
 const MAX_DEPTH = 3;
+// 閉じない引用符があるときに見る並び：terraform（置き場所・旗つき）のうしろの変える操作、aws のうしろの変える操作
+const OPEN_QUOTE_RISK =
+  /terraform(\.exe)?['"]?(\s+-\S+)*\s+(apply|destroy|import|taint|untaint|refresh|force-unlock|state\s+(rm|mv|push))\b|\baws(\.exe)?['"]?(\s+-\S+)*\s+\S+\s+(delete|terminate|create|run-instances|put|modify|update|rm|rb|sync|cp|mv)\b/i;
+// 変える操作の言葉（置き換えられない変数で呼ぶときに見る）
+const CHANGE_WORD = /^(apply|destroy|import|taint|untaint|force-unlock|rm|rb|sync|cp|mv)$/;
 
-/** 引用符の外の &&・||・;・|・改行で分ける。行末の \ による継続はつなぐ */
-const splitSegments = (text) => {
-  const src = text.replace(/\\\r?\n/g, " ").replace(/`\r?\n/g, " ");
+/**
+ * 引用符の外の &&・||・;・|・&・改行で分ける。引用符は行をまたがせない（閉じない引用符で、
+ * あとの行が見えなくなるのを防ぐ。レビュー1回目）。引用符の外の \ は次の1文字を打ち消す。
+ * 戻り値：{ segments, open }（open は、行の終わりで閉じていない引用符があったか）
+ */
+const splitSegments = (src) => {
   const segments = [];
   let current = "";
   let quote = null;
+  let open = false;
+  const cut = () => {
+    segments.push(current);
+    current = "";
+  };
   for (let i = 0; i < src.length; i += 1) {
     const c = src[i];
+    if (c === "\n" || c === "\r") {
+      if (quote) open = true;
+      quote = null;
+      cut();
+      continue;
+    }
     if (quote) {
       if (c === quote) quote = null;
       current += c;
+      continue;
+    }
+    if (c === "\\" && i + 1 < src.length && src[i + 1] !== "\n" && src[i + 1] !== "\r") {
+      current += c + src[i + 1];
+      i += 1;
       continue;
     }
     if (c === "'" || c === '"') {
@@ -92,31 +159,41 @@ const splitSegments = (text) => {
       current += c;
       continue;
     }
-    const two = src.slice(i, i + 2);
-    if (two === "&&" || two === "||") {
-      segments.push(current);
-      current = "";
+    // 引用符の外の # からは、行の終わりまでコメント（語の途中の # は除く）
+    if (c === "#" && (current === "" || /\s$/.test(current))) {
+      while (i + 1 < src.length && src[i + 1] !== "\n" && src[i + 1] !== "\r") i += 1;
+      continue;
+    }
+    if (c === "&" && src[i + 1] === ">") {
+      current += "&>";
       i += 1;
       continue;
     }
-    if (c === ";" || c === "|" || c === "\n" || c === "\r") {
-      segments.push(current);
-      current = "";
+    if (c === ";" || c === "|" || c === "&") {
+      if (src[i + 1] === c) i += 1; // && と ||
+      cut();
       continue;
     }
     current += c;
   }
-  segments.push(current);
-  return segments.map((s) => s.trim()).filter((s) => s !== "");
+  cut();
+  if (quote) open = true;
+  return { segments: segments.map((s) => s.trim()).filter((s) => s !== ""), open };
 };
 
-/** 空白で語に分け、引用符を外す（引用符の中の空白は分けない） */
+/** 空白で語に分け、引用符を外す。引用符の外の出力の行き先（> < 2>）は、語の切れ目にする */
 const tokenize = (segment) => {
   const tokens = [];
   let current = "";
   let quote = null;
   let has = false;
-  for (const c of segment) {
+  const push = () => {
+    if (has || current !== "") tokens.push(current);
+    current = "";
+    has = false;
+  };
+  for (let i = 0; i < segment.length; i += 1) {
+    const c = segment[i];
     if (quote) {
       if (c === quote) quote = null;
       else current += c;
@@ -127,16 +204,20 @@ const tokenize = (segment) => {
       has = true;
       continue;
     }
-    if (/\s/.test(c)) {
-      if (has || current !== "") tokens.push(current);
-      current = "";
-      has = false;
+    if (c === "\\" && i + 1 < segment.length) {
+      current += segment[i + 1];
+      has = true;
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(c) || c === ">" || c === "<") {
+      push();
       continue;
     }
     current += c;
     has = true;
   }
-  if (has || current !== "") tokens.push(current);
+  push();
   return tokens;
 };
 
@@ -149,120 +230,201 @@ const programName = (token) =>
     .replace(/\.exe$/, "");
 
 const BASH_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const PS_VAR = /^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)$/i;
 
-/** 先頭の $NAME・${NAME} を、同じ文の中の代入の値に置き換える（PowerShell の変数は大文字小文字を区別しない） */
+/** $NAME・${NAME}・$env:NAME を、同じ文の中の代入の値に置き換える（名前は大文字小文字を区別しない） */
 const resolveVariable = (token, vars) => {
-  const m = token.match(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/);
+  const m = token.match(/^\$\{?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}?$/i);
   if (!m) return token;
-  return vars.get(m[1]) ?? vars.get(m[1].toLowerCase()) ?? token;
+  return vars.get(m[1].toLowerCase()) ?? token;
 };
 
-/** 1つの部分の判定。確認を出す理由の配列 */
-const checkSegment = (tokens, vars, read, depth) => {
+/** 先頭の ( { $( ` を外す（サブシェル・まとまり・コマンドの置き換え） */
+const stripOpeners = (token) => token.replace(/^(\$\(|\(|\{|`)+/, "");
+
+/** 文の中のコマンドの置き換え（$(…)・`…`）の中身 */
+const substitutions = (text) => [
+  ...[...text.matchAll(/\$\(([^()]*)\)/g)].map((m) => m[1]),
+  ...[...text.matchAll(/`([^`\n]*)`/g)].map((m) => m[1]),
+];
+
+/** 1つの部分の判定。{ deny: 理由[], ask: 理由[] } */
+const checkSegment = (rawTokens, vars, read, depth) => {
+  const none = { deny: [], ask: [] };
+  // 先頭の ( { と、語の終わりの ) }（サブシェル・まとまりの閉じ）を外す
+  const tokens = rawTokens
+    .map((t, k) => (k === 0 ? stripOpeners(t) : t).replace(/[)}]+$/, ""))
+    .filter((t) => t !== "");
   let i = 0;
-  // 前に付くもの：PowerShell の呼び出しの &、env、VAR=値
+  // 前に付くもの：&・then・nohup・env・VAR=値・timeout の秒数 など
   while (i < tokens.length) {
-    const t = tokens[i];
-    if (t === "&" || t === "env") {
+    const t = stripOpeners(tokens[i]);
+    const name = programName(t);
+    if (t === "" || PREFIX_WORDS.has(t) || PREFIX_WORDS.has(name)) {
       i += 1;
+      // 包む命令の旗（sudo -E・xargs -0 など）も飛ばす
+      while (i < tokens.length && tokens[i].startsWith("-")) i += 1;
       continue;
     }
-    const assign = t.match(BASH_ASSIGN);
-    if (assign && i + 1 < tokens.length) {
+    if (name === "env") {
+      i += 1;
+      while (i < tokens.length && (tokens[i].startsWith("-") || BASH_ASSIGN.test(tokens[i]))) i += 1;
+      continue;
+    }
+    if (name === "timeout") {
+      i += 1;
+      while (i < tokens.length && tokens[i].startsWith("-")) i += 1;
+      i += 1; // 秒数
+      continue;
+    }
+    if (BASH_ASSIGN.test(t) && i + 1 < tokens.length) {
       i += 1;
       continue;
     }
     break;
   }
-  if (i >= tokens.length) return [];
-  const head = resolveVariable(tokens[i], vars);
+  if (i >= tokens.length) return none;
+  const rawHead = stripOpeners(tokens[i]);
+  const head = resolveVariable(rawHead, vars);
   const args = tokens.slice(i + 1);
   const name = programName(head);
 
   if (name === "terraform") {
     const words = args.filter((a) => !a.startsWith("-"));
-    const sub = words[0];
-    if (TF_CHANGE.has(sub)) return [`terraform ${sub}`];
-    if (sub === "state" && words[1] === "rm") return ["terraform state rm"];
-    return [];
+    if (TF_DENY(words)) return { deny: [`terraform ${words.slice(0, 2).join(" ")}`], ask: [] };
+    if (TF_CHANGE.has(words[0])) return { deny: [], ask: [`terraform ${words[0]}`] };
+    if (words[0] === "state" && TF_STATE_CHANGE.has(words[1])) return { deny: [], ask: [`terraform state ${words[1]}`] };
+    if (words[0] === "workspace" && words[1] === "delete") return { deny: [], ask: ["terraform workspace delete"] };
+    return none;
   }
 
   if (name === "aws") {
     const words = [];
-    for (let k = 0; k < args.length; k += 1) {
+    for (let k = 0; k < args.length && words.length < 2; k += 1) {
       const a = args[k];
-      if (AWS_VALUE_FLAGS.has(a) || a.startsWith("--cli-")) {
-        k += 1;
+      if (a.startsWith("-")) {
+        if (AWS_VALUE_FLAGS.has(a)) k += 1; // = で書かない形だけ、次の語が値
         continue;
       }
-      if (a.startsWith("-")) continue;
       words.push(a);
-      if (words.length === 2) break;
     }
-    const [service, op] = words;
-    if (service === "s3" && S3_CHANGE.has(op)) return [`aws s3 ${op}`];
-    if (service && op && AWS_CHANGE.test(op)) return [`aws ${service} ${op}`];
-    return [];
+    const [service, op = ""] = words;
+    if (AWS_DENY(service, op)) return { deny: [`aws ${service} ${op}`.trim()], ask: [] };
+    if (service === "s3" && S3_CHANGE.has(op)) return { deny: [], ask: [`aws s3 ${op}`] };
+    if (service && op && AWS_CHANGE.test(op)) return { deny: [], ask: [`aws ${service} ${op}`] };
+    return none;
   }
 
-  // 文字列で渡すシェル（bash -c "…"・pwsh -Command "…"）は、その文字列も見る
+  // 文字列を渡して動かすもの（bash -c "…"・pwsh -Command "…"・cmd /c …・iex "…"）は、その文字列も見る
   if (SHELLS.has(name) || POWERSHELLS.has(name)) {
     const inline = args.findIndex((a) => /^-(c|command)$/i.test(a));
-    if (inline >= 0 && args[inline + 1] !== undefined) return checkText(args[inline + 1], read, depth + 1);
+    if (inline >= 0) return checkText(args.slice(inline + 1).join(" "), read, depth + 1);
     const fileFlag = args.findIndex((a) => /^-file$/i.test(a));
     const file = fileFlag >= 0 ? args[fileFlag + 1] : args.find((a) => !a.startsWith("-"));
     if (file !== undefined) return checkScript(file, read, depth);
-    return [];
+    // ファイルも文字列もないシェル：パイプなどで中身を受け取る（cat x.sh | bash）。中身が見えないので確認を出す
+    return { deny: [], ask: [`中身の見えないシェル（${name}）`] };
   }
+  if (name === "cmd" && args.length > 0 && /^\/[ck]$/i.test(args[0])) {
+    return checkText(args.slice(1).join(" "), read, depth + 1);
+  }
+  if (name === "iex" || name === "invoke-expression") return checkText(args.join(" "), read, depth + 1);
+  // source x.sh・. x.sh・. ./x.ps1
+  if ((name === "source" || name === ".") && args[0] !== undefined) return checkScript(args[0], read, depth);
 
   // スクリプトのファイルを直接呼ぶ（./x.sh・& ./x.ps1）
-  if (/\.(sh|ps1)$/i.test(head)) return checkScript(head, read, depth);
-  return [];
+  if (SCRIPT_EXT.test(head)) return checkScript(head, read, depth);
+
+  // 置き換えられない変数で呼ぶ形：変える操作の言葉があれば、確認を出す（何を呼ぶか分からないため）
+  if (/^\$/.test(rawHead) && head === rawHead && args.some((a) => CHANGE_WORD.test(a) || AWS_CHANGE.test(a))) {
+    return { deny: [], ask: [`置き換えられない変数で呼ぶ変える操作（${rawHead}）`] };
+  }
+  return none;
 };
 
 /** スクリプトのファイルの中身を見る。読めなければ確認を出す */
 const checkScript = (file, read, depth) => {
   const content = read(file.replace(/^\.[\\/]/, ""));
-  if (typeof content !== "string") return [`中身を読めないスクリプト（${file}）`];
+  if (typeof content !== "string") return { deny: [], ask: [`中身を読めないスクリプト（${file}）`] };
   return checkText(content, read, depth + 1);
 };
 
-/** 文（コマンドかスクリプトの中身）の判定 */
-const checkText = (text, read, depth) => {
-  if (typeof text !== "string" || depth > MAX_DEPTH) return depth > MAX_DEPTH ? ["入れ子が深いスクリプト"] : [];
-  const vars = new Map();
-  const reasons = [];
-  for (const segment of splitSegments(text)) {
-    if (segment.startsWith("#")) continue; // コメントの行
-    const tokens = tokenize(segment);
-    // 代入だけの部分：bash の NAME=値、PowerShell の $name = 値
-    if (tokens.length === 1) {
-      const assign = tokens[0].match(BASH_ASSIGN);
-      if (assign) {
-        vars.set(assign[1], assign[2]);
-        continue;
-      }
+const merge = (into, from) => {
+  into.deny.push(...from.deny);
+  into.ask.push(...from.ask);
+  return into;
+};
+
+/** 代入（bash の NAME=値・export NAME=値、PowerShell の $name = 値・$name=値）なら、vars に入れて true */
+const takeAssignment = (tokens, vars) => {
+  let t = tokens;
+  if (["export", "local", "declare", "readonly"].includes(t[0])) t = t.slice(1).filter((x) => !x.startsWith("-"));
+  if (t.length >= 1 && t.every((x) => BASH_ASSIGN.test(x))) {
+    for (const x of t) {
+      const [, name, value] = x.match(BASH_ASSIGN);
+      vars.set(name.toLowerCase(), value);
     }
-    if (tokens.length >= 3 && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(tokens[0]) && tokens[1] === "=") {
-      vars.set(tokens[0].slice(1).toLowerCase(), tokens[2]);
-      continue;
-    }
-    reasons.push(...checkSegment(tokens, vars, read, depth));
+    return true;
   }
-  return reasons;
+  // PowerShell：$name = 値（空白あり）と $name=値（空白なし）
+  if (t.length >= 3 && PS_VAR.test(t[0]) && t[1] === "=") {
+    vars.set(t[0].match(PS_VAR)[1].toLowerCase(), t[2]);
+    return true;
+  }
+  const glued = t.length === 1 && t[0].match(/^\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/i);
+  if (glued) {
+    vars.set(glued[1].toLowerCase(), glued[2]);
+    return true;
+  }
+  return false;
+};
+
+/** 1つの形（行の続きをつないだ形か、つながない形）の文を見る */
+const checkForm = (text, read, depth) => {
+  const result = { deny: [], ask: [] };
+  const vars = new Map();
+  const { segments, open } = splitSegments(text);
+  for (const segment of segments) {
+    const tokens = tokenize(segment);
+    if (tokens.length === 0) continue;
+    if (takeAssignment(tokens, vars)) continue;
+    merge(result, checkSegment(tokens, vars, read, depth));
+  }
+  // 閉じない引用符があり、terraform・aws と変える操作の言葉が並んでいれば、見落としのおそれがあるので確認を出す
+  // （名前だけで出すと、terraform を書いた複数行のコミットのメッセージのたびに確認が出るため、言葉の並びで絞る）
+  if (open && OPEN_QUOTE_RISK.test(text)) result.ask.push("引用符が閉じていない文の中の terraform・aws の変える操作");
+  return result;
+};
+
+/** 文（コマンドかスクリプトの中身）の判定。{ deny: 理由[], ask: 理由[] } */
+const checkText = (text, read, depth) => {
+  if (typeof text !== "string") return { deny: [], ask: [] };
+  if (depth > MAX_DEPTH) return { deny: [], ask: ["入れ子が深いスクリプト"] };
+  const src = text.replace(/^\uFEFF/, "");
+  const result = { deny: [], ask: [] };
+  // 行の続きの記号は、bash（\）と PowerShell（`）で違う。どちらのシェルの文かは分からないので、
+  // 続きをつないだ形と、つながない形の両方で見る（レビュー1回目）
+  merge(result, checkForm(src, read, depth));
+  merge(result, checkForm(src.replace(/\\\r?\n/g, " "), read, depth));
+  merge(result, checkForm(src.replace(/`\r?\n/g, " "), read, depth));
+  for (const inner of substitutions(src)) merge(result, checkText(inner, read, depth + 1));
+  return { deny: [...new Set(result.deny)], ask: [...new Set(result.ask)] };
 };
 
 /**
  * terraform・aws の変える操作の判定。確認を出す理由の配列（空なら何も出さない）。
  * read(file) はスクリプトのファイルの中身（読めなければ null）。テストでは差し替える。
  */
-export const checkAskCli = (command, read) => checkText(command, read, 0);
+export const checkAskCli = (command, read) => {
+  const { deny, ask } = checkText(command, read, 0);
+  return [...deny, ...ask];
+};
 
 /** 止める（block）・確認（ask）・何もしない（null）。止めるほうを先に見る */
 export const decideCli = (command, read) => {
   const block = checkCli(command);
-  if (block.length > 0) return { decision: "block", reasons: block };
-  const ask = checkAskCli(command, read);
+  const { deny, ask } = checkText(command, read, 0);
+  if (block.length > 0 || deny.length > 0) return { decision: "block", reasons: [...block, ...deny] };
   if (ask.length > 0) return { decision: "ask", reasons: ask };
   return { decision: null, reasons: [] };
 };
