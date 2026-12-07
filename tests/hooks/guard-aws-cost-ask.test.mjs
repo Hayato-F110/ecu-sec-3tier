@@ -24,7 +24,7 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
     assert.ok(ask(`& '${TF_WIN}' -chdir=infra/classic destroy`));
     assert.ok(ask(`Set-Location x; & "${TF_WIN}" apply`));
   });
-  test("A3：変える操作（apply・destroy・import・state rm・force-unlock）", () => {
+  test("A3：変える操作（apply・destroy・import）は確認、settings で禁じている state rm・force-unlock は止める", () => {
     for (const command of [
       "terraform apply",
       "terraform -chdir=infra/classic destroy -auto-approve",
@@ -208,6 +208,69 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
     assert.ok(ask("terraform -chdir=infra/classic destroy>tmp/d.log"));
     assert.ok(ask("terraform apply 2>tmp/e.log"));
     assert.ok(ask("terraform apply &>tmp/e.log"));
+  });
+  // ---- /code-review 2回目の指摘の直し（S1〜S9） ----
+  test("S1：値の分からない変数（$(…)・式）で呼ぶ変える操作は、確認を出す", () => {
+    assert.ok(ask('TF="$(command -v terraform)"; "$TF" -chdir=x destroy -auto-approve'));
+    assert.ok(ask('TF="$(which terraform)"\n"$TF" apply'));
+    assert.ok(ask("$tf = (Get-Command terraform).Source; & $tf apply"));
+    assert.ok(ask("$tf = Join-Path $env:LOCALAPPDATA 'x\\terraform.exe'; & $tf -chdir=x destroy"));
+  });
+  test("S2：PowerShell の引用符のない C:\\…\\terraform.exe も見る", () => {
+    assert.ok(ask("C:\\tools\\terraform.exe -chdir=infra/classic apply plan.bin"));
+    assert.ok(ask("& C:\\tools\\terraform.exe destroy"));
+    assert.ok(ask("Set-Location infra\\classic\\; terraform apply"));
+  });
+  test("S3：PowerShell で結果を変数に入れるコマンドも見る", () => {
+    assert.ok(ask("$out = terraform apply plan.bin"));
+    assert.ok(ask("$r = aws ec2 terminate-instances --instance-ids i-1"));
+  });
+  test("S4：値をとる旗の包む命令・PowerShell のブロックの中も見る", () => {
+    for (const command of [
+      "sudo -u me terraform apply",
+      "xargs -n 1 terraform apply",
+      "timeout -s KILL 600 terraform destroy",
+      "nice -n 10 terraform apply",
+      "Start-Process terraform -ArgumentList 'apply' -Wait",
+      "Invoke-Command -ScriptBlock { terraform apply }",
+      "Measure-Command { terraform destroy -auto-approve }",
+      "Get-ChildItem | ForEach-Object { terraform apply }",
+    ]) {
+      assert.ok(ask(command), command);
+    }
+  });
+  test("S5：aws は読むだけの操作のほかは確認を出す（deploy・publish・batch・change・website など）", () => {
+    for (const command of [
+      "aws cloudformation deploy --template-file t.yml --stack-name s",
+      "aws lambda publish-version --function-name f",
+      "aws dynamodb batch-write-item --request-items file://x.json",
+      "aws route53 change-resource-record-sets --hosted-zone-id z",
+      "aws rds promote-read-replica --db-instance-identifier x",
+      "aws s3 website s3://b --index-document index.html",
+    ]) {
+      assert.ok(ask(command), command);
+    }
+    for (const command of ["aws dynamodb batch-get-item --request-items x", "aws s3 presign s3://b/k", "aws logs filter-log-events --log-group-name g", "aws --version"]) {
+      assert.ok(!ask(command), command);
+    }
+  });
+  test("S6：同じコマンドの cd の行き先から、スクリプトのファイルを読む", () => {
+    const read = files({ "tmp/x/d.sh": "terraform plan\n", "../tmp/x/d.sh": "terraform destroy -auto-approve\n" });
+    assert.ok(ask("cd .. && bash tmp/x/d.sh", read));
+    assert.ok(!ask("bash tmp/x/d.sh", read));
+    // 行き先が分からない cd のあとは、確認を出す
+    assert.ok(ask('cd "$HOME/x" && bash tmp/x/d.sh', read));
+  });
+  test("S7：拡張子のないスクリプトと、変数で呼ぶ refresh・state push も見る", () => {
+    const read = files({ "tmp/x/destroy": "#!/usr/bin/env bash\nterraform destroy -auto-approve\n" });
+    assert.ok(ask("./tmp/x/destroy", read));
+    assert.ok(ask('"$TF" refresh'));
+    assert.ok(ask('"$TF" state push s.tfstate'));
+  });
+  test("S9：旗だけのシェル（bash --version）では確認を出さない", () => {
+    assert.ok(!ask("bash --version"));
+    assert.ok(!ask("pwsh -NoProfile -Version"));
+    assert.ok(ask("cat tmp/x/d.sh | bash -s"));
   });
   test("A10：止める判定と確認の判定が両方当たれば、止めるほうにする", () => {
     assert.equal(decideCli("aws ec2 create-nat-gateway --subnet-id x", none).decision, "block");
