@@ -1198,6 +1198,8 @@ describe("answer-in-final", () => {
   test("B4：文字のないメッセージ（画像だけ）は、数だけを見る", () => {
     const q = ["（文字なし。画像など）"];
     assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 画像 → 見ました`), []);
+    // 2件届いて答えが1行なら、数が足りないので止める（Q1）
+    assert.equal(findUnansweredMessages([q[0], q[0]], `${HEADING}\n- 画像 → 見ました`).length, 2);
   });
   // 合間の文のリンク：途中のメッセージが届いたあとに、合間の文（assistant の text）に書いたリンク
   const said = (text) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
