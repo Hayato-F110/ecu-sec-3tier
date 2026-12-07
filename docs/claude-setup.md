@@ -7,7 +7,7 @@ nori-adventure（2026-11）の設定を、このプロジェクト向けに引�
 | Hook | いつ | 何をする | 引き継ぎ |
 | --- | --- | --- | --- |
 | protect-secrets | 道具の前（読み書き・コマンド） | `.env`・鍵・`~/.aws`・`~/.ssh`・`secrets/`・**`*.tfstate`・`*.tfvars`** に触る操作と、鍵らしい文字列の書き込みを止める | 引き継ぎ＋Terraform を追加 |
-| guard-aws-cost | 道具の前（.tf の書き込み・コマンド） | NAT Gateway・マルチ AZ・Secrets Manager・ドメイン購入・RDS の外部公開・22番ポート・Elastic IP を止め、micro・small より大きいインスタンスは確認を出す | **新規**（計画書 第5章・第8章） |
+| guard-aws-cost | 道具の前（.tf の書き込み・コマンド） | NAT Gateway・マルチ AZ・Secrets Manager・ドメイン購入・RDS の外部公開・22番ポート・Elastic IP を止め、micro・small より大きいインスタンスは確認を出す。terraform の apply・destroy・import など と aws の読むだけでない操作は、置き場所の全体・つないだ形・変数・スクリプトのファイルの中でも確認を出し、settings で禁じている terraform state rm・force-unlock・IAM のキーの作成などは止める（SC3-79。settings の決まりは置き場所つきの呼び出しに当たらないため） | **新規**（計画書 第5章・第8章） |
 | guard-delete | 道具の前（コマンド） | 消す操作・履歴の書き換えに、オーナーの確認を出す | そのまま |
 | guard-no-verify | 道具の前（コマンド） | `git commit --no-verify` などの確認を飛ばす指定を止める | そのまま |
 | guard-inline-backslash | 道具の前（コマンド） | `python -c`・`node -e` の中の Windows のパス・正規表現のバックスラッシュを止める | そのまま |
