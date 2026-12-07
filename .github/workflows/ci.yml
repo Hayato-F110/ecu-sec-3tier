@@ -62,7 +62,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=145 --min-tests compose.xml=30
+        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=145 --min-tests compose.xml=43
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
@@ -134,7 +134,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1315
+          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1468
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=115
@@ -245,7 +245,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=35 --min-tests infra.xml=119
+        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests infra.xml=119
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
