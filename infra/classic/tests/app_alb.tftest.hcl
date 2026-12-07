@@ -294,8 +294,8 @@ run "iam" {
   assert {
     condition = toset(flatten([
       for s in jsondecode(aws_iam_role_policy.read_parameters.policy).Statement : s.Resource
-    ])) == toset([aws_ssm_parameter.db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn])
-    error_message = "読めるのは DB のパスワード・JWT の鍵・画面のパスワード（SC3-20）の3つのパラメータだけ"
+    ])) == toset([aws_ssm_parameter.db_password.arn, aws_ssm_parameter.app_db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn])
+    error_message = "読めるのは DB の持ち主のパスワード・API 用のパスワード（SC3-27 の A2）・JWT の鍵・画面のパスワード（SC3-20）の4つのパラメータだけ"
   }
   assert {
     condition     = aws_iam_instance_profile.app.role == aws_iam_role.app.name
@@ -344,6 +344,79 @@ run "user_data" {
   assert {
     condition     = aws_instance.app.user_data == local.user_data
     error_message = "EC2 に渡す起動の手順は local.user_data"
+  }
+}
+
+# T9 API 用の DB ユーザー（SC3-27 の A1〜A4。docs/test-plans/SC3-27.md「AWS（infra/classic）の追記」）
+# A1：API 用のパスワードは、持ち主のパスワードと同じ形（記録に残らない乱数 → SSM の標準の SecureString に書き込みだけ）
+run "app_db_password" {
+  command = plan
+
+  assert {
+    condition     = aws_ssm_parameter.app_db_password.type == "SecureString" && aws_ssm_parameter.app_db_password.tier == "Standard"
+    error_message = "API 用のパスワードは SSM の標準（無料）の SecureString に置く（A1）"
+  }
+  assert {
+    # value・random_password（記録に残る）を書いていないことは tests/infra/guardrails.test.mjs がファイルで
+    # 確かめる（value は秘密扱いで、ここでは比べられない。network_db.tftest.hcl の password_not_in_state と同じ分け方）
+    condition     = aws_ssm_parameter.app_db_password.value_wo_version == var.app_db_password_version
+    error_message = "API 用のパスワードは書き込みだけの値で置き、番号の変数（app_db_password_version）で作り直す（A1）"
+  }
+  assert {
+    condition     = aws_ssm_parameter.app_db_password.name != aws_ssm_parameter.db_password.name
+    error_message = "API 用のパスワードは、持ち主のパスワードと別の SSM の値（A1）"
+  }
+}
+
+# A4：API 用の名前は ecu_sec_api で固定し、持ち主と違う名前にする（同じだと app.db_roles が止める）
+run "app_db_user_name" {
+  command = plan
+
+  assert {
+    condition     = local.app_db_user == "ecu_sec_api" && local.app_db_user != aws_db_instance.main.username
+    error_message = "API 用の DB ユーザーは ecu_sec_api（持ち主の名前と違う。A4）"
+  }
+}
+
+# A3：起動の手順は、1回だけ動く表の準備のコンテナ（持ち主と API 用のパスワード）で
+# alembic → app.db_roles → app.seed を流し、API のコンテナには API 用のユーザーとパスワードだけを渡す
+run "user_data_splits_db_users" {
+  command = plan
+
+  assert {
+    condition     = length(split("docker run -d --name api", local.user_data)) == 2
+    error_message = "API のコンテナを起動する行は1つ（このテストはその行のあとを API の部分として見る）"
+  }
+  assert {
+    condition     = length(split("docker run --rm --name migrate", local.user_data)) == 2 && length(split("docker run --rm --name migrate", split("docker run -d --name api", local.user_data)[0])) == 2
+    error_message = "表の準備のコンテナ（migrate）を、API のコンテナより前に1回だけ動かす（A3）"
+  }
+  assert {
+    condition     = strcontains(split("docker run -d --name api", local.user_data)[0], "python -m app.db_roles")
+    error_message = "表の準備で app.db_roles を流す（API 用のユーザーと権限を付ける。A3）"
+  }
+  assert {
+    condition = alltrue([
+      for s in ["alembic upgrade head", "python -m app.db_roles", "python -m app.seed", "POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD", "-e POSTGRES_PASSWORD"] :
+      strcontains(split("docker run --rm --name migrate", split("docker run -d --name api", local.user_data)[0])[1], s)
+    ])
+    error_message = "表の準備のコンテナは、持ち主のパスワードと API 用のユーザー・パスワードを持ち、alembic → db_roles → seed を流す（A3）"
+  }
+  assert {
+    condition     = !strcontains(split("docker run -d --name api", local.user_data)[1], "POSTGRES_PASSWORD") && !strcontains(split("docker run -d --name api", local.user_data)[1], "POSTGRES_USER=")
+    error_message = "API のコンテナに、持ち主のユーザーとパスワードを渡さない（守りの決まり5を DB で守る。A3）"
+  }
+  assert {
+    condition     = strcontains(split("docker run -d --name api", local.user_data)[1], "-e POSTGRES_APP_USER=\"ecu_sec_api\"") && strcontains(split("docker run -d --name api", local.user_data)[1], "-e POSTGRES_APP_PASSWORD")
+    error_message = "API のコンテナには、API 用のユーザー（ecu_sec_api）とパスワードを渡す（A3・A4）"
+  }
+  assert {
+    condition     = !strcontains(split("docker run -d --name api", local.user_data)[1], "alembic") && !strcontains(split("docker run -d --name api", local.user_data)[1], "app.seed")
+    error_message = "API のコンテナは表の準備をしない（API 用のユーザーには表を変える権限がない。A3）"
+  }
+  assert {
+    condition     = strcontains(local.user_data, aws_ssm_parameter.app_db_password.name)
+    error_message = "API 用のパスワードは、起動のときに SSM から読む（A2）"
   }
 }
 
