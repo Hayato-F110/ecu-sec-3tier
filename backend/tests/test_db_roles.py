@@ -55,6 +55,9 @@ def drop_role() -> None:
 
 @pytest.fixture(scope="module")
 def roles_url() -> Iterator[URL]:
+    # 前の実行が途中で止まると、ROLES_DB に API 用のユーザーへの権限が残り、ロールを消せない。
+    # 終わりと同じ順（DB を消してからロール）で片付ける（レビュー1回目）
+    drop_test_database(ROLES_DB)
     drop_role()
     url = recreate_test_database(ROLES_DB)
     command.upgrade(alembic_config(url), "head")
@@ -273,26 +276,95 @@ def test_apply_removes_membership_and_public_create(owner: Connection, password:
 
     新しく作った API 用のユーザーは、もともと役割に入っておらず、PostgreSQL 15 からは PUBLIC の
     CREATE も既定で外れているので、外す処理を消しても前のテストは落ちなかった（守りを外す確かめ。
-    2026-12-07）。先に付けてから流して確かめる。変更は接続を閉じるときに巻き戻る。
+    2026-12-07）。先に付けてから流して確かめる。ロールは DB をまたいで残るので、終わりに消す
+    （持ち主の接続は AUTOCOMMIT で、巻き戻らない。レビュー1回目）。
     """
+    owner.execute(text('DROP ROLE IF EXISTS "sc3_27_parent"'))
     owner.execute(text('CREATE ROLE "sc3_27_parent" NOLOGIN'))
-    owner.execute(text(f'GRANT "sc3_27_parent" TO "{APP_ROLE}"'))
-    owner.execute(text("GRANT CREATE ON SCHEMA public TO PUBLIC"))
-    assert owner.scalar(
-        text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
+    try:
+        owner.execute(text(f'GRANT "sc3_27_parent" TO "{APP_ROLE}"'))
+        owner.execute(text("GRANT CREATE ON SCHEMA public TO PUBLIC"))
+        assert owner.scalar(
+            text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
+        )
+        db_roles.apply(owner, APP_ROLE, password)
+        member_of = owner.scalar(
+            text(
+                "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
+                "WHERE r.rolname = :r"
+            ),
+            {"r": APP_ROLE},
+        )
+        assert member_of == 0
+        assert not owner.scalar(
+            text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
+        )
+    finally:
+        owner.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
+        owner.execute(text('DROP ROLE IF EXISTS "sc3_27_parent"'))
+
+
+def test_set_role_twice_as_non_superuser(owner: Connection) -> None:
+    """RDS の管理者のように superuser でない持ち主でも、2回目（ALTER ROLE）が断られない。
+
+    PostgreSQL は、値が同じでも NOSUPERUSER などを書くだけで断る（2026-12-07 に手元の 18.7 で
+    確かめた。レビュー1回目）。EC2 を作り直すたびに流れるので、2回目で止まると API が起動しない。
+    """
+    admin, role = "sc3_27_try_admin", "sc3_27_try_app"
+    for name in (role, admin):
+        owner.execute(text(f'DROP ROLE IF EXISTS "{name}"'))
+    owner.execute(text(f'CREATE ROLE "{admin}" NOLOGIN CREATEROLE'))
+    try:
+        owner.execute(text(f'SET ROLE "{admin}"'))
+        db_roles.set_role(owner, role, secrets.token_urlsafe(16))
+        db_roles.set_role(owner, role, secrets.token_urlsafe(16))
+        owner.execute(text("RESET ROLE"))
+        row = owner.execute(
+            text(
+                "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit, "
+                "rolreplication, rolbypassrls FROM pg_roles WHERE rolname = :r"
+            ),
+            {"r": role},
+        ).one()
+        assert tuple(row) == (True, False, False, False, False, False, False)
+    finally:
+        owner.execute(text("RESET ROLE"))
+        for name in (role, admin):
+            owner.execute(text(f'DROP ROLE IF EXISTS "{name}"'))
+
+
+def test_password_is_sent_as_scram_verifier(owner: Connection, password: str) -> None:
+    """パスワードは手元で SCRAM-SHA-256 の形にして送る（文の記録に平文を残さない。レビュー1回目）。
+
+    つながること自体は test_apply_with_new_password_replaces_old で確かめる。
+    """
+    verifier = db_roles.scram_verifier(password)
+    assert verifier.startswith("SCRAM-SHA-256$4096:")
+    assert password not in verifier
+    stored = owner.scalar(
+        text("SELECT rolpassword FROM pg_authid WHERE rolname = :r"), {"r": APP_ROLE}
     )
-    db_roles.apply(owner, APP_ROLE, password)
-    member_of = owner.scalar(
-        text(
-            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
-            "WHERE r.rolname = :r"
-        ),
-        {"r": APP_ROLE},
-    )
-    assert member_of == 0
-    assert not owner.scalar(
-        text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
-    )
+    assert stored.startswith("SCRAM-SHA-256$4096:")
+
+
+def test_apply_stops_when_another_grantor_left_privileges(owner: Connection, password: str) -> None:
+    """ほかのユーザーが付けた権限は REVOKE で外れない（公式：sql-revoke.html）。流したあとに確かめ、
+    残っていれば止める（RDS で監査ログの DELETE が残るのを防ぐ。レビュー1回目）。"""
+    other = "sc3_27_other_grantor"
+    owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
+    owner.execute(text(f'CREATE ROLE "{other}" NOLOGIN'))
+    try:
+        owner.execute(text(f'GRANT DELETE ON audit_logs TO "{other}" WITH GRANT OPTION'))
+        owner.execute(text(f'SET ROLE "{other}"'))
+        owner.execute(text(f'GRANT DELETE ON audit_logs TO "{APP_ROLE}"'))
+        owner.execute(text("RESET ROLE"))
+        with pytest.raises(db_roles.RoleError, match="外せない権限"):
+            db_roles.apply(owner, APP_ROLE, password)
+    finally:
+        owner.execute(text("RESET ROLE"))
+        owner.execute(text(f'REVOKE ALL ON audit_logs FROM "{other}" CASCADE'))
+        owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
+        db_roles.apply(owner, APP_ROLE, password)
 
 
 def test_apply_with_new_password_replaces_old(

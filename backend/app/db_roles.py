@@ -7,6 +7,10 @@
 出典：https://www.postgresql.org/docs/18/ddl-priv.html
 """
 
+import base64
+import hashlib
+import hmac
+import os
 import re
 import sys
 
@@ -45,6 +49,9 @@ IGNORED = {"alembic_version"}
 # ほかの役割の権限を引き継がない
 ROLE_OPTIONS = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
 ROLE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+# SCRAM-SHA-256 の回数と塩の長さ（PostgreSQL の既定と同じ：scram_iterations=4096、塩 16バイト）
+SCRAM_ITERATIONS = 4096
+SCRAM_SALT_BYTES = 16
 
 
 class RoleError(Exception):
@@ -100,6 +107,46 @@ def apply(conn: Connection, role: str, password: str) -> None:
         conn.execute(text(f"GRANT {', '.join(sorted(privileges))} ON public.{q(table)} TO {r}"))
     # 番号の採番（nextval）には USAGE だけを付ける（SELECT・UPDATE は値を読む・変えるので付けない）
     conn.execute(text(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {r}"))
+    verify(conn, role)
+
+
+def verify(conn: Connection, role: str) -> None:
+    """付け直したあとの権限が、一覧（GRANTS）とちょうど同じかを確かめる。違えば止める。
+
+    REVOKE は、自分が付けた権限しか外さない（公式：
+    https://www.postgresql.org/docs/current/sql-revoke.html の「A user can only revoke
+    privileges that were granted directly by that user」）。RDS のように持ち主が superuser で
+    ないと、ほかのユーザーが付けた権限が警告だけで残るので、結果を見る（レビュー1回目）。
+    """
+    rows = conn.execute(
+        text(
+            "SELECT c.relname, a.privilege_type FROM pg_class c "
+            "CROSS JOIN LATERAL aclexplode(c.relacl) a "
+            "JOIN pg_roles g ON g.oid = a.grantee "
+            "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') "
+            "AND g.rolname = :r"
+        ),
+        {"r": role},
+    ).all()
+    actual: dict[str, set[str]] = {}
+    for table, privilege in rows:
+        actual.setdefault(table, set()).add(privilege)
+    expected = {table: set(privileges) for table, privileges in GRANTS.items()}
+    member_of = conn.scalar(
+        text(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
+            "WHERE r.rolname = :r"
+        ),
+        {"r": role},
+    )
+    can_create = conn.scalar(
+        text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": role}
+    )
+    if actual != expected or member_of or can_create:
+        raise RoleError(
+            "外せない権限が残っています（ほかのユーザーが付けた権限・役割など）。"
+            "DB の管理者が外してから、もう一度流してください"
+        )
 
 
 def refuse_owner_or_admin(conn: Connection, role: str) -> None:
@@ -131,12 +178,64 @@ def refuse_owner_or_admin(conn: Connection, role: str) -> None:
         )
 
 
+def scram_verifier(password: str, salt: bytes | None = None) -> str:
+    """パスワードを、手元で SCRAM-SHA-256 の形（サーバーが保存する値）にする。
+
+    PostgreSQL は、この形の値を受け取ると、そのまま保存する（公式：sql-createrole.html の
+    「already in MD5-encrypted or SCRAM-encrypted format」）。平文を文に入れないので、DB の記録
+    （誤りのときの文の記録など）にパスワードが残らない（レビュー1回目）。作り方は RFC 5802・7677
+    （SaltedPassword＝PBKDF2、StoredKey＝H(HMAC(SaltedPassword, "Client Key"))、
+    ServerKey＝HMAC(SaltedPassword, "Server Key")）。パスワードは英数字と記号だけを使う前提で、
+    SASLprep（文字の正規化）はしない（英数字と記号では変わらない）。
+    """
+    salt = salt if salt is not None else os.urandom(SCRAM_SALT_BYTES)
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, SCRAM_ITERATIONS)
+    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
+    stored_key = hashlib.sha256(client_key).digest()
+    server_key = hmac.new(salted, b"Server Key", hashlib.sha256).digest()
+    b64 = lambda raw: base64.b64encode(raw).decode("ascii")  # noqa: E731
+    return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
 def set_role(conn: Connection, role: str, password: str) -> None:
-    """ユーザーを作る・直す。パスワードは文に入るので、誤りは元の文を出さずに知らせる。"""
-    exists = conn.scalar(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role})
-    verb = "ALTER" if exists else "CREATE"
-    query = sql.SQL(f"{verb} ROLE {{}} WITH {ROLE_OPTIONS} PASSWORD {{}}").format(
-        sql.Identifier(role), sql.Literal(password)
+    """ユーザーを作る・直す。誤りは元の文を出さずに知らせる。
+
+    既にあるときは、今と違う属性だけを ALTER ROLE に書く。superuser でない持ち主（RDS の管理者）は、
+    値が同じでも NOSUPERUSER・NOREPLICATION・NOBYPASSRLS・NOCREATEDB を書くだけで断られるため
+    （2026-12-07 に手元の PostgreSQL 18.7 で確かめた。レビュー1回目）。
+    """
+    row = conn.execute(
+        text(
+            "SELECT rolcanlogin, rolcreatedb, rolinherit, rolsuper, rolcreaterole, "
+            "rolreplication, rolbypassrls FROM pg_roles WHERE rolname = :r"
+        ),
+        {"r": role},
+    ).one_or_none()
+    if row is None:
+        verb = "CREATE"
+        options = ROLE_OPTIONS
+    else:
+        verb = "ALTER"
+        login, createdb, inherit, superuser, createrole, replication, bypassrls = row
+        # 管理者・ユーザーを作れる・複製・RLS を飛ばせるロールは、直さずに止める
+        # （superuser でない持ち主には直せない。refuse_owner_or_admin でも止める）
+        if superuser or createrole or replication or bypassrls:
+            raise RoleError(
+                "API 用の DB ユーザーが、管理者・ユーザーを作れる・複製・RLS を飛ばせる"
+                "属性を持っています。別の名前にしてください"
+            )
+        changes = [
+            word
+            for word, needed in (
+                ("LOGIN", not login),
+                ("NOCREATEDB", createdb),
+                ("NOINHERIT", inherit),
+            )
+            if needed
+        ]
+        options = " ".join(changes)
+    query = sql.SQL(f"{verb} ROLE {{}} WITH {options} PASSWORD {{}}").format(
+        sql.Identifier(role), sql.Literal(scram_verifier(password))
     )
     raw = conn.connection.driver_connection
     if not isinstance(raw, psycopg.Connection):
