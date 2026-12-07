@@ -268,6 +268,33 @@ def test_apply_removes_extra_privileges(owner: Connection, password: str) -> Non
     )
 
 
+def test_apply_removes_membership_and_public_create(owner: Connection, password: str) -> None:
+    """ほかの役割に入れられていても、だれでも public に表を作れる形に戻されていても、外れる。
+
+    新しく作った API 用のユーザーは、もともと役割に入っておらず、PostgreSQL 15 からは PUBLIC の
+    CREATE も既定で外れているので、外す処理を消しても前のテストは落ちなかった（守りを外す確かめ。
+    2026-12-07）。先に付けてから流して確かめる。変更は接続を閉じるときに巻き戻る。
+    """
+    owner.execute(text('CREATE ROLE "sc3_27_parent" NOLOGIN'))
+    owner.execute(text(f'GRANT "sc3_27_parent" TO "{APP_ROLE}"'))
+    owner.execute(text("GRANT CREATE ON SCHEMA public TO PUBLIC"))
+    assert owner.scalar(
+        text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
+    )
+    db_roles.apply(owner, APP_ROLE, password)
+    member_of = owner.scalar(
+        text(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
+            "WHERE r.rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    )
+    assert member_of == 0
+    assert not owner.scalar(
+        text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": APP_ROLE}
+    )
+
+
 def test_apply_with_new_password_replaces_old(
     roles_url: URL, owner: Connection, password: str
 ) -> None:
