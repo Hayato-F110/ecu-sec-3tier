@@ -1260,6 +1260,40 @@ describe("answer-in-final", () => {
     const img = ["（文字なし。画像など）", "（文字なし。画像など）", "（文字なし。画像など）"];
     assert.equal(findUnansweredMessages(img, `${HEADING}\n- 1枚目\n- 2枚目`).length, 1);
   });
+  // ---- /code-review 2回目（最後）の指摘の直し（D1〜D5） ----
+  const toolUse = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: {} }] } });
+  test("D1：止められた前の返答のあとに道具を使ったら、その返答は見えないものとして合わせない", () => {
+    const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });
+    const first = `${HEADING}\n- 「React って何?」→ 部品`;
+    const opts = { acrossStops: true };
+    // 止められた → 道具を使った → 見出しのない返答：前の返答は合間の文になったので、見出しがないとして止める
+    const j1 = [owner, queued("React って何?"), said(first), stopSummary, toolUse].join("\n");
+    assert.notEqual(findMissingAnswerSection(["React って何?"], visibleReplies(j1, "作業です。", opts)), null);
+    // 合間の文 → 道具 → 文のない最後の記録で止められた：合間の文を、止められた返答として拾わない
+    const j2 = [owner, queued("React って何?"), said(first), toolUse, stopSummary].join("\n");
+    assert.equal(visibleReplies(j2, "作業です。", opts), "作業です。");
+  });
+  test("D2：書き直しで見出しなしの行だけを書いても、答えとして数える（前の返答の答えの節のあとに別の見出しがあっても）", () => {
+    const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });
+    const first = `${HEADING}\n- 「React って何?」→ 部品\n\n## 次にやること\n- テスト`;
+    const opts = { acrossStops: true };
+    const jsonl = [owner, queued("React って何?"), queued("表示されている?"), said(first), stopSummary].join("\n");
+    const q = queuedMessagesOfThisTurn(jsonl, opts);
+    assert.deepEqual(findUnansweredMessages(q, visibleReplies(jsonl, "- 「表示されている?」→ はい", opts)), []);
+  });
+  test("D3：表の見出しの行と、横線（- - -）は答えの数に入れない", () => {
+    const img = ["（文字なし。画像など）", "（文字なし。画像など）"];
+    const table = `${HEADING}\n| 画像 | 見たこと |\n| --- | --- |\n| 1枚目 | 一覧画面 |`;
+    assert.equal(findUnansweredMessages(img, table).length, 1);
+    assert.equal(findUnansweredMessages(img, `${HEADING}\n- 画像 → 見ました\n- - -`).length, 1);
+  });
+  test("D4：英字の大文字・小文字は区別しない", () => {
+    assert.deepEqual(findUnansweredMessages(["react って何?"], `${HEADING}\n- 「Reactって何?」→ 部品`), []);
+  });
+  test("D5：インラインのコード（`…`）の中のリンクの形は集めない", () => {
+    const jsonl = [stopSummary, queued("書き方は?"), said("書き方は `[名前](docs/x.md)` です")].join("\n");
+    assert.deepEqual(findMissingInterimLinks(jsonl, `${HEADING}\n- 「書き方は?」→ 上のとおり`), []);
+  });
   test("文字のないメッセージ（画像だけ）は「文字なし」と出す", () => {
     const line = JSON.stringify({
       type: "attachment",

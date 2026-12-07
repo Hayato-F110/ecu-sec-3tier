@@ -84,8 +84,9 @@ const hasAnswerSection = (text) => {
 
 const HEAD_CHARS = 8;
 // 比べる前に、文字の形をそろえ（NFKC：全角の？と半角の?、全角の英字と半角の英字を同じにする）、
-// 空白と記号を除く（「」で引く・？を付けるなどの違いで、正しい答えを止めないため。レビュー1回目）
-const squash = (text) => text.normalize("NFKC").replace(/[\s\p{P}\p{S}]/gu, "");
+// 空白と記号を除く（「」で引く・？を付けるなどの違いで、正しい答えを止めないため。レビュー1回目）。
+// 英字の大文字・小文字も区別しない（レビュー2回目）
+const squash = (text) => text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 
 /**
  * メッセージの頭の言葉（空白と記号を除いた先頭の8文字）。貼り付け（<pasted_content>）は中の最初の言葉。
@@ -101,8 +102,18 @@ const headOf = (message) => {
   return line === undefined ? null : squash(line).slice(0, HEAD_CHARS);
 };
 
-// 1件の答えと数える行：字下げのない箇条書き（- ・* ・1. ）、### の小見出し、表の中身の行（区切りの行は除く）
-const ANSWER_LINE = /^(?:[-*]|\d+\.)\s+\S|^###\s+\S|^\|(?!\s*:?-{3,})/;
+// 1件の答えと数える行：字下げのない箇条書き（- ・* ・1. ）、### の小見出し、表の中身の行。
+// 表の区切りの行・表の見出しの行（区切りの直前の行）・横線（- - -・* * *）は数えない（レビュー2回目）
+const ANSWER_LINE = /^(?:[-*]|\d+\.)\s+\S|^###\s+\S|^\|/;
+const TABLE_DIVIDER = /^\|\s*:?-{3,}/;
+const RULE_LINE = /^([-*])(?:\s*\1){2,}\s*$/;
+const countAnswerLines = (body) => {
+  const lines = body.split(/\r?\n/);
+  return lines.filter(
+    (l, i) =>
+      ANSWER_LINE.test(l) && !TABLE_DIVIDER.test(l) && !RULE_LINE.test(l) && !TABLE_DIVIDER.test(lines[i + 1] ?? ""),
+  ).length;
+};
 
 /**
  * 答えていないメッセージの一覧（空なら全部に答えた）。見出しがない回は findMissingAnswerSection が止める。
@@ -122,7 +133,7 @@ export const findUnansweredMessages = (queued, lastMessage) => {
       .filter(([head]) => head !== null && head !== "" && !flat.includes(head))
       .map(([, i]) => i),
   );
-  const answers = body.split(/\r?\n/).filter((l) => ANSWER_LINE.test(l)).length;
+  const answers = countAnswerLines(body);
   for (let i = queued.length - 1; i >= 0 && missing.size < queued.length - answers; i -= 1) missing.add(i);
   return queued.filter((_, i) => missing.has(i));
 };
@@ -161,8 +172,9 @@ export const findMissingInterimLinks = (jsonl, lastMessage, options = {}) => {
     if (isHumanQueued(entry)) arrived = true;
     if (!arrived || entry?.type !== "assistant") continue;
     for (const text of textsOf(entry)) {
-      // コードブロックの中は見ない。かっこを1組含むリンク先（…_(Y)）と、題つき（](url "題")）も読む
-      const plain = text.replace(/```[\s\S]*?```/g, "");
+      // コードブロックとインラインのコード（`…`。レビュー2回目）の中は見ない。
+      // かっこを1組含むリンク先（…_(Y)）と、題つき（](url "題")）も読む
+      const plain = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
       for (const m of plain.matchAll(/\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g)) links.push(m[1]);
     }
   }
@@ -178,22 +190,33 @@ const textsOf = (entry) => {
 
 /**
  * オーナーに見える返答の文：この回で Hook に止められた前の返答（stop_hook_summary の直前の assistant の文）と、
- * 最後の返答をつなげたもの。止めたあとに「直す行だけ」を書いても、前の返答と合わせて見る（レビュー1回目）
+ * 最後の返答をつなげたもの。止めたあとに「直す行だけ」を書いても、前の返答と合わせて見る（レビュー1回目）。
+ * 止められた返答のあとに道具を使ったら、その返答は合間の文になり見えないことがあるので合わせない。
+ * 道具を使った記録の前の文も、止められた返答として拾わない（レビュー2回目）。
+ * 前の返答に見出しがあり、最後の返答に見出しがなければ、最後の返答の行を答えの節の続きとして見る
+ * （前の返答の答えの節のあとに別の見出しがあっても、書き直しの行を数えるため。レビュー2回目）。
  */
 export const visibleReplies = (jsonl, lastMessage, options = {}) => {
-  const previous = [];
+  let previous = [];
   let lastText = null;
   for (const entry of entriesOfThisTurn(jsonl, options)) {
     if (entry?.type === "assistant") {
       const texts = textsOf(entry).filter((t) => t.trim() !== "");
       if (texts.length > 0) lastText = texts.join("\n");
+      const content = entry?.message?.content;
+      if (Array.isArray(content) && content.some((c) => c?.type === "tool_use")) {
+        previous = [];
+        lastText = null;
+      }
     }
     if (entry?.type === "system" && entry?.subtype === "stop_hook_summary" && lastText !== null) {
       previous.push(lastText);
       lastText = null;
     }
   }
-  return [...previous, typeof lastMessage === "string" ? lastMessage : ""].join("\n\n");
+  const last = typeof lastMessage === "string" ? lastMessage : "";
+  const continues = previous.some((p) => answerSectionBody(p) !== null) && answerSectionBody(last) === null;
+  return [...previous, continues ? `${HEADING}\n${last}` : last].join("\n\n");
 };
 
 /** 止める理由（文字列）か、止めないなら null */
