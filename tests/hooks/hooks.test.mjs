@@ -59,6 +59,7 @@ import {
   findMissingInterimLinks,
   findUnansweredMessages,
   HEADING,
+  visibleReplies,
   queuedMessagesOfThisTurn,
 } from "../../.claude/hooks/answer-in-final.mjs";
 
@@ -1198,8 +1199,8 @@ describe("answer-in-final", () => {
   test("B4：文字のないメッセージ（画像だけ）は、数だけを見る", () => {
     const q = ["（文字なし。画像など）"];
     assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 画像 → 見ました`), []);
-    // 2件届いて答えが1行なら、数が足りないので止める（Q1）
-    assert.equal(findUnansweredMessages([q[0], q[0]], `${HEADING}\n- 画像 → 見ました`).length, 2);
+    // 2件届いて答えが1行なら、数が足りないので止める（Q1）。足りない1件だけを出す（C7）
+    assert.equal(findUnansweredMessages([q[0], q[0]], `${HEADING}\n- 画像 → 見ました`).length, 1);
   });
   // 合間の文のリンク：途中のメッセージが届いたあとに、合間の文（assistant の text）に書いたリンク
   const said = (text) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -1215,6 +1216,49 @@ describe("answer-in-final", () => {
     assert.deepEqual(findUnansweredMessages([], "作業です。"), []);
     const jsonl = [stopSummary, said("[a](docs/a.md)")].join("\n");
     assert.deepEqual(findMissingInterimLinks(jsonl, "作業です。"), []);
+  });
+  // ---- /code-review 1回目の指摘の直し（C1〜C7） ----
+  test("C1：書き直しの回は、止められた前の返答と合わせて見る（直す行だけ書けば通る）", () => {
+    const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });
+    const first = `${HEADING}\n- 「React って何?」→ 部品 [a](docs/a.md)`;
+    const jsonl = [owner, queued("React って何?"), queued("表示されている?"), said(first), stopSummary].join("\n");
+    const replies = visibleReplies(jsonl, `${HEADING}\n- 「表示されている?」→ はい`, { acrossStops: true });
+    const q = queuedMessagesOfThisTurn(jsonl, { acrossStops: true });
+    assert.equal(findMissingAnswerSection(q, replies), null);
+    assert.deepEqual(findUnansweredMessages(q, replies), []);
+    assert.deepEqual(findMissingInterimLinks(jsonl, replies, { acrossStops: true }), []);
+  });
+  test("C2：全角・半角の違い（？と?、Ｒと R）と、かぎかっこの有無は区別しない", () => {
+    const q = ["表示されている?", "React って何?"];
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 表示されている？→ はい\n- Ｒｅａｃｔって何？→ 部品`), []);
+  });
+  test("C3：表の行で答えても数える（区切りの行は数えない）", () => {
+    const q = ["React って何?"];
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n| 質問 | 答え |\n| --- | --- |\n| React って何? | 部品 |`), []);
+    // 区切りの行だけでは、答えの数に入らない
+    const img = ["（文字なし。画像など）"];
+    assert.deepEqual(findUnansweredMessages(img, `${HEADING}\n| --- |\n見ました`), img);
+  });
+  test("C4：リンク先が最後の返答のどこかにあればよい。コードブロックの中は見ない。かっこを含むリンク先も読む", () => {
+    const url = "https://github.com/o/r/pull/80";
+    const jsonl = [stopSummary, queued("PR は?"), said(`[PR](${url}) と \`\`\`\n[x](docs/x.md)\n\`\`\``)].join("\n");
+    assert.deepEqual(findMissingInterimLinks(jsonl, `${HEADING}\n- 「PR は?」→ <${url}>`), []);
+    const wiki = "https://ja.wikipedia.org/wiki/X_(Y)";
+    const j2 = [stopSummary, queued("意味は?"), said(`[X](${wiki} "題")`)].join("\n");
+    assert.deepEqual(findMissingInterimLinks(j2, `${HEADING}\n- 「意味は?」→ 説明だけ`), [wiki]);
+  });
+  test("C5：URL と画像の札は、頭の言葉にしない", () => {
+    const q = ["https://github.com/o/r/pull/80 これ見て", "[Image #1] この画面は?"];
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- [PR](https://github.com/o/r/pull/80) → 見ました`), q);
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 「これ見て」→ 見ました\n- 「この画面は?」→ 一覧です`), []);
+  });
+  test("C6：字下げした箇条書きは、答えの数に入れない", () => {
+    const img = ["（文字なし。画像など）", "（文字なし。画像など）"];
+    assert.equal(findUnansweredMessages(img, `${HEADING}\n- 画像 → 見ました\n  - 補足1\n  - 補足2`).length, 1);
+  });
+  test("C7：同じ文のメッセージが重なっても、足りない分だけを出す", () => {
+    const img = ["（文字なし。画像など）", "（文字なし。画像など）", "（文字なし。画像など）"];
+    assert.equal(findUnansweredMessages(img, `${HEADING}\n- 1枚目\n- 2枚目`).length, 1);
   });
   test("文字のないメッセージ（画像だけ）は「文字なし」と出す", () => {
     const line = JSON.stringify({

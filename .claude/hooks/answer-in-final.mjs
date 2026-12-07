@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 
 const BLOCK = 2;
 export const HEADING = "## 途中のメッセージへの答え";
+const NO_TEXT = "（文字なし。画像など）";
 
 /** オーナーが新しく送ったメッセージ（回の始まり）。道具の結果や、Claude Code が足す文（isMeta）は除く */
 const isOwnerPrompt = (entry) => {
@@ -53,21 +54,24 @@ export const queuedMessagesOfThisTurn = (jsonl, { acrossStops = false } = {}) =>
       : typeof prompt === "string"
         ? prompt
         : "";
-    messages.unshift(text.trim() === "" ? "（文字なし。画像など）" : text);
+    messages.unshift(text.trim() === "" ? NO_TEXT : text);
   }
   return messages;
 };
 
-/** 見出しの下の中身（次の同じか上の見出しまで）。見出しがなければ null（コードブロックの中・引用は数えない） */
+/**
+ * 見出しの下の中身（次の同じか上の見出しまで）。見出しが複数あれば（書き直しの回に前の返答と合わせたとき）
+ * つなげる。見出しがなければ null（コードブロックの中・引用は数えない）
+ */
 const answerSectionBody = (text) => {
   if (typeof text !== "string") return null;
   // 見出しのあとの付け足し（（2件）など）も通す。Windows の改行（CRLF）は、m フラグの ^ と $ が \r の前後でも
   // 合うので、そのままでよい（テストで確かめた）
   const plain = text.replace(/```[\s\S]*?```/g, "");
-  const m = plain.match(/^ {0,3}## 途中のメッセージへの答え(?:[ \t]*|[（(][^\n]*)$/m);
-  if (m === null) return null;
-  const after = plain.slice(m.index + m[0].length);
-  return after.split(/^#{1,2} /m)[0];
+  const bodies = [...plain.matchAll(/^ {0,3}## 途中のメッセージへの答え(?:[ \t]*|[（(][^\n]*)$/gm)].map(
+    (m) => plain.slice(m.index + m[0].length).split(/^#{1,2} /m)[0],
+  );
+  return bodies.length === 0 ? null : bodies.join("\n");
 };
 
 /** 行の始めの見出しがあり、その下に中身があるか */
@@ -78,41 +82,49 @@ const hasAnswerSection = (text) => {
 
 // ---- SC3-78：一つひとつに答えたか（設計案 Q1〜Q4。docs/test-plans/SC3-78.md） ----
 
-const NO_TEXT = "（文字なし。画像など）";
 const HEAD_CHARS = 8;
-const squash = (text) => text.replace(/\s+/g, "");
+// 比べる前に、文字の形をそろえ（NFKC：全角の？と半角の?、全角の英字と半角の英字を同じにする）、
+// 空白と記号を除く（「」で引く・？を付けるなどの違いで、正しい答えを止めないため。レビュー1回目）
+const squash = (text) => text.normalize("NFKC").replace(/[\s\p{P}\p{S}]/gu, "");
 
-/** メッセージの頭の言葉（空白を除いた先頭の8文字）。貼り付け（<pasted_content>）は中の最初の言葉。文字なしは null */
+/**
+ * メッセージの頭の言葉（空白と記号を除いた先頭の8文字）。貼り付け（<pasted_content>）は中の最初の言葉。
+ * URL と画像の札（[Image #1]）は頭の言葉にしない（答えに引く言葉ではないため。レビュー1回目）。文字なしは null
+ */
 const headOf = (message) => {
   if (message === NO_TEXT) return null;
-  const inner = message.replace(/<\/?pasted_content[^>]*>/g, "\n");
+  const inner = message
+    .replace(/<\/?pasted_content[^>]*>/g, "\n")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\[Image #\d+\]/g, " ");
   const line = inner.split(/\r?\n/).find((l) => squash(l) !== "");
   return line === undefined ? null : squash(line).slice(0, HEAD_CHARS);
 };
 
+// 1件の答えと数える行：字下げのない箇条書き（- ・* ・1. ）、### の小見出し、表の中身の行（区切りの行は除く）
+const ANSWER_LINE = /^(?:[-*]|\d+\.)\s+\S|^###\s+\S|^\|(?!\s*:?-{3,})/;
+
 /**
  * 答えていないメッセージの一覧（空なら全部に答えた）。見出しがない回は findMissingAnswerSection が止める。
- * Q1：見出しの下の箇条書きの行（- ・* ・1. ）と ### の小見出しを1件の答えと数え、届いた数より少なければ、
- *     頭の言葉が見つからないものを返す（見つかっても数が足りなければ、うしろから足りない分を返す）。
- * Q2：各メッセージの頭の言葉が、見出しの下のどこかに含まれているか（空白の有無は区別しない）。
+ * Q1：見出しの下の答えの行（ANSWER_LINE）を数え、届いた数より少なければ、足りない分を、頭の言葉が見つかった
+ *     もののうしろから足す（文字なしのメッセージは、数だけで見る）。
+ * Q2：各メッセージの頭の言葉が、見出しの下のどこかに含まれているか。
+ * 同じ文のメッセージが重なっても、何番目かで数える（レビュー1回目）。
  */
 export const findUnansweredMessages = (queued, lastMessage) => {
   if (queued.length === 0) return [];
   const body = answerSectionBody(lastMessage);
   if (body === null) return [...queued];
   const flat = squash(body);
-  const missing = queued.filter((q) => {
-    const head = headOf(q);
-    return head !== null && !flat.includes(head);
-  });
-  const answers = body.split(/\r?\n/).filter((l) => /^\s*(?:[-*]|\d+\.)\s+\S|^###\s+\S/.test(l)).length;
-  if (answers < queued.length) {
-    for (const q of [...queued].reverse()) {
-      if (missing.length >= queued.length - answers) break;
-      if (!missing.includes(q)) missing.unshift(q);
-    }
-  }
-  return queued.filter((q) => missing.includes(q));
+  const missing = new Set(
+    queued
+      .map((q, i) => [headOf(q), i])
+      .filter(([head]) => head !== null && head !== "" && !flat.includes(head))
+      .map(([, i]) => i),
+  );
+  const answers = body.split(/\r?\n/).filter((l) => ANSWER_LINE.test(l)).length;
+  for (let i = queued.length - 1; i >= 0 && missing.size < queued.length - answers; i -= 1) missing.add(i);
+  return queued.filter((_, i) => missing.has(i));
 };
 
 /** この回の記録の行（前から順）。区切りは queuedMessagesOfThisTurn と同じ */
@@ -148,13 +160,40 @@ export const findMissingInterimLinks = (jsonl, lastMessage, options = {}) => {
   for (const entry of entriesOfThisTurn(jsonl, options)) {
     if (isHumanQueued(entry)) arrived = true;
     if (!arrived || entry?.type !== "assistant") continue;
-    const content = entry.message?.content;
-    const texts = Array.isArray(content) ? content.filter((c) => c?.type === "text").map((c) => c.text) : [];
-    for (const text of texts) {
-      for (const m of String(text).matchAll(/\]\(([^)\s]+)\)/g)) links.push(m[1]);
+    for (const text of textsOf(entry)) {
+      // コードブロックの中は見ない。かっこを1組含むリンク先（…_(Y)）と、題つき（](url "題")）も読む
+      const plain = text.replace(/```[\s\S]*?```/g, "");
+      for (const m of plain.matchAll(/\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g)) links.push(m[1]);
     }
   }
-  return [...new Set(links)].filter((link) => !last.includes(`](${link})`));
+  // リンク先の文字が最後の返答のどこかにあればよい（<url> や題つきで書き直しても通す。レビュー1回目）
+  return [...new Set(links)].filter((link) => !last.includes(link));
+};
+
+const textsOf = (entry) => {
+  const content = entry?.message?.content;
+  if (typeof content === "string") return [content];
+  return Array.isArray(content) ? content.filter((c) => c?.type === "text").map((c) => String(c.text)) : [];
+};
+
+/**
+ * オーナーに見える返答の文：この回で Hook に止められた前の返答（stop_hook_summary の直前の assistant の文）と、
+ * 最後の返答をつなげたもの。止めたあとに「直す行だけ」を書いても、前の返答と合わせて見る（レビュー1回目）
+ */
+export const visibleReplies = (jsonl, lastMessage, options = {}) => {
+  const previous = [];
+  let lastText = null;
+  for (const entry of entriesOfThisTurn(jsonl, options)) {
+    if (entry?.type === "assistant") {
+      const texts = textsOf(entry).filter((t) => t.trim() !== "");
+      if (texts.length > 0) lastText = texts.join("\n");
+    }
+    if (entry?.type === "system" && entry?.subtype === "stop_hook_summary" && lastText !== null) {
+      previous.push(lastText);
+      lastText = null;
+    }
+  }
+  return [...previous, typeof lastMessage === "string" ? lastMessage : ""].join("\n\n");
 };
 
 /** 止める理由（文字列）か、止めないなら null */
@@ -173,10 +212,12 @@ const readStdin = async () => {
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (typeof input.transcript_path !== "string") return;
-  const queued = queuedMessagesOfThisTurn(readFileSync(input.transcript_path, "utf8"), {
-    acrossStops: input.stop_hook_active === true,
-  });
-  const reason = findMissingAnswerSection(queued, input.last_assistant_message);
+  const jsonl = readFileSync(input.transcript_path, "utf8");
+  const options = { acrossStops: input.stop_hook_active === true };
+  const queued = queuedMessagesOfThisTurn(jsonl, options);
+  // 書き直しの回は、止められた前の返答（オーナーに見えている）と合わせて見る（SC3-78 のレビュー1回目）
+  const replies = visibleReplies(jsonl, input.last_assistant_message, options);
+  const reason = findMissingAnswerSection(queued, replies);
   const short = (q) => `- ${q.replace(/\s+/g, " ").slice(0, 80)}`;
   if (reason !== null) {
     process.stderr.write(
@@ -187,10 +228,8 @@ const main = async () => {
     process.exit(BLOCK);
   }
   // SC3-78：一つひとつに答えたか（Q1・Q2）と、合間に書いたリンクを書き直したか（Q3）
-  const unanswered = findUnansweredMessages(queued, input.last_assistant_message);
-  const links = findMissingInterimLinks(readFileSync(input.transcript_path, "utf8"), input.last_assistant_message, {
-    acrossStops: input.stop_hook_active === true,
-  });
+  const unanswered = findUnansweredMessages(queued, replies);
+  const links = findMissingInterimLinks(jsonl, replies, options);
   if (unanswered.length === 0 && links.length === 0) return;
   const parts = [];
   if (unanswered.length > 0) {
