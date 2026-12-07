@@ -56,6 +56,8 @@ import { idleStopReason } from "../../.claude/hooks/no-idle-stop.mjs";
 import { findWaitWithoutNext, waitStopReason } from "../../.claude/hooks/wait-needs-next.mjs";
 import {
   findMissingAnswerSection,
+  findMissingInterimLinks,
+  findUnansweredMessages,
   HEADING,
   queuedMessagesOfThisTurn,
 } from "../../.claude/hooks/answer-in-final.mjs";
@@ -1167,6 +1169,50 @@ describe("answer-in-final", () => {
     const q = ["React って何?"];
     assert.equal(findMissingAnswerSection(q, `作業です。\r\n\r\n${HEADING}\r\n\r\n答え\r\n`), null);
     assert.equal(findMissingAnswerSection(q, `${HEADING}（2件）\n\n答え`), null);
+  });
+  // ---- SC3-78：一つひとつに答えたか（docs/test-plans/SC3-78.md の B1〜B7） ----
+  test("B1：2件届いて、答えが1件分だけなら止める（完了条件）", () => {
+    const q = ["React って何?", "表示されている?"];
+    const last = `作業です。\n\n${HEADING}\n- 「React って何?」→ 画面の部品の仕組みです。`;
+    const result = findUnansweredMessages(q, last);
+    assert.deepEqual(result, ["表示されている?"]);
+  });
+  test("B2：2件とも頭の言葉を引いて答えていれば通す（完了条件）", () => {
+    const q = ["React って何?", "表示されている?"];
+    const last = `${HEADING}\n- 「React って何?」→ 部品の仕組み\n- 「表示されている?」→ はい`;
+    assert.deepEqual(findUnansweredMessages(q, last), []);
+    // 空白の有無は区別しない。### の小見出しも1件と数える
+    const sub = `${HEADING}\n### Reactって何?\n部品\n### 表示されている?\nはい`;
+    assert.deepEqual(findUnansweredMessages(q, sub), []);
+  });
+  test("B3：2行あっても、同じメッセージの言葉だけなら止める", () => {
+    const q = ["React って何?", "表示されている?"];
+    const last = `${HEADING}\n- 「React って何?」→ 部品\n- 「React って何?」の続き → 仕組み`;
+    assert.deepEqual(findUnansweredMessages(q, last), ["表示されている?"]);
+  });
+  test("B4：貼り付けだけのメッセージは、貼り付けの中の最初の言葉で見る", () => {
+    const q = ['<pasted_content id="0c15">\nコストと使用状況 情報\n\n残りのクレジット\n$157.57\n</pasted_content id="0c15">'];
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 「コストと使用状況 情報」→ 受け取りました`), []);
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- クレジットの値 → 受け取りました`), [q[0]]);
+  });
+  test("B4：文字のないメッセージ（画像だけ）は、数だけを見る", () => {
+    const q = ["（文字なし。画像など）"];
+    assert.deepEqual(findUnansweredMessages(q, `${HEADING}\n- 画像 → 見ました`), []);
+  });
+  // 合間の文のリンク：途中のメッセージが届いたあとに、合間の文（assistant の text）に書いたリンク
+  const said = (text) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  test("B5：合間に書いたリンクが最後の返答になければ止める", () => {
+    const jsonl = [stopSummary, said("作業中"), queued("リンクが開かない"), said("開けるリンク：[a](docs/a.md)")].join("\n");
+    assert.deepEqual(findMissingInterimLinks(jsonl, `${HEADING}\n- 「リンクが開かない」→ 上に書きました`), ["docs/a.md"]);
+  });
+  test("B6：同じリンクが最後の返答にあれば通す。届く前に書いたリンクは見ない", () => {
+    const jsonl = [stopSummary, said("前のリンク [b](docs/b.md)"), queued("リンクが開かない"), said("[a](docs/a.md)")].join("\n");
+    assert.deepEqual(findMissingInterimLinks(jsonl, `${HEADING}\n- 「リンクが開かない」→ [a](docs/a.md)`), []);
+  });
+  test("B7：途中のメッセージがなければ何もしない", () => {
+    assert.deepEqual(findUnansweredMessages([], "作業です。"), []);
+    const jsonl = [stopSummary, said("[a](docs/a.md)")].join("\n");
+    assert.deepEqual(findMissingInterimLinks(jsonl, "作業です。"), []);
   });
   test("文字のないメッセージ（画像だけ）は「文字なし」と出す", () => {
     const line = JSON.stringify({
