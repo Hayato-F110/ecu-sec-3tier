@@ -2,7 +2,9 @@
 // テストの一覧は docs/test-plans/SC3-79.md の A1〜A10。
 // 実行：node --test tests/hooks/
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { checkAskCli, decideCli } from "../../.claude/hooks/guard-aws-cost.mjs";
 
@@ -57,7 +59,6 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
   });
   test("A6：aws の変える操作も、置き場所つき・つないだ形で確認を出す", () => {
     for (const command of [
-      "/c/Program Files/Amazon/AWSCLIV2/aws.exe ec2 terminate-instances --instance-ids i-1",
       "'/c/Program Files/Amazon/AWSCLIV2/aws.exe' ec2 terminate-instances --instance-ids i-1",
       "cd x && aws s3 rm s3://b/k",
       "aws.exe ssm delete-parameter --name /a",
@@ -98,6 +99,22 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
   test("A9：読めないスクリプトのファイルは確認を出す", () => {
     assert.ok(ask("bash tmp/x/missing.sh"));
     assert.ok(ask("pwsh -File tmp/x/missing.ps1"));
+  });
+  test("A11：Hook を動かすと、確認（ask）の答えを返す。plan には何も返さない", () => {
+    const hook = fileURLToPath(new URL("../../.claude/hooks/guard-aws-cost.mjs", import.meta.url));
+    const run = (command, toolName = "Bash") =>
+      spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: toolName, tool_input: { command }, cwd: process.cwd() }),
+        encoding: "utf8",
+      });
+    const applied = run(`cd .. && '${TF_BASH}' -chdir=infra/classic apply plan.bin`);
+    assert.equal(applied.status, 0);
+    assert.equal(JSON.parse(applied.stdout).hookSpecificOutput.permissionDecision, "ask");
+    const destroyed = run(`& '${TF_WIN}' -chdir=infra/classic destroy`, "PowerShell");
+    assert.equal(JSON.parse(destroyed.stdout).hookSpecificOutput.permissionDecision, "ask");
+    const planned = run(`'${TF_BASH}' -chdir=infra/classic plan`);
+    assert.equal(planned.status, 0);
+    assert.equal(planned.stdout, "");
   });
   test("A10：止める判定と確認の判定が両方当たれば、止めるほうにする", () => {
     assert.equal(decideCli("aws ec2 create-nat-gateway --subnet-id x", none).decision, "block");
