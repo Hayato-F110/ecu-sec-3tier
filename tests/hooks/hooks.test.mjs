@@ -1069,6 +1069,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PreToolUse Bash|PowerShell guard-delete.mjs",
       "PreToolUse Bash|PowerShell guard-inline-backslash.mjs",
       "PreToolUse Bash|PowerShell guard-long-foreground.mjs",
+      "PreToolUse Bash|PowerShell guard-merge-head.mjs",
       "PreToolUse Bash|PowerShell guard-no-verify.mjs",
       "PreToolUse Bash|PowerShell review-before-pr.mjs",
       "PreToolUse Edit|Write|MultiEdit|Bash|PowerShell guard-aws-cost.mjs",

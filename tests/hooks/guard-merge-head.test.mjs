@@ -25,6 +25,12 @@ ${commits.map((c) => `| ${c} | \`backend\` abc1234 | \`uv run pytest\` | Windows
 | NG になったテスト | 原因 | 直したコミット | OK になった版 |
 | --- | --- | --- | --- |
 | テストA | 直す前 | 9999999 | 9999999 |
+
+## 直しの証拠の表
+
+| コミット | どの指摘の直しか | 何が変わるか | 戻すと落ちるテスト |
+| --- | --- | --- | --- |
+| 8888888 | 2回目の1 | 変わること | テストB |
 `;
 const HEAD = "2d985d6f0a1b2c3d4e5f60718293a4b5c6d7e8f9";
 
@@ -54,6 +60,9 @@ describe("guard-merge-head（SC3-77）", () => {
     assert.deepEqual(testedCommits(body(["2d985d6", "`c85bbcc`"])), ["2d985d6", "c85bbcc"]);
     // 別の見出し（NG から OK まで）の表のコミットは読まない
     assert.equal(testedCommits(body(["2d985d6"])).includes("9999999"), false);
+    // 直しの証拠の表（1列目がコミット）も読まない。読むと、直しのコミットが PR の最後なら、テストしていない版でも通る
+    assert.deepEqual(testedCommits(body(["2d985d6"])), ["2d985d6"]);
+    assert.equal(mergeDecision({ head: "8888888aaaa", body: body(["2d985d6"]) }).block, true);
     // 表がない（文書だけの PR）
     assert.deepEqual(testedCommits("## 何を変えるか\n\n文書だけ"), []);
     assert.deepEqual(testedCommits(""), []);
