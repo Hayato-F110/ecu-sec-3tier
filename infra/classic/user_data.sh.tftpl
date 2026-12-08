@@ -36,15 +36,26 @@ docker build -t ecu-sec-api /opt/ecu-sec/backend
 # root なら docker inspect で読める。Session Manager で入る人は root になれ、root は動いている処理の
 # 環境変数もどのみち読めるので、渡し方を変えても守りはほとんど増えない（残るリスク。レビュー2回目（PR 2））
 POSTGRES_PASSWORD=$(aws ssm get-parameter --region "${region}" --name "${db_password_parameter}" --with-decryption --query Parameter.Value --output text)
+POSTGRES_APP_PASSWORD=$(aws ssm get-parameter --region "${region}" --name "${app_db_password_parameter}" --with-decryption --query Parameter.Value --output text)
 JWT_SECRET_KEY=$(aws ssm get-parameter --region "${region}" --name "${jwt_parameter}" --with-decryption --query Parameter.Value --output text)
-export POSTGRES_PASSWORD JWT_SECRET_KEY
+export POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY
 
-# テーブルを最新にし（Alembic）、ダミーデータを入れてから API を動かす（compose と同じ。D5：利用者のパスワードは入れない）
-docker run -d --name api --restart unless-stopped -p 8000:8000 \
+# 表の準備（SC3-27 の A3。compose の migrate と同じ分け方）：1回だけ動くコンテナで、持ち主のユーザーで
+# 表を最新にし（Alembic）→ API 用のユーザー（${app_db_user}）と権限を付け直し（app.db_roles）→ ダミーデータを入れる
+# （D5：利用者のパスワードは入れない）。持ち主のパスワードを持つのは、このコンテナだけ。失敗したら set -e で止まり、API は起動しない
+docker run --rm --name migrate \
   -v /etc/ecu-sec/rds-global-bundle.pem:/etc/ecu-sec/rds-global-bundle.pem:ro \
   -e POSTGRES_HOST="${db_host}" -e POSTGRES_DB="${db_name}" -e POSTGRES_USER="${db_user}" \
-  -e POSTGRES_PASSWORD -e JWT_SECRET_KEY \
+  -e POSTGRES_PASSWORD -e POSTGRES_APP_USER="${app_db_user}" -e POSTGRES_APP_PASSWORD \
+  -e POSTGRES_SSLMODE=verify-full -e POSTGRES_SSLROOTCERT=/etc/ecu-sec/rds-global-bundle.pem \
+  ecu-sec-api sh -c "alembic upgrade head && python -m app.db_roles && python -m app.seed"
+
+# API は、API 用のユーザーとパスワードだけでつなぐ（持ち主のユーザーとパスワードは渡さない。守りの決まり5を DB でも守る）
+docker run -d --name api --restart unless-stopped -p 8000:8000 \
+  -v /etc/ecu-sec/rds-global-bundle.pem:/etc/ecu-sec/rds-global-bundle.pem:ro \
+  -e POSTGRES_HOST="${db_host}" -e POSTGRES_DB="${db_name}" \
+  -e POSTGRES_APP_USER="${app_db_user}" -e POSTGRES_APP_PASSWORD -e JWT_SECRET_KEY \
   -e POSTGRES_SSLMODE=verify-full -e POSTGRES_SSLROOTCERT=/etc/ecu-sec/rds-global-bundle.pem \
   -e API_DOCS_ENABLED=false \
   -e FORWARDED_ALLOW_IPS=${forwarded_allow_ips} \
-  ecu-sec-api sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"
+  ecu-sec-api uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000

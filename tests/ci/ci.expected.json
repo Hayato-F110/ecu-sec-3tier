@@ -58,7 +58,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=223 --min-tests compose.xml=30"
+          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=223 --min-tests compose.xml=47"
         },
         {
           "uses": "actions/upload-artifact",
@@ -77,7 +77,8 @@
       "timeout-minutes": 30,
       "env": {
         "POSTGRES_DB": "ecu_sec",
-        "POSTGRES_USER": "ecu_sec_ci"
+        "POSTGRES_USER": "ecu_sec_ci",
+        "POSTGRES_APP_USER": "ecu_sec_ci_api"
       },
       "steps": [
         {
@@ -98,7 +99,7 @@
         },
         {
           "name": "この実行だけのパスワードと鍵を作る",
-          "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
+          "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
         },
         {
           "name": "DB を起動する（手元と同じ docker-compose.yml の db だけ）",
@@ -141,7 +142,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1388 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1556 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -262,7 +263,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=35 --min-tests infra.xml=119"
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests infra.xml=119"
         },
         {
           "uses": "actions/upload-artifact",

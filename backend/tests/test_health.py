@@ -39,8 +39,8 @@ def test_health_does_not_touch_the_db() -> None:
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         postgres_db="nothing",
-        postgres_user="nobody",
-        postgres_password=SecretStr("x"),
+        postgres_app_user="nobody",
+        postgres_app_password=SecretStr("x"),
         postgres_host="127.0.0.1",
         postgres_port=1,
         jwt_secret_key=SecretStr(TEST_JWT_SECRET_KEY),

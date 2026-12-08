@@ -215,6 +215,32 @@ def test_whole_workflow_is_the_expected_one() -> None:
     assert flow == json.loads(EXPECTED.read_text(encoding="utf-8"))
 
 
+REQUIRED_IN_COMPOSE = re.compile(r"\$\{(\w+):\?")
+
+
+def test_jobs_starting_compose_set_every_required_variable() -> None:
+    """docker compose は、使わないサービスの分も含めて、ファイル全体の変数を埋める。
+    `${名前:?文}` の変数が1つでもないと、db だけを起動するときも止まる（レビュー2回目の指摘1）。
+    仕事の env か、その仕事の run で作る変数（`echo "$name=..." >> "$GITHUB_ENV"` の for の一覧）に
+    すべてあることを確かめる。
+    """
+    required = set(REQUIRED_IN_COMPOSE.findall((ROOT / "docker-compose.yml").read_text("utf-8")))
+    assert required
+    flow, _ = load(CI)
+    checked = 0
+    for name, job in flow["jobs"].items():
+        runs = " ".join(s.get("run", "") for s in job.get("steps", []))
+        # `docker compose version` は設定を読まない。設定を読むコマンド（up・exec など）だけを見る
+        if not re.search(r"docker compose (?!version\b)", runs):
+            continue
+        checked += 1
+        made = set(job.get("env", {}))
+        for listed in re.findall(r"for name in ([\w ]+);", runs):
+            made |= set(listed.split())
+        assert required <= made, f"{name}：{sorted(required - made)} がない"
+    assert checked
+
+
 def named_step(flow: dict, word: str) -> dict:
     return next(s for s in steps_of(flow) if word in s.get("run", ""))
 
