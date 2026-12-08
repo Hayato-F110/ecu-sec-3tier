@@ -27,13 +27,19 @@ const WRONG = [[F.wrongStoryPoints, `${F.wrongStoryPoints} は使わない。ポ
 // ポイント・期限を付けない種類
 const EXEMPT_TYPES = new Set(["epic", "エピック"]);
 
-const isEmpty = (value) => value === undefined || value === null || value === "";
+// 空白だけの文字列・空の配列・空のオブジェクトも空とみなす（SC3-80 レビュー1回目の指摘4）
+const isEmpty = (value) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "string" && value.trim() === "") ||
+  (Array.isArray(value) && value.length === 0) ||
+  (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
 
 // 欄の表示の名前 → ID（fields の一覧は名前でも書けるため。小文字で比べる）。
-// 名前は Jira の画面の表示（getJiraIssue の customFields の名前）と、英語の画面の名前
+// 名前は Jira の画面の表示（getJiraIssue の customFields の名前）と、英語の画面の名前。
+// 「Story Points」は SC3 のポイントの欄（Story point estimate）と別の欄の名前なので、読み替えない（レビュー1回目の指摘1。止める側に倒す）
 const NAMES = new Map([
   ["story point estimate", F.storyPoints],
-  ["story points", F.storyPoints],
   ["期限", "duedate"],
   ["due date", "duedate"],
   ["duedate", "duedate"],
@@ -45,17 +51,27 @@ const NAMES = new Map([
  * 作るときの欄を「欄の ID → 値」の形にする（SC3-80）。createJiraIssue の今の書き方は fields の一覧
  * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
  */
-export const createFields = (toolInput) => {
-  const merged = { ...(toolInput?.additional_fields ?? {}) };
+/** 作るときの欄を [欄の ID, 値] の組の一覧にする（additional_fields の分と、fields の一覧の分。同じ欄が2回あってもそのまま並べる） */
+const createEntries = (toolInput) => {
+  const entries = Object.entries(toolInput?.additional_fields ?? {});
   const list = Array.isArray(toolInput?.fields) ? toolInput.fields : [];
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue;
     const raw = entry.id ?? entry.key ?? entry.name;
     if (raw === undefined || raw === null) continue;
-    const key = NAMES.get(String(raw).toLowerCase()) ?? String(raw);
-    merged[key] = entry.value;
+    entries.push([NAMES.get(String(raw).toLowerCase()) ?? String(raw), entry.value]);
   }
-  return merged;
+  return entries;
+};
+
+export const createFields = (toolInput) => Object.fromEntries(createEntries(toolInput));
+
+/** 2回以上書いた欄の ID（後の値だけで判断すると、前の値を見落とすため。レビュー1回目の指摘2） */
+const duplicateKeys = (entries) => {
+  const seen = new Set();
+  const twice = new Set();
+  for (const [key] of entries) (seen.has(key) ? twice : seen).add(key);
+  return [...twice];
 };
 
 /** 止める理由（文字列の配列。空なら通す） */
@@ -63,7 +79,8 @@ export const findMissingJiraFields = (toolInput) => {
   if (!toolInput || String(toolInput.projectKey ?? "").toUpperCase() !== JIRA_KEY) return [];
   if (EXEMPT_TYPES.has(String(toolInput.issueType ?? "").toLowerCase())) return [];
   const fields = createFields(toolInput);
-  const reasons = REQUIRED.filter(([key]) => isEmpty(fields[key])).map(([, label]) => `${label} がない`);
+  const reasons = duplicateKeys(createEntries(toolInput)).map((key) => `同じ欄（${key}）が2回ある`);
+  reasons.push(...REQUIRED.filter(([key]) => isEmpty(fields[key])).map(([, label]) => `${label} がない`));
   for (const [key, label] of WRONG) {
     if (key in fields) reasons.push(label);
   }
@@ -76,8 +93,9 @@ const SPRINT_KEYS = new Set([F.sprint, "sprint", "スプリント"]);
 /** スプリントを指定していれば、止める理由を返す（NORI-90。途中で見つけた課題はバックログへ） */
 export const findSprintAssignment = (toolInput) => {
   if (!toolInput || String(toolInput.projectKey ?? "").toUpperCase() !== JIRA_KEY) return [];
-  const fields = createFields(toolInput);
-  return noSprint(toolInput.assignToSprint) && !hasSprintField(fields) ? [] : ["スプリントの指定がある"];
+  // 欄の組を1つずつ見る（同じ欄を2回書いて、スプリントの値を後の空の値で隠せないように。レビュー1回目の指摘2）
+  const sprintInEntries = createEntries(toolInput).some(([key, value]) => hasSprintField({ [key]: value }));
+  return noSprint(toolInput.assignToSprint) && !sprintInEntries ? [] : ["スプリントの指定がある"];
 };
 
 /** 欄が足りないときの文（SC3-80：今の書き方 fields の一覧を案内する） */
