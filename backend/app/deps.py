@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Company, Ecu, User
+from app.repository import Repository, SqlRepository
 from app.security import user_id_from_token
 
 SUPPLIER_ROLES = ("supplier_admin", "editor", "approver")
@@ -39,6 +40,14 @@ def get_db(request: Request) -> Iterator[Session]:
 
 
 Db = Annotated[Session, Depends(get_db)]
+
+
+def get_repo(db: Db) -> Repository:
+    """読み書きの層（SC3-22）。今は PostgreSQL 用だけ。同じ要求の中では、Db と同じ接続を使う"""
+    return SqlRepository(db)
+
+
+Repo = Annotated[Repository, Depends(get_repo)]
 
 
 # auto_error=False：ヘッダーがないときも FastAPI の既定の応答にせず、下で同じ 401 を返す
