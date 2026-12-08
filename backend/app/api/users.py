@@ -13,7 +13,6 @@
 import re
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,7 +29,8 @@ from app.deps import (
     current_user_error,
     recheck_user,
 )
-from app.models import AuditLog, Company, User
+from app.models import Company, User
+from app.repository import SqlRepository
 from app.schemas import (
     CompanyOut,
     PasswordChangedOut,
@@ -68,7 +68,9 @@ def out_of(user: User, company: Company, me: User) -> UserOut:
 
 
 def log(db: Session, request: Request, actor: User, action: str, target: str) -> None:
-    db.add(AuditLog(user_id=actor.id, action=action, target=target, ip=client_ip(request)))
+    SqlRepository(db).add_audit_log(
+        user_id=actor.id, action=action, target=target, ip=client_ip(request)
+    )
 
 
 def lock_company_and_recheck(db: Session, admin: User, company_id: int) -> Company | None:
@@ -77,12 +79,7 @@ def lock_company_and_recheck(db: Session, admin: User, company_id: int) -> Compa
 
     FOR NO KEY UPDATE：会社を参照するだけの書き込み（ECU の登録など）は待たせない。
     """
-    companies = db.scalars(
-        select(Company)
-        .where(Company.id.in_({admin.company_id, company_id}))
-        .order_by(Company.id)
-        .with_for_update(key_share=True)
-    ).all()
+    companies = SqlRepository(db).lock_companies({admin.company_id, company_id})
     # 無効化・役割変更は会社の行を先にロックするので、ここで利用者の行を押さえなくてよい
     recheck_user(db, admin, lock=False)
     return next((c for c in companies if c.id == company_id), None)
@@ -126,24 +123,22 @@ def create_user(body: UserCreateIn, admin: AdminUser, db: Db, request: Request) 
     if problem:
         raise unprocessable(problem)
 
-    user = User(
-        company_id=company.id,
-        email=body.email,
-        password_hash=security.hash_password(body.password),
-        role=body.role,
-        is_active=True,
-    )
-    db.add(user)
+    repo = SqlRepository(db)
     try:
-        db.flush()
+        user = repo.add_user(
+            company_id=company.id,
+            email=body.email,
+            password_hash=security.hash_password(body.password),
+            role=body.role,
+        )
     except IntegrityError as exc:
         # メールアドレスの重複（大文字・小文字を区別しない索引）。自社でも他社でも同じ応答
-        db.rollback()
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="このメールアドレスは使われています"
         ) from exc
     log(db, request, admin, "user_created", f"user:{user.id}")
-    db.commit()
+    repo.commit()
     return out_of(user, company, admin)
 
 
@@ -159,7 +154,8 @@ def patch_user(
         check_role(body.role, company)
     if target.id == admin.id:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="自分自身は変更できません")
-    db.refresh(target)
+    repo = SqlRepository(db)
+    repo.reload_user(target, lock=False)
     if body.role is not None and body.role != target.role:
         change = f"user:{target.id}:{target.role}->{body.role}"
         log(db, request, admin, "user_role_changed", change)
@@ -168,7 +164,7 @@ def patch_user(
         action = "user_activated" if body.is_active else "user_deactivated"
         log(db, request, admin, action, f"user:{target.id}")
         target.is_active = body.is_active
-    db.commit()
+    repo.commit()
     return out_of(target, company, admin)
 
 
@@ -179,16 +175,17 @@ def change_password(
     """自分のパスワードを変える。今のパスワードの誤りは 422（403 だと画面が「権限がない」と読み、
     401 だとログアウトになる）。失敗の回数の制限はまだない（SC3-36）"""
     # 同時の変更を1つずつにする（古いパスワードで2回通らないように）
-    db.refresh(user, with_for_update={"key_share": True})
+    repo = SqlRepository(db)
+    repo.lock_user_for_update(user)
     if not user.is_active:  # 待つ間に無効になった
         raise current_user_error()
     # 長すぎる値も「違う」として記録を残す（本文の検査で断ると、記録を残さずに試せる）
     too_long = len(body.current_password) > password_policy.MAX_INPUT_CHARS
     if too_long or not security.verify_password(body.current_password, user.password_hash):
         log(db, request, user, "password_change_failed", f"user:{user.id}")
-        db.commit()
+        repo.commit()
         raise unprocessable("今のパスワードが違います")
-    company = db.get_one(Company, user.company_id)
+    company = repo.company(user.company_id)
     problem = password_policy.problem_with(body.new_password, user.email, company.name)
     if problem:
         raise unprocessable(problem)
@@ -197,5 +194,5 @@ def change_password(
         raise unprocessable("今と違うパスワードにしてください")
     user.password_hash = security.hash_password(body.new_password)
     log(db, request, user, "password_changed", f"user:{user.id}")
-    db.commit()
+    repo.commit()
     return PasswordChangedOut(changed=True)

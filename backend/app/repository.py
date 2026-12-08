@@ -7,7 +7,7 @@ DynamoDB 用は、あとで同じ関数を足す。会社ごとの絞り込み�
 """
 
 from collections.abc import Collection
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol
 
 from sqlalchemy import and_, func, literal, select
@@ -89,8 +89,13 @@ class Repository(Protocol):
         lock：PostgreSQL では行をロックする（同時の操作を1つずつにする）"""
         ...
 
-    def latest_approved(self, ecu_id: int) -> Assessment | None:
-        """承認済みの版の中でいちばん新しい版"""
+    def latest_approved(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
+        """承認済みの版の中でいちばん新しい版。lock：PostgreSQL では行をロックする"""
+        ...
+
+    def db_now(self) -> datetime:
+        """DB の時計（PostgreSQL ではトランザクションの開始の時刻）。
+        コメント・監査ログの日時と同じ時計にする"""
         ...
 
     def approved_version_numbers(self, ecu_id: int) -> list[int]:
@@ -183,6 +188,7 @@ class Repository(Protocol):
         author_id: int,
         kind: str,
         body: str,
+        created_at: datetime | None = None,
     ) -> Comment:
         """コメントを足し、番号を決める（確定は commit。制約の違反はここで例外になる）"""
         ...
@@ -195,6 +201,52 @@ class Repository(Protocol):
     def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
         """ECU の番号ごとの未読の件数（0件の ECU は入らない）。会社の絞り込みはしない
         （呼ぶ側が、見せてよい ECU の番号だけを渡す）"""
+        ...
+
+    def user_by_id(self, user_id: int) -> User | None: ...
+
+    def reload_user(self, user: User, *, lock: bool) -> None:
+        """利用者を読み直す。
+        lock：PostgreSQL では共有ロック（確定まで無効化・役割変更を待たせる）"""
+        ...
+
+    def lock_user_for_update(self, user: User) -> None:
+        """利用者を読み直して行をロックする（同じ人のパスワードの同時の変更を1つずつにする）"""
+        ...
+
+    def find_company(self, company_id: int) -> Company | None: ...
+
+    def lock_companies(self, company_ids: set[int]) -> list[Company]:
+        """会社の行を番号の順にロックして返す（ない番号は入らない）。
+        会社を参照するだけの書き込み（ECU の登録など）は待たせない"""
+        ...
+
+    def add_user(self, *, company_id: int, email: str, password_hash: str, role: str) -> User:
+        """有効な利用者を足し、番号を決める。メールアドレスの重複はここで例外になる"""
+        ...
+
+    def add_company(self, *, name: str, type: str) -> Company:
+        """会社を足し、番号を決める。名前の重複はここで例外になる"""
+        ...
+
+    def add_ecu(self, *, supplier_id: int, name: str, part_no: str, vehicle_model: str) -> Ecu:
+        """ECU を足し、番号を決める。品番の重複はここで例外になる"""
+        ...
+
+    def add_measure_item(
+        self, *, code: str, title: str, description: str, sort_order: int
+    ) -> MeasureItem:
+        """対策項目を足し、番号を決める。番号の重複はここで例外になる"""
+        ...
+
+    def user_in_scope(self, user_id: int, *, company_id: int | None) -> User | None:
+        """利用者 user_id。company_id があれば、その会社の利用者だけ（他社なら None）。
+        None なら全社（呼ぶ側がシステム管理者だと確かめてから渡す）"""
+        ...
+
+    def ecu_in_scope(self, ecu_id: int, *, company_id: int | None) -> Ecu | None:
+        """ECU ecu_id。company_id があれば、その会社の ECU だけ（他社なら None）。
+        None なら全社（呼ぶ側がメーカーの役割だと確かめてから渡す）"""
         ...
 
     def commit(self) -> None: ...
@@ -303,13 +355,19 @@ class SqlRepository:
             query = query.with_for_update()
         return self.session.scalars(query).one_or_none()
 
-    def latest_approved(self, ecu_id: int) -> Assessment | None:
-        return self.session.scalars(
+    def latest_approved(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
+        query = (
             select(Assessment)
             .where(Assessment.ecu_id == ecu_id, Assessment.status == "approved")
             .order_by(Assessment.version.desc())
             .limit(1)
-        ).one_or_none()
+        )
+        if lock:
+            query = query.with_for_update()
+        return self.session.scalars(query).one_or_none()
+
+    def db_now(self) -> datetime:
+        return self.session.scalar(select(func.now()))
 
     def approved_version_numbers(self, ecu_id: int) -> list[int]:
         return list(
@@ -484,6 +542,7 @@ class SqlRepository:
         author_id: int,
         kind: str,
         body: str,
+        created_at: datetime | None = None,
     ) -> Comment:
         comment = Comment(
             assessment_id=assessment_id,
@@ -493,6 +552,9 @@ class SqlRepository:
             kind=kind,
             body=body,
         )
+        # 渡さなければ DB の既定（now()）
+        if created_at is not None:
+            comment.created_at = created_at
         self.session.add(comment)
         self.session.flush()
         return comment
@@ -537,6 +599,72 @@ class SqlRepository:
             .group_by(Assessment.ecu_id)
         ).tuples()
         return dict(rows.all())
+
+    def user_by_id(self, user_id: int) -> User | None:
+        return self.session.get(User, user_id)
+
+    def reload_user(self, user: User, *, lock: bool) -> None:
+        self.session.refresh(user, with_for_update={"read": True} if lock else None)
+
+    def lock_user_for_update(self, user: User) -> None:
+        self.session.refresh(user, with_for_update={"key_share": True})
+
+    def find_company(self, company_id: int) -> Company | None:
+        return self.session.get(Company, company_id)
+
+    def lock_companies(self, company_ids: set[int]) -> list[Company]:
+        # FOR NO KEY UPDATE：会社を参照するだけの書き込みは待たせない
+        return list(
+            self.session.scalars(
+                select(Company)
+                .where(Company.id.in_(company_ids))
+                .order_by(Company.id)
+                .with_for_update(key_share=True)
+            )
+        )
+
+    def _added[T](self, row: T) -> T:
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def add_user(self, *, company_id: int, email: str, password_hash: str, role: str) -> User:
+        return self._added(
+            User(
+                company_id=company_id,
+                email=email,
+                password_hash=password_hash,
+                role=role,
+                is_active=True,
+            )
+        )
+
+    def add_company(self, *, name: str, type: str) -> Company:
+        return self._added(Company(name=name, type=type))
+
+    def add_ecu(self, *, supplier_id: int, name: str, part_no: str, vehicle_model: str) -> Ecu:
+        return self._added(
+            Ecu(supplier_id=supplier_id, name=name, part_no=part_no, vehicle_model=vehicle_model)
+        )
+
+    def add_measure_item(
+        self, *, code: str, title: str, description: str, sort_order: int
+    ) -> MeasureItem:
+        return self._added(
+            MeasureItem(code=code, title=title, description=description, sort_order=sort_order)
+        )
+
+    def user_in_scope(self, user_id: int, *, company_id: int | None) -> User | None:
+        query = select(User).where(User.id == user_id)
+        if company_id is not None:
+            query = query.where(User.company_id == company_id)
+        return self.session.scalars(query).one_or_none()
+
+    def ecu_in_scope(self, ecu_id: int, *, company_id: int | None) -> Ecu | None:
+        query = select(Ecu).where(Ecu.id == ecu_id)
+        if company_id is not None:
+            query = query.where(Ecu.supplier_id == company_id)
+        return self.session.scalars(query).one_or_none()
 
     def commit(self) -> None:
         self.session.commit()

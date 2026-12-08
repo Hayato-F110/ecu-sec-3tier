@@ -17,18 +17,15 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, commit_with_log
 from app.deps import BIGINT_MAX, Db, OemUser, Repo, recheck_user, reviewer_of_ecu
 from app.models import (
-    Assessment,
-    AuditLog,
-    Comment,
     Ecu,
     User,
 )
+from app.repository import SqlRepository
 from app.schemas import (
     ChangeRequestIn,
     ConfirmIn,
@@ -39,7 +36,6 @@ from app.schemas import (
     MatrixView,
     ReviewOut,
 )
-from app.unread import unread_counts
 
 router = APIRouter(prefix="/api/matrix", tags=["matrix"])
 
@@ -146,15 +142,14 @@ def export_matrix_csv(
         )
         if v is not None
     )
-    db.add(
-        AuditLog(
-            user_id=user.id,
-            action="matrix_exported",
-            target=f"matrix:{conditions or 'all'};rows={len(view.rows)}",
-            ip=client_ip(request),
-        )
+    repo = SqlRepository(db)
+    repo.add_audit_log(
+        user_id=user.id,
+        action="matrix_exported",
+        target=f"matrix:{conditions or 'all'};rows={len(view.rows)}",
+        ip=client_ip(request),
     )
-    db.commit()
+    repo.commit()
     return Response(
         content=BOM + out.getvalue(),
         media_type="text/csv; charset=utf-8",
@@ -170,8 +165,7 @@ def _whole_matrix(user: OemUser, db: Db, repo: Repo) -> MatrixView:
     # 承認済みの版の、項目ごとの状態だけを読む（根拠・対応予定日は読まない）
     statuses = repo.entry_statuses([a.id for a in approved.values()])
 
-    # 未読の数は、コメントの切り出しのときに読み書きの層へ移す（SC3-22）
-    unread = unread_counts(db, user, list(approved))
+    unread = repo.unread_counts(user.id, list(approved))
     rows = []
     for ecu, company in repo.ecus_with_supplier_by_name():
         a = approved.get(ecu.id)
@@ -214,15 +208,10 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
     """
     ecu, user = target
     # ECU の行と版をロックしてから状態を確かめる（同時の確認を1つずつにする）
-    db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    repo = SqlRepository(db)
+    repo.lock_ecu(ecu.id)
     recheck_user(db, user)
-    current = db.scalars(
-        select(Assessment)
-        .where(Assessment.ecu_id == ecu.id, Assessment.status == "approved")
-        .order_by(Assessment.version.desc())
-        .limit(1)
-        .with_for_update()
-    ).one_or_none()
+    current = repo.latest_approved(ecu.id, lock=True)
     if current is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認済みの版がありません")
     if body.version > current.version:
@@ -238,37 +227,35 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
     # の now()）と同じ時計にし、アプリと DB の時計のずれで並びが前後しないようにする。
     # 欄を書き換える前に読む（この問い合わせの前に、書きかけの行が自動で DB に送られ、
     # 「確認者があれば日時も必須」の制約に当たるため）
-    now = db.scalar(select(func.now()))
+    now = repo.db_now()
     current.review_status = body.result
     current.reviewed_by = user.id
     current.reviewed_at = now
     if isinstance(body, ChangeRequestIn):
         # コメントの日時は確認の日時にそろえる（同じ1回の操作なので、並べたとき前後しない）
-        comment = Comment(
-            assessment_id=current.id,
-            author_id=user.id,
-            kind="change_request",
-            body=body.reason,
-            created_at=current.reviewed_at,
-        )
-        db.add(comment)
         # コメントの番号を得るために DB へ送る。ここで制約に当たっても 500 にせず、
         # 確定のときと同じく 409 にし、何も残さない
         try:
-            db.flush()
+            comment = repo.add_comment(
+                assessment_id=current.id,
+                item_id=None,
+                parent_id=None,
+                author_id=user.id,
+                kind="change_request",
+                body=body.reason,
+                created_at=current.reviewed_at,
+            )
         except IntegrityError as exc:
-            db.rollback()
+            repo.rollback()
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
             ) from exc
         # コメントも監査ログでたどれるように、コメントの番号の行を足す（本文は入れない。決まり5）
-        db.add(
-            AuditLog(
-                user_id=user.id,
-                action="comment_change_request",
-                target=f"comment:{comment.id}",
-                ip=client_ip(request),
-            )
+        repo.add_audit_log(
+            user_id=user.id,
+            action="comment_change_request",
+            target=f"comment:{comment.id}",
+            ip=client_ip(request),
         )
         action = "request_change"
     else:
