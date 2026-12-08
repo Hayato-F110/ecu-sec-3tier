@@ -112,7 +112,7 @@
 - 品質保証の論証（`docs/assurance/`）のリンク・テストの名前・コミット：`cd backend && uv run pytest ../tests/docs`
 - CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら `--min-tests`・`--require` の件数を上げる
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
-- DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
+- DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、API 用の DB ユーザーの作成と権限の付け直し `uv run python -m app.db_roles`（Alembic のあと。持ち主の接続で流す。表を足したら `app/db_roles.py` の `GRANTS` にも書く。SC3-27）、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）
 - 画面を開く：`docker compose up -d --build` のあと `http://127.0.0.1:8080` でログイン（メールアドレスは `a-editor@example.com`・`oem-reviewer@example.com` など、パスワードは `.env` の `SEED_USER_PASSWORD`）。`.env` には `JWT_SECRET_KEY`（32バイト以上）が必須。データがすでにある DB にパスワードを入れるのは `docker compose run --rm migrate python -m app.seed --set-passwords`（API のコンテナは持ち主のパスワードを持たないため。SC3-27）。`.env` には API 用の DB ユーザー（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）も必須

@@ -62,11 +62,32 @@ class UnlistedTableError(RoleError):
     """権限の一覧（GRANTS）にない表がある。新しい表を足したら、一覧にも書く。"""
 
 
+PRINTABLE_ASCII = re.compile(r"[\x20-\x7e]+")
+TABLE_PRIVILEGES = (
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+    "MAINTAIN",
+)
+# 列ごとに付けられる権限（https://www.postgresql.org/docs/18/sql-grant.html）
+COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
+
+
 def apply(conn: Connection, role: str, password: str) -> None:
     """API 用のユーザーを作る（あれば属性とパスワードを直す）。権限を一覧のとおりにする。"""
     if not ROLE_NAME.fullmatch(role):
         raise RoleError(
             "API 用の DB ユーザーの名前は、英小文字・数字・_ の63文字までにしてください"
+        )
+    # SCRAM の形は手元で作り、文字の正規化（SASLprep）をしないので、正規化で変わりうる文字は
+    # 受け付けない（サーバーの計算と合わずにつながらなくなる。レビュー2回目の指摘5）
+    if not PRINTABLE_ASCII.fullmatch(password):
+        raise RoleError(
+            "API 用の DB ユーザーのパスワードは、印字できる ASCII の文字だけにしてください"
         )
     q = conn.dialect.identifier_preparer.quote
     tables = set(
@@ -101,6 +122,9 @@ def apply(conn: Connection, role: str, password: str) -> None:
     # （API 用のユーザーも PUBLIC に入る）
     conn.execute(text(f"REVOKE TEMPORARY ON DATABASE {database} FROM PUBLIC"))
     conn.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
+    # PUBLIC に付けた表・番号の権限も、API 用のユーザーが使える（レビュー2回目の指摘2）
+    conn.execute(text("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC"))
+    conn.execute(text("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC"))
     conn.execute(text(f"GRANT CONNECT ON DATABASE {database} TO {r}"))
     conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {r}"))
     for table, privileges in sorted(GRANTS.items()):
@@ -118,20 +142,62 @@ def verify(conn: Connection, role: str) -> None:
     privileges that were granted directly by that user」）。RDS のように持ち主が superuser で
     ないと、ほかのユーザーが付けた権限が警告だけで残るので、結果を見る（レビュー1回目）。
     """
-    rows = conn.execute(
+    # 付けた記録（ACL）ではなく、実際に使える権限を has_*_privilege で見る。PUBLIC に付けた分・
+    # 列だけに付けた分・番号（シーケンス）・DB の分も入る（レビュー2回目の指摘2）
+    tables = conn.execute(
         text(
-            "SELECT c.relname, a.privilege_type FROM pg_class c "
-            "CROSS JOIN LATERAL aclexplode(c.relacl) a "
-            "JOIN pg_roles g ON g.oid = a.grantee "
-            "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') "
-            "AND g.rolname = :r"
-        ),
-        {"r": role},
+            "SELECT c.oid, c.relname FROM pg_class c "
+            "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')"
+        )
     ).all()
     actual: dict[str, set[str]] = {}
-    for table, privilege in rows:
-        actual.setdefault(table, set()).add(privilege)
-    expected = {table: set(privileges) for table, privileges in GRANTS.items()}
+    expected: dict[str, set[str]] = {}
+    for oid, table in tables:
+        expected[table] = set(GRANTS.get(table, frozenset()))
+        actual[table] = {
+            p
+            for p in TABLE_PRIVILEGES
+            if conn.scalar(
+                text("SELECT has_table_privilege(:r, :o, :p)"), {"r": role, "o": oid, "p": p}
+            )
+        }
+        # 列だけに付けた権限（表の権限より広くないか）
+        actual[table] |= {
+            f"{p}(列)"
+            for p in COLUMN_PRIVILEGES
+            if p not in expected[table]
+            and conn.scalar(
+                text("SELECT has_any_column_privilege(:r, :o, :p)"), {"r": role, "o": oid, "p": p}
+            )
+        }
+    sequences_wrong = conn.scalar(
+        text(
+            "SELECT count(*) FROM pg_class c "
+            "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S' AND ("
+            "NOT has_sequence_privilege(:r, c.oid, 'USAGE') "
+            "OR has_sequence_privilege(:r, c.oid, 'SELECT') "
+            "OR has_sequence_privilege(:r, c.oid, 'UPDATE'))"
+        ),
+        {"r": role},
+    )
+    database_wrong = conn.scalar(
+        text(
+            "SELECT has_database_privilege(:r, current_database(), 'CREATE') "
+            "OR has_database_privilege(:r, current_database(), 'TEMPORARY') "
+            "OR NOT has_database_privilege(:r, current_database(), 'CONNECT')"
+        ),
+        {"r": role},
+    )
+    # 接続数の上限・パスワードの期限・ロールごとの設定（レビュー2回目の指摘3）
+    role_wrong = conn.scalar(
+        text(
+            "SELECT r.rolconnlimit <> -1 "
+            "OR NOT (r.rolvaliduntil IS NULL OR r.rolvaliduntil = 'infinity') "
+            "OR EXISTS (SELECT 1 FROM pg_db_role_setting s WHERE s.setrole = r.oid) "
+            "FROM pg_roles r WHERE r.rolname = :r"
+        ),
+        {"r": role},
+    )
     member_of = conn.scalar(
         text(
             "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member "
@@ -142,7 +208,14 @@ def verify(conn: Connection, role: str) -> None:
     can_create = conn.scalar(
         text("SELECT has_schema_privilege(:r, 'public', 'CREATE')"), {"r": role}
     )
-    if actual != expected or member_of or can_create:
+    if (
+        actual != expected
+        or member_of
+        or can_create
+        or sequences_wrong
+        or database_wrong
+        or role_wrong
+    ):
         raise RoleError(
             "外せない権限が残っています（ほかのユーザーが付けた権限・役割など）。"
             "DB の管理者が外してから、もう一度流してください"
@@ -207,7 +280,9 @@ def set_role(conn: Connection, role: str, password: str) -> None:
     row = conn.execute(
         text(
             "SELECT rolcanlogin, rolcreatedb, rolinherit, rolsuper, rolcreaterole, "
-            "rolreplication, rolbypassrls FROM pg_roles WHERE rolname = :r"
+            "rolreplication, rolbypassrls, rolconnlimit <> -1, "
+            "NOT (rolvaliduntil IS NULL OR rolvaliduntil = 'infinity') "
+            "FROM pg_roles WHERE rolname = :r"
         ),
         {"r": role},
     ).one_or_none()
@@ -216,7 +291,17 @@ def set_role(conn: Connection, role: str, password: str) -> None:
         options = ROLE_OPTIONS
     else:
         verb = "ALTER"
-        login, createdb, inherit, superuser, createrole, replication, bypassrls = row
+        (
+            login,
+            createdb,
+            inherit,
+            superuser,
+            createrole,
+            replication,
+            bypassrls,
+            limited,
+            expires,
+        ) = row
         # 管理者・ユーザーを作れる・複製・RLS を飛ばせるロールは、直さずに止める
         # （superuser でない持ち主には直せない。refuse_owner_or_admin でも止める）
         if superuser or createrole or replication or bypassrls:
@@ -230,6 +315,10 @@ def set_role(conn: Connection, role: str, password: str) -> None:
                 ("LOGIN", not login),
                 ("NOCREATEDB", createdb),
                 ("NOINHERIT", inherit),
+                # 接続数の上限 0 や過去の期限が残ると、API がつながらない（レビュー2回目の指摘3。
+                # -1 は上限なし、'infinity' は期限なし：sql-createrole.html・sql-alterrole.html）
+                ("CONNECTION LIMIT -1", limited),
+                ("VALID UNTIL 'infinity'", expires),
             )
             if needed
         ]
@@ -242,8 +331,30 @@ def set_role(conn: Connection, role: str, password: str) -> None:
         raise RoleError("psycopg の接続で流してください")
     try:
         raw.execute(query)
-    except psycopg.Error:
-        raise RoleError(f"API 用の DB ユーザーを {verb} できませんでした") from None
+        # ロールごとの設定（ALTER ROLE … SET）を消す。DB を指定した設定は別に消す
+        # （search_path などで API の動きが変わるため。レビュー2回目の指摘3）
+        databases = raw.execute(
+            "SELECT s.setdatabase, d.datname FROM pg_db_role_setting s "
+            "JOIN pg_roles r ON r.oid = s.setrole "
+            "LEFT JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = %s",
+            (role,),
+        ).fetchall()
+        for oid, name in databases:
+            if oid == 0:
+                raw.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(sql.Identifier(role)))
+            else:
+                raw.execute(
+                    sql.SQL("ALTER ROLE {} IN DATABASE {} RESET ALL").format(
+                        sql.Identifier(role), sql.Identifier(name)
+                    )
+                )
+    except psycopg.Error as exc:
+        # SQLSTATE と主な文だけを出す（文の全体や詳細は出さない。パスワードは文に入れていない）
+        # （レビュー2回目の指摘4）
+        raise RoleError(
+            f"API 用の DB ユーザーを {verb} できませんでした"
+            f"（SQLSTATE {exc.sqlstate}：{exc.diag.message_primary}）"
+        ) from None
 
 
 def main() -> int:
