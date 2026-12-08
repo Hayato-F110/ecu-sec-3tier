@@ -29,6 +29,7 @@ import { findInlineBackslashRisk } from "../../.claude/hooks/guard-inline-backsl
 import {
   findMissingJiraFields,
   findSprintAssignment,
+  missingFieldsMessage,
   findSprintMove,
   JIRA_KEY,
 } from "../../.claude/hooks/guard-jira-fields.mjs";
@@ -277,6 +278,60 @@ describe("guard-jira-fields", () => {
     assert.equal(findMissingJiraFields({ ...base, additional_fields: { ...ok, customfield_10034: 3 } }).length, 1);
     assert.equal(findMissingJiraFields({ projectKey: "OTHER", additional_fields: {} }).length, 0);
     assert.equal(findMissingJiraFields({ ...base, issueType: "エピック", additional_fields: {} }).length, 0);
+  });
+  // SC3-80：createJiraIssue の今の書き方（fields の一覧。{id|key|name, value}）。2026-12-08 に道具の形が変わった
+  const list = [
+    { id: "customfield_10016", value: 2 },
+    { key: "duedate", value: "2026-12-09" },
+    { id: "customfield_10015", value: "2026-12-09" },
+  ];
+  test("SC3-80：fields の一覧で3つの欄がそろっていれば通す（完了条件）", () => {
+    assert.deepEqual(findMissingJiraFields({ ...base, fields: list }), []);
+    // 欄の名前で書いても読む（大文字・小文字は区別しない）
+    const byName = [
+      { name: "Story point estimate", value: 2 },
+      { name: "期限", value: "2026-12-09" },
+      { name: "開始日", value: "2026-12-09" },
+    ];
+    assert.deepEqual(findMissingJiraFields({ ...base, fields: byName }), []);
+    assert.deepEqual(
+      findMissingJiraFields({ ...base, fields: [{ name: "due date", value: "2026-12-09" }, list[0], list[2]] }),
+      [],
+    );
+  });
+  for (const [i, label] of [
+    [0, "ポイント"],
+    [1, "期限"],
+    [2, "開始日"],
+  ])
+    test(`SC3-80：fields の一覧で${label}が抜けていれば止める（完了条件）`, () => {
+      const without = list.filter((_, n) => n !== i);
+      const reasons = findMissingJiraFields({ ...base, fields: without });
+      assert.equal(reasons.length, 1);
+      assert.match(reasons[0], new RegExp(label));
+      // 値が空でも抜けと同じ
+      const blank = list.map((e, n) => (n === i ? { ...e, value: "" } : e));
+      assert.equal(findMissingJiraFields({ ...base, fields: blank }).length, 1);
+    });
+  test("SC3-80：fields の一覧に使わないポイントの欄があれば止める", () => {
+    assert.equal(findMissingJiraFields({ ...base, fields: [...list, { id: "customfield_10034", value: 3 }] }).length, 1);
+  });
+  test("SC3-80：fields の一覧にスプリントの欄があれば止める（完了条件）", () => {
+    for (const entry of [
+      { id: "customfield_10020", value: 15 },
+      { name: "Sprint", value: 15 },
+      { name: "スプリント", value: "SC3 Sprint 6" },
+    ])
+      assert.equal(findSprintAssignment({ ...base, fields: [...list, entry] }).length, 1, JSON.stringify(entry));
+    // 空のスプリントの欄は「指定しない」
+    assert.equal(findSprintAssignment({ ...base, fields: [...list, { id: "customfield_10020", value: null }] }).length, 0);
+    assert.equal(findSprintAssignment({ ...base, fields: list }).length, 0);
+  });
+  test("SC3-80：止める文は、今の書き方（fields）を案内する", () => {
+    const message = missingFieldsMessage(["期限（duedate） がない"]);
+    assert.match(message, /fields の一覧/);
+    // 今の道具では渡せない、前の書き方は案内しない
+    assert.doesNotMatch(message, /additional_fields/);
   });
   test("スプリントに入れる操作を止める（入れるのはオーナー）", () => {
     assert.equal(findSprintAssignment({ ...base, assignToSprint: 12 }).length, 1);
