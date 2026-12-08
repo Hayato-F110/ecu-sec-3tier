@@ -21,17 +21,13 @@ SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-
 VERIFYING = {"verify-ca", "verify-full"}
 
 
-class DbSettings(BaseSettings):
-    """DB の接続先だけ。マイグレーション（Alembic）・ダミーデータ・テストの準備はこれだけを読む
-    （JWT の鍵がなくても動く）。"""
+class DbPlace(BaseSettings):
+    """DB の場所（名前・ホスト・ポート）。だれでつなぐかは、下の2つのクラスで決める。"""
 
     # 環境変数が .env より優先される（CI や AWS では環境変数で渡す）
     model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
 
     postgres_db: str
-    postgres_user: str
-    # SecretStr：print やログに出しても「**********」になる
-    postgres_password: SecretStr
     # localhost にすると Windows では IPv6（::1）を先に試し、断られるまで約2秒待つ。
     # docker compose は 127.0.0.1 で待ち受けているので、それに合わせる
     postgres_host: str = "127.0.0.1"
@@ -58,8 +54,8 @@ class DbSettings(BaseSettings):
             )
         return self
 
-    def database_url(self, database: str | None = None) -> URL:
-        """接続先。database を渡すと、その DB（テスト用など）に向ける。"""
+    def _url(self, user: str, password: SecretStr, database: str | None) -> URL:
+        # DB への SSL の設定（SC3-19）は、持ち主・API 用のどちらの接続にも付ける
         query = {}
         if self.postgres_sslmode is not None:
             query["sslmode"] = self.postgres_sslmode
@@ -67,8 +63,8 @@ class DbSettings(BaseSettings):
             query["sslrootcert"] = self.postgres_sslrootcert
         return URL.create(
             "postgresql+psycopg",
-            username=self.postgres_user,
-            password=self.postgres_password.get_secret_value(),
+            username=user,
+            password=password.get_secret_value(),
             host=self.postgres_host,
             port=self.postgres_port,
             database=database or self.postgres_db,
@@ -76,7 +72,35 @@ class DbSettings(BaseSettings):
         )
 
 
-class Settings(DbSettings):
+class DbSettings(DbPlace):
+    """持ち主（表を作ったユーザー）の接続先。マイグレーション（Alembic）・権限の付け直し
+    （app.db_roles）・ダミーデータ・テストの準備はこれを読む（JWT の鍵がなくても動く）。"""
+
+    postgres_user: str
+    # SecretStr：print やログに出しても「**********」になる
+    postgres_password: SecretStr
+
+    def database_url(self, database: str | None = None) -> URL:
+        """接続先。database を渡すと、その DB（テスト用など）に向ける。"""
+        return self._url(self.postgres_user, self.postgres_password, database)
+
+
+class AppDbSettings(DbPlace):
+    """API 用の DB ユーザーの接続先（SC3-27）。
+
+    API はこのユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ）。
+    持ち主のパスワードは読まない（API のコンテナには渡さない）。どちらも必須で、既定の値はない。
+    権限を付けるのは app.db_roles（持ち主の接続で流す）。
+    """
+
+    postgres_app_user: str
+    postgres_app_password: SecretStr
+
+    def app_database_url(self) -> URL:
+        return self._url(self.postgres_app_user, self.postgres_app_password, None)
+
+
+class Settings(AppDbSettings):
     """API が使う設定（DB の接続先＋認証）。"""
 
     # トークン（JWT）に署名する鍵。既定の値は置かない（鍵がなければ起動しない）。
@@ -101,6 +125,10 @@ class Settings(DbSettings):
 
 def get_settings() -> Settings:
     return Settings()  # pyright: ignore[reportCallIssue]（値は .env・環境変数から入る）
+
+
+def get_app_db_settings() -> AppDbSettings:
+    return AppDbSettings()  # pyright: ignore[reportCallIssue]（値は .env・環境変数から入る）
 
 
 def get_db_settings() -> DbSettings:

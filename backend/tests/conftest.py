@@ -23,6 +23,11 @@ TEST_DB = "ecu_sec_test"
 # テストが左右されない。設定を読む前（このファイルを読み込んだ時点）に入れる
 TEST_JWT_SECRET_KEY = "test-only-jwt-secret-key-0123456789abcdef"  # noqa: S105
 os.environ["JWT_SECRET_KEY"] = TEST_JWT_SECRET_KEY
+# API 用の DB ユーザー（SC3-27）。ロールは DB をまたいで共有なので、開発用の名前と分ける（R1）。
+# テストの API は接続先をテスト用の DB に差し替えるので、この値でつなぐのは test_db_roles.py だけ
+TEST_APP_DB_USER = "ecu_sec_app_test"
+os.environ["POSTGRES_APP_USER"] = TEST_APP_DB_USER
+os.environ["POSTGRES_APP_PASSWORD"] = "test-only-app-db-password"  # noqa: S105
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
