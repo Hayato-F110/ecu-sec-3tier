@@ -26,6 +26,7 @@ from app.deps import (
     Db,
     ManagedUser,
     MemberUser,
+    Repo,
     current_user_error,
     recheck_user,
 )
@@ -94,17 +95,14 @@ def check_role(role: str, company: Company) -> None:
 
 
 @router.get("/users", response_model=UsersView)
-def list_users(admin: AdminUser, db: Db) -> UsersView:
-    users = select(User, Company).join(Company, Company.id == User.company_id)
-    companies = select(Company).order_by(Company.id)
+def list_users(admin: AdminUser, repo: Repo) -> UsersView:
     # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
-    if admin.role != "sys_admin":
-        users = users.where(User.company_id == admin.company_id)
-        companies = companies.where(Company.id == admin.company_id)
-    rows = db.execute(users.order_by(User.company_id, User.id)).tuples()
+    scope = None if admin.role == "sys_admin" else admin.company_id
     return UsersView(
-        users=[out_of(u, c, admin) for u, c in rows],
-        companies=[CompanyOut(id=c.id, name=c.name, type=c.type) for c in db.scalars(companies)],
+        users=[out_of(u, c, admin) for u, c in repo.users_with_company(company_id=scope)],
+        companies=[
+            CompanyOut(id=c.id, name=c.name, type=c.type) for c in repo.companies(company_id=scope)
+        ],
     )
 
 

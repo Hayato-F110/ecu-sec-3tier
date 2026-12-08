@@ -12,12 +12,11 @@
 import unicodedata
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.users import lock_company_and_recheck, log, unprocessable
-from app.deps import Db, SysAdminUser
+from app.deps import Db, Repo, SysAdminUser
 from app.models import Company, Ecu, MeasureItem, User
 from app.schemas import (
     CompanyCreateIn,
@@ -78,9 +77,8 @@ def save(
 
 
 @router.get("/companies", response_model=list[CompanyOut])
-def list_companies(_admin: SysAdminUser, db: Db) -> list[CompanyOut]:
-    rows = db.scalars(select(Company).order_by(Company.id))
-    return [CompanyOut(id=c.id, name=c.name, type=c.type) for c in rows]
+def list_companies(_admin: SysAdminUser, repo: Repo) -> list[CompanyOut]:
+    return [CompanyOut(id=c.id, name=c.name, type=c.type) for c in repo.all_companies()]
 
 
 @router.post("/companies", response_model=CompanyOut)
@@ -94,13 +92,8 @@ def create_company(
 
 
 @router.get("/ecus-master", response_model=list[EcuMasterOut])
-def list_ecus(_admin: SysAdminUser, db: Db) -> list[EcuMasterOut]:
-    rows = db.execute(
-        select(Ecu, Company)
-        .join(Company, Company.id == Ecu.supplier_id)
-        .order_by(Company.id, Ecu.part_no, Ecu.id)
-    )
-    return [ecu_out(ecu, company) for ecu, company in rows]
+def list_ecus(_admin: SysAdminUser, repo: Repo) -> list[EcuMasterOut]:
+    return [ecu_out(ecu, company) for ecu, company in repo.all_ecus_with_supplier()]
 
 
 def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
@@ -132,9 +125,8 @@ def create_ecu(body: EcuCreateIn, admin: SysAdminUser, db: Db, request: Request)
 
 
 @router.get("/measure-items", response_model=list[MeasureItemOut])
-def list_items(_admin: SysAdminUser, db: Db) -> list[MeasureItemOut]:
-    rows = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id))
-    return [item_out(i) for i in rows]
+def list_items(_admin: SysAdminUser, repo: Repo) -> list[MeasureItemOut]:
+    return [item_out(i) for i in repo.all_measure_items()]
 
 
 def item_out(item: MeasureItem) -> MeasureItemOut:

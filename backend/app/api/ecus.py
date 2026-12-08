@@ -28,7 +28,6 @@ from app.deps import (
     recheck_user,
 )
 from app.models import (
-    OPEN_STATUSES,
     Assessment,
     AssessmentEditor,
     AssessmentEntry,
@@ -37,6 +36,7 @@ from app.models import (
     MeasureItem,
     User,
 )
+from app.repository import SqlRepository
 from app.schemas import (
     AssessmentOut,
     AssessmentView,
@@ -57,44 +57,23 @@ router = APIRouter(prefix="/api/ecus", tags=["ecus"])
 
 
 def open_version(db: Session, ecu_id: int, *, lock: bool = False) -> Assessment | None:
-    """作業中の版（下書き・承認待ち・差し戻し）。DB の索引で ECU ごとに1つまで。"""
-    query = select(Assessment).where(
-        Assessment.ecu_id == ecu_id, Assessment.status.in_(OPEN_STATUSES)
-    )
-    if lock:
-        query = query.with_for_update()
-    return db.scalars(query).one_or_none()
+    """作業中の版（下書き・承認待ち・差し戻し）。DB の索引で ECU ごとに1つまで。
+    中身は読み書きの層（SC3-22）。呼ぶ側を順に読み書きの層へ移すまでの包み"""
+    return SqlRepository(db).open_version(ecu_id, lock=lock)
 
 
 def latest_approved(db: Session, ecu_id: int) -> Assessment | None:
-    return db.scalars(
-        select(Assessment)
-        .where(Assessment.ecu_id == ecu_id, Assessment.status == "approved")
-        .order_by(Assessment.version.desc())
-        .limit(1)
-    ).one_or_none()
+    return SqlRepository(db).latest_approved(ecu_id)
 
 
 def approved_versions(db: Session, ecu_id: int) -> list[int]:
     """承認済みの版の番号（小さい順）。下書き・承認待ち・差し戻しの版は入れない（SC3-17 B）"""
-    return list(
-        db.scalars(
-            select(Assessment.version)
-            .where(Assessment.ecu_id == ecu_id, Assessment.status == "approved")
-            .order_by(Assessment.version)
-        )
-    )
+    return SqlRepository(db).approved_version_numbers(ecu_id)
 
 
 def approved_version(db: Session, ecu_id: int, version: int) -> Assessment:
     """承認済みの版 version。承認済みでない版もない版も、同じ 404（中身も有無も見せない）"""
-    found = db.scalars(
-        select(Assessment).where(
-            Assessment.ecu_id == ecu_id,
-            Assessment.version == version,
-            Assessment.status == "approved",
-        )
-    ).one_or_none()
+    found = SqlRepository(db).approved_version(ecu_id, version)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return found
