@@ -1,38 +1,51 @@
 # 引き継ぎ
 
-最終更新：2026-12-06 21:25（スプリント5の最終日の `/end-day`）
+最終更新：2026-12-07 21:30（Day 16 の `/end-day`）
 
-**次はスプリント6（12/7〜12/9。ゴール「サーバーレス版の完成と比較表」）**。Jira のスプリント5は 12/6 18:16 に終了の操作がされ、終わらなかった課題はスプリント6に移っている。
+**次は Day 17（12/8。スプリント6の2日目。ゴール「サーバーレス版の完成と比較表」）**。Day 17 の完了条件は「比較表が README にある」（`docs/schedule.md`）。
 
 ## いまの状態
 
-- **完了（12/6）**：SC3-17（[PR #105](https://github.com/Hayato-F110/ecu-sec-3tier/pull/105)）、SC3-66・SC3-76（[PR #107](https://github.com/Hayato-F110/ecu-sec-3tier/pull/107)）、SC3-33（[PR #108](https://github.com/Hayato-F110/ecu-sec-3tier/pull/108)。API の応答すべてに no-store）、SC3-54（[PR #109](https://github.com/Hayato-F110/ecu-sec-3tier/pull/109)。入力の画面を、入力者でない人と承認待ちの版では読むだけにする）
-- **main**：39aa5ed（#108・#109・#110 をマージしたあと）
-- **SC3-20**：AWS での確かめ M0〜M9 が残り。前提の SC3-33 はマージ済みなので、`app_git_ref` は main のコミット（39aa5ed 以降）で plan できる
-- **SC3-27**：`feature/SC3-27-db-roles`（push 済み 6484569）。AWS の追記 A1〜A4 はオーナーが承認済みで、実装は未着手。SC3-20 の確かめのあとにマージ
-- **スプリント5の設計判断とふりかえり**：このブランチ（`feature/SC3-20-design-decisions-s5`）の `docs/design-decisions.md`・`docs/retro/sprint-5.md`。数は Jira の今の値（46 ポイント入れて 28 完了）。12/6 21:30 にオーナーが承認した
-- **未済**：CI の画面のテストの最低件数（`web.xml=282`）を 298 に上げていない（SC3-54 の分）
+- **main**：a804e28（[PR #117](https://github.com/Hayato-F110/ecu-sec-3tier/pull/117) をマージしたあと）
+- **完了（12/7）**：SC3-20（[PR #115](https://github.com/Hayato-F110/ecu-sec-3tier/pull/115)）、SC3-79（[PR #117](https://github.com/Hayato-F110/ecu-sec-3tier/pull/117)）。AWS は destroy 済み
+- **SC3-78**（[PR #118](https://github.com/Hayato-F110/ecu-sec-3tier/pull/118)、作業場所 `.claude/worktrees/SC3-78`）：テストだけの版 9bbb117 の CI は NG（実行 47785639665。落ちたことを確かめた）。直しの版 bdc68c7 は未 push。PR の本文の下書きは `tmp/sc3-27-1207/pr-sc3-78.md`（NG_URL・OK_URL が仮の文字のまま）
+- **SC3-27**（作業場所 `.claude/worktrees/SC3-27`、未 push 4343588）：レビュー2回目（最後）の指摘9件が未着手。元の作業場所は f03aa61 を取り出したまま（DB のテスト用）
+- **SC3-22**：設計案はマージ済み（[PR #114](https://github.com/Hayato-F110/ecu-sec-3tier/pull/114)）。実装は未着手
 
 ## 次にやること
 
-1. （済み）ふりかえりの承認・Jira のコメント・PR #111 のマージ
-2. スプリント6の計画（ふりかえりの T2：入れるポイントを前の2回の完了の数 20・28 に合わせる）
-3. SC3-20：main のコミットで plan → 費用の確認（aws-cost-reviewer）→ apply の承認 → M0〜M9 → destroy。そのあと SC3-27 の A1〜A4
-4. CI の `web.xml` の最低件数を 298 に上げる（`ci.yml` と `tests/ci/ci.expected.json`）
-5. `tmp/` の片付け（`/retro` の手順。オーナーの承認で）
+1. SC3-78：main（#117 を含む）を取り込み、`hooks.xml` の最低件数を JUnit で数え直す → push → OK の実行 → PR の本文の NG_URL・OK_URL を埋めて `gh pr edit --body-file` → 直しの証拠の表でオーナーにマージを聞く
+2. SC3-27：レビュー2回目の指摘9件を直す（仕分けの案は下）。守りを外す確かめの m3（`NOINHERIT` の文が2か所）の文を直して流し直す → push → PR。最後のレビューのあとの直しなので、直しの証拠の表を書き、マージはオーナーが決める
+3. SC3-22：サーバーレス版の実装（Day 16 の続き）
+4. Day 17：画面の接続と、Phase 3 との比較表（README）
+
+### SC3-27 のレビュー2回目の指摘（すべて「直す」の案）
+
+1. CI の api の仕事に `POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD` がない（DB が起動しない。必須）
+2. verify が PUBLIC・列・シーケンス・DB の権限を見ない → `has_*_privilege` で実際の権限を見る。PUBLIC から REVOKE
+3. ALTER ROLE で CONNECTION LIMIT・VALID UNTIL・SET が戻らない
+4. RoleError に SQLSTATE と主な文を入れる
+5. パスワードが印字できる ASCII 以外なら止める（SCRAM が合わないため）
+6. `test_apply_refuses_admin_or_owner_roles` の前に `DROP ROLE IF EXISTS`
+7. パスワードを隠すテストが SQL の失敗の道を通らない → 予約の名前 `pg_…` を使う
+8. compose の検査が `${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}` や `env_file` を通す
+9. CLAUDE.md の DB のコマンドに `uv run python -m app.db_roles` を足す
 
 ## オーナーにお願いすること
 
-- SC3-20 の apply の承認（plan と費用の確認のあと）
+- 手元のブランチ `feature/SC3-79-terraform-ask` の削除の承認（PR #117 は1つのコミットにまとめて取り込まれたので、`git branch -d` では「取り込まれていない」と断られる。中身は main と同じことを確かめた。`-D` は承認が要る）
+- SC3-78・SC3-27 の PR のマージの判断（出したときに聞く）
 
 ## つまずき防止のメモ
 
-- **PR を出す前・マージを勧める前に、PR の先頭のコミットが手元で流した版と同じか確かめる**（`gh pr view N --json headRefOid`、マージは `--match-head-commit`）。仕組みは SC3-77
-- **検査がすべて成功でも「base branch policy」でマージを断られることがある**（12/6 の #108。原因は確かめられていない）。main を取り込んで push し直したら通った。また起きたら `mergeStateStatus` と規則の設定を記録する
-- **destroy にも plan と同じ `-var` が要る**（`allowed_cidr` は文書用の 192.0.2.1/32 でよい）。手順は `/aws-session`
-- **`ci.yml` を変える PR を gh でマージできない**（workflow の権限がない）ときは、main をブランチに取り込んで git で push してからマージする
+- **1つのコミットにまとめて取り込んだ PR のブランチは `git branch -d` で消せない**。中身が同じことを確かめ、承認をもらって消す
+- **PR を出す前・マージを勧める前に、PR の先頭のコミットが手元で流した版と同じか確かめる**（`gh pr view N --json headRefOid`、マージは `--match-head-commit`）
+- **AWS の apply は、オーナーの返事の文で承認を受けてから**（12/7 に承認の前に始めた）
+- **destroy にも plan と同じ `-var` が要る**。手順は `/aws-session`
+- **`ci.yml` を変える PR を gh でマージできない**ときは、main をブランチに取り込んで git で push してからマージする
 - **Windows で `-filter` を付けた `terraform test` は、0 件で通ってしまう**。付けない
 - Terraform は PowerShell から `C:\Users\hayat\AppData\Local\Microsoft\WinGet\Packages\Hashicorp.Terraform_Microsoft.Winget.Source_8wekyb3d8bbwe\terraform.exe` で呼ぶ
 - 作業場所（worktree）には `.env` がないので、API の全体は元の作業場所でそのコミットを取り出して流す
-- 画面のテスト（Vitest）は PowerShell で `Set-Location 'C:\…\frontend'`（大文字の C:）してから流す。`npx prettier` の前に `npm ci`
-- `cd` は単独で呼ぶ。検査の出力は `tmp/` のファイルに書いてから読む
+- 画面のテスト（Vitest）は PowerShell で `Set-Location 'C:\…\frontend'`（大文字の C:）してから流す
+- `cd` は単独で呼ぶ。検査の出力は `tmp/` の新しい名前のファイルに書いてから読む
+- 守りを外す確かめの道具は、ヒアドキュメントで書かずファイルにする（バックスラッシュがつぶれる）
