@@ -284,9 +284,9 @@ run "seed_password" {
     condition = jsondecode(aws_iam_role_policy.read_parameters.policy).Statement == [{
       Effect   = "Allow"
       Action   = ["ssm:GetParameter"]
-      Resource = [aws_ssm_parameter.db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn]
+      Resource = [aws_ssm_parameter.db_password.arn, aws_ssm_parameter.app_db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn]
     }]
-    error_message = "EC2 が読めるのは、DB のパスワード・JWT の鍵・画面のパスワードの3つだけ"
+    error_message = "EC2 が読めるのは、DB の持ち主のパスワード・API 用のパスワード（SC3-27）・JWT の鍵・画面のパスワードの4つだけ"
   }
 }
 

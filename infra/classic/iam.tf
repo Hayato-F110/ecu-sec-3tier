@@ -22,8 +22,8 @@ resource "aws_iam_role_policy_attachment" "ssm_core" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
-# 起動の手順が読む2つのパラメータ（DB のパスワード・JWT の鍵）と、Run Command で画面のパスワードを
-# 入れるときに読む1つ（SC3-20 の M1）の、3つだけを読める。
+# 起動の手順が読む3つのパラメータ（DB の持ち主のパスワード・API 用のパスワード（SC3-27 の A2）・JWT の鍵）と、
+# Run Command で画面のパスワードを入れるときに読む1つ（SC3-20 の M1）の、4つだけを読める。
 # 復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、同じアカウントの全員に復号を許している
 # 出典：https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-access.html
 resource "aws_iam_role_policy" "read_parameters" {
@@ -35,7 +35,7 @@ resource "aws_iam_role_policy" "read_parameters" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["ssm:GetParameter"]
-      Resource = [aws_ssm_parameter.db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn]
+      Resource = [aws_ssm_parameter.db_password.arn, aws_ssm_parameter.app_db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn]
     }]
   })
 }

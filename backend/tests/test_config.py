@@ -29,8 +29,8 @@ def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def settings(**values) -> Settings:
     base = {
         "postgres_db": "x",
-        "postgres_user": "x",
-        "postgres_password": SecretStr("x"),
+        "postgres_app_user": "x",
+        "postgres_app_password": SecretStr("x"),
         "jwt_secret_key": SecretStr(TEST_JWT_SECRET_KEY),
     }
     return Settings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
@@ -39,6 +39,15 @@ def settings(**values) -> Settings:
 def db_settings(**values) -> DbSettings:
     base = {"postgres_db": "x", "postgres_user": "x", "postgres_password": SecretStr("x")}
     return DbSettings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
+
+
+# 接続の URL：API は API 用のユーザー（SC3-27）、移行（Alembic）などは持ち主
+def api_url(**values):
+    return settings(**values).app_database_url()
+
+
+def owner_url(**values):
+    return db_settings(**values).database_url()
 
 
 # ---- A2 API の説明の画面 ----
@@ -71,21 +80,21 @@ def test_hidden_docs_keep_the_route_list() -> None:
 # ---- A3 DB への SSL ----
 
 
-@pytest.mark.parametrize("make", [settings, db_settings])
-def test_ssl_is_not_added_by_default(make) -> None:
+@pytest.mark.parametrize("url_of", [api_url, owner_url])
+def test_ssl_is_not_added_by_default(url_of) -> None:
     """既定では接続の URL を変えない（手元の compose の接続を変えない）"""
-    assert dict(make().database_url().query) == {}
+    assert dict(url_of().query) == {}
 
 
-@pytest.mark.parametrize("make", [settings, db_settings])
-def test_verify_full_uses_the_given_certificate(make) -> None:
+@pytest.mark.parametrize("url_of", [api_url, owner_url])
+def test_verify_full_uses_the_given_certificate(url_of) -> None:
     """移行（Alembic）も API も、同じ SSL の設定で RDS につなぐ"""
-    url = make(postgres_sslmode="verify-full", postgres_sslrootcert=CERT).database_url()
+    url = url_of(postgres_sslmode="verify-full", postgres_sslrootcert=CERT)
     assert dict(url.query) == {"sslmode": "verify-full", "sslrootcert": CERT}
 
 
 def test_require_needs_no_certificate() -> None:
-    url = settings(postgres_sslmode="require").database_url()
+    url = api_url(postgres_sslmode="require")
     assert dict(url.query) == {"sslmode": "require"}
 
 

@@ -156,7 +156,7 @@ def test_every_api_route_is_covered(api: Api) -> None:
 def settings_with(**values):
     from app.config import Settings
 
-    base = {"postgres_db": "x", "postgres_user": "x", "postgres_password": "x"}
+    base = {"postgres_db": "x", "postgres_app_user": "x", "postgres_app_password": "x"}
     return Settings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
 
 
@@ -229,6 +229,45 @@ def test_env_example_has_no_usable_jwt_key() -> None:
     lines = (REPO_ROOT / "env.example").read_text(encoding="utf-8").splitlines()
     values = [line.split("=", 1)[1] for line in lines if line.startswith("JWT_SECRET_KEY=")]
     assert values == [""]
+
+
+# ---- API 用の DB ユーザー（SC3-27 のテスト6） ----
+
+
+@pytest.mark.parametrize("name", ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])
+def test_api_needs_app_db_user(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """API 用の変数がなければ起動しない（持ち主のユーザー・パスワードで代わりにつながない）"""
+    from app.config import Settings
+
+    monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POSTGRES_USER", "owner")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "owner-password")
+    values = {"postgres_app_user": "app", "postgres_app_password": "app-password"}
+    del values[name.lower()]
+    with pytest.raises(ValidationError):
+        Settings(  # pyright: ignore[reportCallIssue]
+            _env_file=None, postgres_db="x", jwt_secret_key="a" * 32, **values
+        )
+
+
+def test_api_connects_as_app_user_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """持ち主の変数があっても、API の接続先は API 用のユーザーとパスワード"""
+    monkeypatch.setenv("POSTGRES_USER", "owner")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "owner-password")
+    s = settings_with(jwt_secret_key="a" * 32, postgres_app_user="app", postgres_app_password="pw")
+    url = s.app_database_url()
+    assert (url.username, url.password) == ("app", "pw")
+    assert not hasattr(s, "postgres_password")
+    assert not hasattr(s, "database_url")
+
+
+def test_env_example_has_separate_app_db_user() -> None:
+    """見本のファイルに API 用のユーザーがあり、持ち主と名前もパスワードも違う"""
+    lines = (REPO_ROOT / "env.example").read_text(encoding="utf-8").splitlines()
+    values = dict(line.split("=", 1) for line in lines if line.startswith("POSTGRES_"))
+    assert values["POSTGRES_APP_USER"] and values["POSTGRES_APP_PASSWORD"]
+    assert values["POSTGRES_APP_USER"] != values["POSTGRES_USER"]
+    assert values["POSTGRES_APP_PASSWORD"] != values["POSTGRES_PASSWORD"]
 
 
 # ---- 2回目のレビューの直し ----

@@ -50,6 +50,12 @@ variable "db_password_version" {
   default     = 1
 }
 
+variable "app_db_password_version" {
+  description = "API 用の DB ユーザーのパスワードを作り直したいときに1つ上げる（SC3-27 の A1。上げると EC2 が作り直され、起動の手順が新しいパスワードでユーザーを作り直す）"
+  type        = number
+  default     = 1
+}
+
 # ---- SC3-19（ALB・EC2） ----
 
 variable "allowed_cidr" {

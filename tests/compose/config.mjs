@@ -63,3 +63,36 @@ export const forwardedProblems = (config) => {
 // イメージに焼き込んだ環境変数・引数でも上書きできるので、Dockerfile でも決めない
 export const imageProblems = (dockerfile) =>
   /forwarded[-_]allow[-_]ips/i.test(dockerfile) ? ["イメージで決めている"] : [];
+
+// DB のユーザーの分け方（SC3-27）に反するところ（空なら問題なし）。
+// API のコンテナは API 用のユーザーだけを持ち、持ち主のパスワードは表の準備（migrate）だけが持つ。
+// migrate は1回だけ動き（restart: "no"）、DB の準備ができてから動き、API はその成功を待つ（R7）
+export const dbUserProblems = (config) => {
+  const { api, migrate } = config.services;
+  const found = [];
+  const apiEnv = api?.environment ?? {};
+  for (const name of ["POSTGRES_USER", "POSTGRES_PASSWORD"])
+    if (name in apiEnv) found.push(`API に持ち主の ${name} を渡している`);
+  // 値は同じ名前の変数だけ（${名前} か、なければ止める ${名前:?文}）。既定値（:- や -）や、
+  // ほかの変数をつなげる書き方は、持ち主の値に戻せるので通さない（レビュー2回目の指摘8）
+  for (const name of ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])
+    if (!new RegExp(`^\\$\\{${name}(:\\?[^$}]*)?\\}$`).test(String(apiEnv[name] ?? "")))
+      found.push(`API に ${name} を同じ名前の変数だけから渡していない`);
+  // 環境変数のファイルは、持ち主のパスワードを含む .env を読めてしまう
+  if (api?.env_file) found.push("API が環境変数のファイルを読んでいる");
+  if (/POSTGRES_PASSWORD|POSTGRES_USER\b/.test([api?.entrypoint, api?.command].flat().join(" ")))
+    found.push("API の起動のコマンドで持ち主を使っている");
+  if (!migrate) return [...found, "表の準備（migrate）がない"];
+  if (migrate.restart !== "no") found.push("migrate が起こし直される");
+  if (migrate.depends_on?.db?.condition !== "service_healthy")
+    found.push("migrate が DB の準備を待たない");
+  if (api?.depends_on?.migrate?.condition !== "service_completed_successfully")
+    found.push("API が migrate の成功を待たない");
+  const steps = [migrate.command].flat().join(" ");
+  const order = ["alembic upgrade head", "python -m app.db_roles", "python -m app.seed"].map((s) =>
+    steps.indexOf(s),
+  );
+  if (order.some((i) => i < 0) || order.some((i, n) => n > 0 && i < order[n - 1]))
+    found.push("migrate が Alembic → 権限 → ダミーデータの順に流さない");
+  return found;
+};
