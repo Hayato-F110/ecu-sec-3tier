@@ -158,6 +158,7 @@ describe("guard-merge-head：レビュー1回目の指摘（SC3-77）", () => {
   test("指摘4：PowerShell の {}・gh.exe・大文字・gh の前置きの指定・シェルに渡す文字も見る", () => {
     for (const command of [
       "if ($LASTEXITCODE -eq 0) { gh pr merge 121 --merge }",
+      "if ($ok) {gh pr merge 121}",
       "GH.exe pr merge 121",
       "gh -R o/r pr merge 121",
       'bash -c "gh pr merge 121 --merge"',
@@ -188,6 +189,8 @@ describe("guard-merge-head：レビュー1回目の指摘（SC3-77）", () => {
     assert.equal(isPrMerge('git commit -m "SC3-77 Hook を足す (gh pr merge の前に止める)"'), false);
     assert.equal(isPrMerge("echo 'a; gh pr merge 1'"), false);
     assert.equal(isPrMerge("cat <<'EOF'\r\ngh pr merge 1\r\nEOF"), false);
+    // EOF のあとに CRLF と次のコマンドが続く形（Windows で書いたスクリプト）
+    assert.equal(isPrMerge("cat <<'EOF' > a.txt\r\ngh pr merge 1\r\nEOF\r\necho done"), false);
     assert.equal(mergeTarget('gh pr merge --subject "SC3-1 a; b" 7 --merge'), "7");
   });
 });
