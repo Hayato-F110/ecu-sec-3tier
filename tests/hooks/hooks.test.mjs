@@ -327,6 +327,29 @@ describe("guard-jira-fields", () => {
     assert.equal(findSprintAssignment({ ...base, fields: [...list, { id: "customfield_10020", value: null }] }).length, 0);
     assert.equal(findSprintAssignment({ ...base, fields: list }).length, 0);
   });
+  // SC3-80 レビュー1回目の指摘1：名前「Story Points」は、SC3 のポイントの欄（Story point estimate）と別の欄の名前。
+  // ポイントの欄とみなさず、ポイントがないとして止める
+  test("SC3-80：名前「Story Points」はポイントの欄とみなさない（レビュー1回目の指摘1）", () => {
+    const reasons = findMissingJiraFields({ ...base, fields: [{ name: "Story Points", value: 3 }, list[1], list[2]] });
+    assert.ok(reasons.some((r) => /ポイント/.test(r)), JSON.stringify(reasons));
+  });
+  // 指摘2：同じ欄を2回書くと、後の値だけで判断していた（スプリントの値を空の値で隠せた）
+  test("SC3-80：同じ欄が2回あれば止める（レビュー1回目の指摘2）", () => {
+    const hidden = [...list, { id: "customfield_10020", value: 15 }, { id: "customfield_10020", value: null }];
+    assert.equal(findSprintAssignment({ ...base, fields: hidden }).length, 1);
+    // 名前と ID で同じ欄を2回書いても止める（エピックでも）
+    const twice = [...list, { name: "期限", value: "2026-12-10" }];
+    assert.ok(findMissingJiraFields({ ...base, fields: twice }).some((r) => /2回/.test(r)));
+    const epicHidden = [{ name: "Sprint", value: 15 }, { id: "customfield_10020", value: "" }];
+    assert.equal(findSprintAssignment({ ...base, issueType: "エピック", fields: epicHidden }).length, 1);
+  });
+  // 指摘4（前からある）：空白だけの文字列・空の配列・空のオブジェクトも、抜けと同じ
+  test("SC3-80：空白だけ・空の配列・空のオブジェクトの値は抜けとみなす（レビュー1回目の指摘4）", () => {
+    for (const value of ["  ", [], {}]) {
+      const blank = list.map((e, n) => (n === 1 ? { ...e, value } : e));
+      assert.equal(findMissingJiraFields({ ...base, fields: blank }).length, 1, JSON.stringify(value));
+    }
+  });
   test("SC3-80：止める文は、今の書き方（fields）を案内する", () => {
     const message = missingFieldsMessage(["期限（duedate） がない"]);
     assert.match(message, /fields の一覧/);
