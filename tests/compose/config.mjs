@@ -73,9 +73,13 @@ export const dbUserProblems = (config) => {
   const apiEnv = api?.environment ?? {};
   for (const name of ["POSTGRES_USER", "POSTGRES_PASSWORD"])
     if (name in apiEnv) found.push(`API に持ち主の ${name} を渡している`);
+  // 値は同じ名前の変数だけ（${名前} か、なければ止める ${名前:?文}）。既定値（:- や -）や、
+  // ほかの変数をつなげる書き方は、持ち主の値に戻せるので通さない（レビュー2回目の指摘8）
   for (const name of ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])
-    if (!String(apiEnv[name] ?? "").startsWith(`\${${name}`))
-      found.push(`API に ${name} を同じ名前の変数から渡していない`);
+    if (!new RegExp(`^\\$\\{${name}(:\\?[^$}]*)?\\}$`).test(String(apiEnv[name] ?? "")))
+      found.push(`API に ${name} を同じ名前の変数だけから渡していない`);
+  // 環境変数のファイルは、持ち主のパスワードを含む .env を読めてしまう
+  if (api?.env_file) found.push("API が環境変数のファイルを読んでいる");
   if (/POSTGRES_PASSWORD|POSTGRES_USER\b/.test([api?.entrypoint, api?.command].flat().join(" ")))
     found.push("API の起動のコマンドで持ち主を使っている");
   if (!migrate) return [...found, "表の準備（migrate）がない"];

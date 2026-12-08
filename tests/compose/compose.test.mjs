@@ -109,6 +109,15 @@ describe("DB のユーザーの分け方（SC3-27）", () => {
     "API 用のパスワードを持ち主のものにする": (c) =>
       (c.services.api.environment.POSTGRES_APP_PASSWORD = "${POSTGRES_PASSWORD}"),
     "API 用のユーザーを書かない": (c) => delete c.services.api.environment.POSTGRES_APP_USER,
+    // レビュー2回目の指摘8：同じ名前の変数から始まっていても、既定値で持ち主に戻せる
+    "API 用のパスワードの既定値を持ち主のものにする": (c) =>
+      (c.services.api.environment.POSTGRES_APP_PASSWORD =
+        "${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}"),
+    "API 用のユーザーの既定値を持ち主にする": (c) =>
+      (c.services.api.environment.POSTGRES_APP_USER = "${POSTGRES_APP_USER-${POSTGRES_USER}}"),
+    "API 用のパスワードに別の変数をつなげる": (c) =>
+      (c.services.api.environment.POSTGRES_APP_PASSWORD = "${POSTGRES_APP_PASSWORD:?x}${POSTGRES_PASSWORD}"),
+    "API が環境変数のファイルを読む": (c) => (c.services.api.env_file = [{ path: ".env" }]),
     "起動のコマンドで持ち主のパスワードを使う": (c) =>
       (c.services.api.command = "sh -c 'POSTGRES_APP_PASSWORD=$POSTGRES_PASSWORD uvicorn x'"),
     "migrate がない": (c) => delete c.services.migrate,
