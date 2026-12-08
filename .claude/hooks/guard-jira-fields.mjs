@@ -29,11 +29,40 @@ const EXEMPT_TYPES = new Set(["epic", "エピック"]);
 
 const isEmpty = (value) => value === undefined || value === null || value === "";
 
+// 欄の表示の名前 → ID（fields の一覧は名前でも書けるため。小文字で比べる）。
+// 名前は Jira の画面の表示（getJiraIssue の customFields の名前）と、英語の画面の名前
+const NAMES = new Map([
+  ["story point estimate", F.storyPoints],
+  ["story points", F.storyPoints],
+  ["期限", "duedate"],
+  ["due date", "duedate"],
+  ["duedate", "duedate"],
+  ["開始日", F.startDate],
+  ["start date", F.startDate],
+]);
+
+/**
+ * 作るときの欄を「欄の ID → 値」の形にする（SC3-80）。createJiraIssue の今の書き方は fields の一覧
+ * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
+ */
+export const createFields = (toolInput) => {
+  const merged = { ...(toolInput?.additional_fields ?? {}) };
+  const list = Array.isArray(toolInput?.fields) ? toolInput.fields : [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry.id ?? entry.key ?? entry.name;
+    if (raw === undefined || raw === null) continue;
+    const key = NAMES.get(String(raw).toLowerCase()) ?? String(raw);
+    merged[key] = entry.value;
+  }
+  return merged;
+};
+
 /** 止める理由（文字列の配列。空なら通す） */
 export const findMissingJiraFields = (toolInput) => {
   if (!toolInput || String(toolInput.projectKey ?? "").toUpperCase() !== JIRA_KEY) return [];
   if (EXEMPT_TYPES.has(String(toolInput.issueType ?? "").toLowerCase())) return [];
-  const fields = toolInput.additional_fields ?? {};
+  const fields = createFields(toolInput);
   const reasons = REQUIRED.filter(([key]) => isEmpty(fields[key])).map(([, label]) => `${label} がない`);
   for (const [key, label] of WRONG) {
     if (key in fields) reasons.push(label);
@@ -47,9 +76,15 @@ const SPRINT_KEYS = new Set([F.sprint, "sprint", "スプリント"]);
 /** スプリントを指定していれば、止める理由を返す（NORI-90。途中で見つけた課題はバックログへ） */
 export const findSprintAssignment = (toolInput) => {
   if (!toolInput || String(toolInput.projectKey ?? "").toUpperCase() !== JIRA_KEY) return [];
-  const fields = toolInput.additional_fields ?? {};
+  const fields = createFields(toolInput);
   return noSprint(toolInput.assignToSprint) && !hasSprintField(fields) ? [] : ["スプリントの指定がある"];
 };
+
+/** 欄が足りないときの文（SC3-80：今の書き方 fields の一覧を案内する） */
+export const missingFieldsMessage = (reasons) =>
+  `Jira の課題に ${reasons.join("・")}。fields の一覧（例：{"id":"${F.storyPoints}","value":2}・` +
+  `{"key":"duedate","value":"YYYY-MM-DD"}・{"id":"${F.startDate}","value":"YYYY-MM-DD"}）に入れて作り直してください。` +
+  "作ったあとは getJiraIssue で読み直して確かめます（スプリントはオーナーが入れる）。";
 
 // 空の配列・false・空白だけの文字列も「指定しない」として扱う（スプリントを外すときの書き方のため）
 const noSprint = (value) =>
@@ -132,10 +167,7 @@ const main = async () => {
   }
   const reasons = findMissingJiraFields(input.tool_input);
   if (reasons.length > 0) {
-    messages.push(
-      `Jira の課題に ${reasons.join("・")}。additional_fields に入れて作り直してください。` +
-        "作ったあとは getJiraIssue で読み直して確かめます（スプリントはオーナーが入れる）。",
-    );
+    messages.push(missingFieldsMessage(reasons));
   }
   if (messages.length === 0) return;
   process.stderr.write(`止めました：${messages.join("\nあわせて：")}\n`);
