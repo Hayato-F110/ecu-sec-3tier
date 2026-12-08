@@ -367,6 +367,133 @@ def test_apply_stops_when_another_grantor_left_privileges(owner: Connection, pas
         db_roles.apply(owner, APP_ROLE, password)
 
 
+def first_sequence(owner: Connection) -> str:
+    return owner.scalar(
+        text(
+            "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace "
+            "AND c.relkind = 'S' ORDER BY c.relname LIMIT 1"
+        )
+    )
+
+
+@pytest.mark.parametrize("kind", ["column", "sequence", "database"])
+def test_apply_stops_when_another_grantor_left_other_privileges(
+    owner: Connection, password: str, kind: str
+) -> None:
+    """表の権限のほかに、列・番号（シーケンス）・DB の権限がほかのユーザーから残っていても止める
+    （レビュー2回目の指摘2。表の権限だけを見ていたので、列の UPDATE が残っても通っていた）。"""
+    other = "sc3_27_other_grantor2"
+    database = owner.scalar(text("SELECT current_database()"))
+    seq = first_sequence(owner)
+    grant_option, grant, cleanup = {
+        "column": (
+            "GRANT UPDATE (action) ON audit_logs TO {o} WITH GRANT OPTION",
+            "GRANT UPDATE (action) ON audit_logs TO {a}",
+            "REVOKE ALL ON audit_logs FROM {o} CASCADE",
+        ),
+        "sequence": (
+            f'GRANT SELECT, UPDATE ON SEQUENCE "{seq}" TO {{o}} WITH GRANT OPTION',
+            f'GRANT UPDATE ON SEQUENCE "{seq}" TO {{a}}',
+            f'REVOKE ALL ON SEQUENCE "{seq}" FROM {{o}} CASCADE',
+        ),
+        "database": (
+            f'GRANT CREATE ON DATABASE "{database}" TO {{o}} WITH GRANT OPTION',
+            f'GRANT CREATE ON DATABASE "{database}" TO {{a}}',
+            f'REVOKE ALL ON DATABASE "{database}" FROM {{o}} CASCADE',
+        ),
+    }[kind]
+    names = {"o": f'"{other}"', "a": f'"{APP_ROLE}"'}
+    owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
+    owner.execute(text(f'CREATE ROLE "{other}" NOLOGIN'))
+    try:
+        owner.execute(text(grant_option.format(**names)))
+        owner.execute(text(f'SET ROLE "{other}"'))
+        owner.execute(text(grant.format(**names)))
+        owner.execute(text("RESET ROLE"))
+        with pytest.raises(db_roles.RoleError, match="外せない権限"):
+            db_roles.apply(owner, APP_ROLE, password)
+    finally:
+        owner.execute(text("RESET ROLE"))
+        owner.execute(text(cleanup.format(**names)))
+        owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
+        db_roles.apply(owner, APP_ROLE, password)
+
+
+@pytest.mark.parametrize("target", ["table", "sequence"])
+def test_apply_removes_privileges_given_to_public(
+    owner: Connection, password: str, target: str
+) -> None:
+    """だれでも（PUBLIC）に付けた権限は、API 用のユーザーも使える。流せば外れる
+    （レビュー2回目の指摘2。PUBLIC の分を外さず、確かめもしていなかった）。"""
+    on = "TABLE audit_logs" if target == "table" else f'SEQUENCE "{first_sequence(owner)}"'
+    privilege = "DELETE" if target == "table" else "UPDATE"
+    owner.execute(text(f"GRANT {privilege} ON {on} TO PUBLIC"))
+    try:
+        db_roles.apply(owner, APP_ROLE, password)
+        check = "has_table_privilege" if target == "table" else "has_sequence_privilege"
+        name = "public.audit_logs" if target == "table" else f"public.{first_sequence(owner)}"
+        assert not owner.scalar(
+            text(f"SELECT {check}(:r, :t, :p)"), {"r": APP_ROLE, "t": name, "p": privilege}
+        )
+    finally:
+        owner.execute(text(f"REVOKE {privilege} ON {on} FROM PUBLIC"))
+
+
+def test_apply_resets_connection_limit_expiry_and_settings(
+    roles_url: URL, owner: Connection, password: str
+) -> None:
+    """2回目以降（ALTER ROLE）でも、接続数の上限・パスワードの期限・ロールごとの設定を戻す
+    （レビュー2回目の指摘3。上限 0 や過去の期限が残ると、API がつながらない。設定が残ると、
+    search_path などで API の動きが変わる）。"""
+    database = owner.scalar(text("SELECT current_database()"))
+    owner.execute(text(f"ALTER ROLE \"{APP_ROLE}\" CONNECTION LIMIT 0 VALID UNTIL '2000-01-01'"))
+    owner.execute(text(f'ALTER ROLE "{APP_ROLE}" SET search_path = pg_temp'))
+    owner.execute(text(f'ALTER ROLE "{APP_ROLE}" IN DATABASE "{database}" SET work_mem = 64'))
+    db_roles.apply(owner, APP_ROLE, password)
+    row = owner.execute(
+        text(
+            "SELECT rolconnlimit, rolvaliduntil IS NULL OR rolvaliduntil = 'infinity' "
+            "FROM pg_roles WHERE rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    ).one()
+    assert tuple(row) == (-1, True)
+    settings = owner.scalar(
+        text(
+            "SELECT count(*) FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
+            "WHERE r.rolname = :r"
+        ),
+        {"r": APP_ROLE},
+    )
+    assert settings == 0
+    create_engine(app_url(roles_url, password)).connect().close()
+
+
+@pytest.mark.parametrize("bad", ["pässword-1234567890", "tab\there-1234567890", ""])
+def test_apply_refuses_passwords_outside_printable_ascii(owner: Connection, bad: str) -> None:
+    """SCRAM の形は手元で作り、文字の正規化（SASLprep）をしない。印字できる ASCII のほかの文字や
+    空のパスワードは、サーバーの計算と合わずにつながらなくなるので、先に止める（レビュー2回目の指摘5）。
+    """
+    with pytest.raises(db_roles.RoleError, match="ASCII") as info:
+        db_roles.apply(owner, APP_ROLE, bad)
+    if bad:
+        assert bad not in str(info.value)
+
+
+def test_db_error_tells_sqlstate_but_not_the_password(owner: Connection) -> None:
+    """SQL が失敗した道でも、文にパスワードを出さず、SQLSTATE と主な文は出す
+    （レビュー2回目の指摘4・7。予約の名前 pg_… は CREATE ROLE が断る）。"""
+    secret = "do-not-show-" + secrets.token_urlsafe(16)
+    with pytest.raises(db_roles.RoleError) as info:
+        db_roles.set_role(owner, "pg_sc3_27_reserved", secret)
+    message = str(info.value)
+    assert "42939" in message
+    assert "reserved" in message
+    assert secret not in message
+    assert db_roles.scram_verifier(secret, b"0" * 16).split("$")[2] not in message
+    assert info.value.__cause__ is None
+
+
 def test_apply_with_new_password_replaces_old(
     roles_url: URL, owner: Connection, password: str
 ) -> None:
@@ -446,6 +573,9 @@ def test_apply_refuses_admin_or_owner_roles(
     owner: Connection, password: str, attribute: str
 ) -> None:
     other = "ecu_sec_test_other_owner"
+    # 前の実行が途中で止まって残っていても流せるようにする（レビュー2回目の指摘6）
+    owner.execute(text("DROP SCHEMA IF EXISTS extra_s CASCADE"))
+    owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
     owner.execute(text(f'CREATE ROLE "{other}"'))
     try:
         if attribute == "owns_table":
@@ -462,7 +592,7 @@ def test_apply_refuses_admin_or_owner_roles(
             db_roles.apply(owner, other, password)
     finally:
         owner.execute(text("DROP SCHEMA IF EXISTS extra_s CASCADE"))
-        owner.execute(text(f'DROP ROLE "{other}"'))
+        owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
 
 
 # ---- 7. パスワードが出ない ----
