@@ -58,7 +58,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=145 --min-tests compose.xml=43"
+          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=191 --min-tests compose.xml=43"
         },
         {
           "uses": "actions/upload-artifact",
@@ -141,7 +141,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1468 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=115 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1468 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -197,7 +197,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=253"
+          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=298"
         },
         {
           "uses": "actions/upload-artifact",

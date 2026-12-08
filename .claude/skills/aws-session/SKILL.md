@@ -14,10 +14,13 @@ AWS の練習の手順です。区分：$ARGUMENTS
 1. オーナーにお願いする：「請求とコスト管理」で**残りのクレジット**と、無料プランの**残り日数**を見て、数字を教えてもらう。devlog に書く
 2. `aws sts get-caller-identity` が、練習用の IAM ユーザーで成功することを確かめる（ルートユーザーなら止める）。リージョンが東京（ap-northeast-1）か確かめる
 3. 今日作るリソースを、`terraform -chdir=infra/<構成> plan -out=tmp/plan-<日時>.bin`（裏で動かす。毎回新しい名前）で一覧にし、次の表をオーナーに出す
+   - **オーナーの PC の IP（`allowed_cidr`）は Claude が取る。オーナーに聞かない・表示しない**（2026-12-07 にオーナーが求めた）：`tmp/` に書いたスクリプトで `curl -fsS https://checkip.amazonaws.com` の結果を取り、IPv4 の形だけを確かめて `TF_VAR_allowed_cidr="<IP>/32"` で plan に渡す。IP を echo しない。plan のログ（CloudFront の関数に IP が入る）は `tmp/` のファイルにだけ書き、種類と数（`terraform show -json` から）と `Plan:` の行だけを読む
+   - `app_repository` は https の形で渡す（`git remote get-url origin` が SSH の形なら https に直す。変数の決まりで断られる。2026-12-07）
    - リソースの種類・数・大きさ（インスタンスの種類）
    - **動いている時間だけ課金されるもの**（ALB、RDS、EC2、パブリック IPv4 アドレス）と、1時間あたりの見込み（公式の料金ページで確かめ、出典を添える。推測なら推測と書く）
    - 費用ゼロのガードレール（CLAUDE.md）に反するものがないこと。サブエージェント `aws-cost-reviewer` にも見てもらう
 4. オーナーの承認をもらってから `terraform apply tmp/plan-<日時>.bin`（確認の画面が出る。裏で動かす）。作り始めた時刻を devlog に書く
+   - **承認は、オーナーの返事の文で受け取る**。表を出した返答では apply を呼ばず、聞いて終える。terraform を置き場所の全体（`/c/…/terraform.exe`）で呼ぶ・ほかのコマンドとつなぐと、確認の画面の決まり（`.claude/settings.json` の ask）に当たらない（2026-12-07、SC3-20 で承認なしに apply した）。Hook `guard-aws-cost` が、置き場所の全体・つないだ形・変数・スクリプトのファイルの中の apply・destroy でも確認の画面を出す（SC3-79）。**確認の画面が出なかったら、Hook の穴なので、流さずに止めてオーナーに知らせる**（`bash -c` の中の文字列以外の、別名やほかの言語からの呼び出しは Hook で見抜けない）
 
 ## 終了（その日の作業が終わったら、必ず）
 

@@ -737,6 +737,7 @@ describe("預かった入力の戻し方（SC3-38 のレビュー1回目）", ()
       <AssessmentForm
         token="tok"
         ecuId={1}
+        role="editor"
         restore={{ base: BEFORE.assessment as never, rows: [] }}
         onRestored={onRestored}
       />,
@@ -749,7 +750,12 @@ describe("預かった入力の戻し方（SC3-38 のレビュー1回目）", ()
     stubApi(() => json(BEFORE));
     const onDraftChange = vi.fn();
     render(
-      <AssessmentForm token="tok" ecuId={1} onDraftChange={onDraftChange} />,
+      <AssessmentForm
+        token="tok"
+        ecuId={1}
+        role="editor"
+        onDraftChange={onDraftChange}
+      />,
     );
     fireEvent.change(await screen.findByLabelText("鍵管理 の根拠"), {
       target: { value: "変えた根拠2" },
@@ -794,7 +800,7 @@ describe("入力のページの部品（SC3-12.md #18・SC3-35）", () => {
         <Routes>
           <Route
             path="/ecus/:ecuId"
-            element={<AssessmentPage token={token} />}
+            element={<AssessmentPage token={token} role="editor" />}
           />
         </Routes>
       </MemoryRouter>
@@ -825,7 +831,7 @@ describe("コメントの欄の作り直し（SC3-15）", () => {
           path="/ecus/:ecuId"
           element={
             kind === "入力の画面" ? (
-              <AssessmentPage token={token} />
+              <AssessmentPage token={token} role="editor" />
             ) : (
               <OemCommentsPage token={token} role="reviewer" />
             )

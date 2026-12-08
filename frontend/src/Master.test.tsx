@@ -84,6 +84,51 @@ describe("マスタ管理の一覧", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
+  // SC3-17 画面 C3：一覧に出るどの文字も、HTML・プログラムとして動かない
+  it("XSS：会社・ECU・対策項目に差し込まれた HTML は文字のまま出て動かない", async () => {
+    const attack = (label: string) =>
+      `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;
+    stubApi(undefined, {
+      "/api/companies": [{ ...supplier, id: 999, name: attack("company") }],
+      "/api/ecus-master": [
+        {
+          ...ecus[0]!,
+          supplier_name: attack("supplier"),
+          name: attack("ecu"),
+          part_no: `DMY-${attack("part")}`,
+          vehicle_model: attack("model"),
+        },
+      ],
+      "/api/measure-items": [
+        {
+          ...items[0]!,
+          code: attack("code"),
+          title: attack("title"),
+          description: attack("description"),
+        },
+      ],
+    });
+    const { container } = render(<Master token="t" />);
+    expect(
+      (await screen.findAllByText(attack("company"), { exact: false })).length,
+    ).toBeGreaterThan(0);
+    for (const label of [
+      "supplier",
+      "ecu",
+      "part",
+      "model",
+      "code",
+      "title",
+      "description",
+    ]) {
+      expect(
+        screen.getAllByText(attack(label), { exact: false }).length,
+      ).toBeGreaterThan(0);
+    }
+    expect((window as { __hacked?: unknown }).__hacked).toBeUndefined();
+    expect(container.querySelector("script, img")).toBeNull();
+  });
+
   it("入力の欄の id は、空白を含まず重ならない（HTML の id の決まり）", async () => {
     stubApi();
     const { container } = render(<Master token="t" />);

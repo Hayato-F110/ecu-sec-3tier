@@ -431,3 +431,112 @@
 - **外すと落ちるテスト**：権限の表（`backend/tests/test_permissions.py`。システム管理者以外は 403）、`backend/tests/test_api_audit.py` の `test_each_operation_appears_newest_first`・`test_following_pages_cover_everything_once`（[PR #84](https://github.com/Hayato-F110/ecu-sec-3tier/pull/84)）
 - **車載ソフト開発に例えると**：セキュリティのイベントログは、専用の権限でだけ読み出せ、ECU の外からは消せない
 - **ISO/SAE 21434・TARA**：否認（Repudiation）への管理策。インシデントの調べの証拠
+
+### スプリント5（2026-12-04〜12-06。SC3-19・20・21・33・71・72）
+
+「外すと落ちるテスト」は、各 PR の守りを外す確かめ（PR の説明の「テスト自体の妥当性」）で実際に落ちたものを書いた。この日に外し直してはいない。SC3-33（API の no-store）は 12/6 に [PR #108](https://github.com/Hayato-F110/ecu-sec-3tier/pull/108) でマージした。
+
+#### 1. EC2 への接続に SSH ではなく Systems Manager（Session Manager）を使う
+
+- **判断**：EC2 の 22 番は開けない。中に入るときは Session Manager（AWS の画面・CLI から、IAM の権限で入る）。EC2 の受け付けは、ALB からの 8000 番だけ
+- **実際のコード**：`infra/classic/iam.tf:22`、`infra/classic/ec2.tf:3`・`:39`
+
+  ```hcl
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+  ...
+  # 受け付けは SG で ALB からの 8000 番だけ。22 番は開けず、入るのは Session Manager。
+  ...
+      http_tokens                 = "required" # IMDSv2（トークンが要る形）だけ
+  ```
+
+- **採らなかったら何が起きるか**：22 番を開けると、公開の IP に世界中からパスワード・鍵の総当たりが来る。鍵のファイルを PC に置き、なくしたり漏れたりしたときの入れ替えも要る。だれがいつ入ったかも、Session Manager の記録のようには残らない
+- **外すと落ちるテスト**：`infra/classic/tests/app_alb.tftest.hcl` の `app_and_alb_rules`（EC2 の受け付けが ALB からの 8000 番だけ）・`ec2`（IMDSv2）・`iam`。`tests/infra/guardrails.test.mjs`（22 番・0.0.0.0/0 の受け付けを書くと見つかる）
+- **車載ソフト開発に例えると**：量産の ECU の JTAG を閉じ、診断は認証つきの診断のセッション（UDS の 0x27・0x29）だけで入れるようにする
+- **ISO/SAE 21434・TARA**：攻撃の経路（遠隔の保守の口）を減らす。入った記録を残す
+
+#### 2. 構成を Terraform で作り、その日のうちに destroy する
+
+- **判断**：AWS のものは全部 Terraform で作る。AWS を使う日は `/aws-session` の手順で、作る前に plan の一覧と費用をオーナーに見せ、終わったら destroy して、Terraform の外に残りやすいもの（ENI・CloudFront・S3・SSM など）が 0 であることを確かめる
+- **実際のコード**：`.claude/skills/aws-session/SKILL.md`（終了の手順の 1・2）、`infra/classic/cloudfront.tf:20`
+
+  ```hcl
+  force_destroy = true # 画面のファイルが入ったままでも destroy で消す（消し残しを防ぐ）
+  ```
+
+- **採らなかったら何が起きるか**：画面で作ったものは消し忘れやすく、ALB・RDS・公開の IPv4 は動いている時間だけ課金されるので、クレジットが減り続ける（完了条件6「請求 0円」が守れない）。同じ構成を作り直せず、AWS 従来型とサーバーレスの比べもできない
+- **外すと落ちるテスト**：`infra/classic/tests/cloudfront.tftest.hcl` の `s3_bucket`（`force_destroy`）。消し残しの確かめは手順（12/5 に 13 種類すべて 0 を確かめた）で、テストではない
+- **結果**：12/5 は作ってから消すまで約 34 分。12/6 のクレジットの差は $0.05（$157.62 → $157.57）
+- **車載ソフト開発に例えると**：HIL の試験台の配線と設定を手順書とスクリプトで組み、試験が終わったら元に戻す。だれがやっても同じ台になる
+- **ISO/SAE 21434・TARA**：構成管理（第5・6章の、作ったものの記録と再現）
+
+#### 3. DynamoDB は、画面と API の読み方を全部書き出してからキーを決める（SC3-21）
+
+- **判断**：今の API の読み書きを全部書き出し、それぞれが1回か数回の Query・GetItem で済むキーにする。Scan は使わない。サプライヤのデータは、キー（PK）に会社の番号を入れる
+- **実際のコード**：まだコードはない（Day 16 で作る）。設計は [docs/dynamodb-design.md](dynamodb-design.md) の K1〜K9 と「アクセスパターン」の表。要の行：
+
+  ```text
+  K2 サプライヤのデータの PK に会社の番号を入れる（CO#<会社>#ECU#<ECU>）。
+     サプライヤの API は、ログインした人の会社の番号でしかキーを組み立てない
+  ```
+
+- **採らなかったら何が起きるか**：PostgreSQL と同じ感覚で表を作ると、一覧のたびに表を全部読む Scan になり、遅く、無料の枠も早く減る。会社の番号をキーに入れないと、今と同じく「読んでから会社を比べる」になり、比べ忘れた API が1つあれば他社のデータが読める
+- **外すと落ちるテスト**：テストなし（設計だけ）。Day 16 で、他社の ECU の番号で呼ぶと 404 になるテスト（今の API のテストをサーバーレスでも流す）で確かめる
+- **車載ソフト開発に例えると**：if 文で区画を分けるのではなく、MPU（メモリー保護）で区画を分ける。読み方を先に決めてからメモリーの配置を決める
+- **ISO/SAE 21434・TARA**：会社ごとのデータの機密性。管理策を「アプリの比べ」から「データの置き方」に移し、比べ忘れという弱点をなくす
+
+#### 4. 画面は非公開の S3 から CloudFront だけで配り、API の応答は2重に「覚えさせない」（新しく決めた判断。SC3-20・33）
+
+- **判断**：S3 は公開しない（公開を止める4つの設定、CloudFront の OAC からだけ読める）。CloudFront の `/api/*` はキャッシュしない設定（CachingDisabled）にし、API の側でも全部の応答に `Cache-Control: no-store` を付ける。エラーの応答の差し替え（404 を画面のファイルにする設定）は使わない
+- **実際のコード**：`infra/classic/cloudfront.tf:26-27`・`:53`・`:175`・`:185`、`backend/app/cache_control.py`（SC3-33）
+
+  ```hcl
+  block_public_acls       = true
+  block_public_policy     = true
+  ...
+  cache_policy_id = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # Managed-CachingDisabled
+  ...
+  # エラーの応答の差し替え（custom_error_response）は書かない：API の 404 が画面の 200 に化ける（D5）
+  ```
+
+- **採らなかったら何が起きるか**：S3 を公開すると、CloudFront の IP の制限を通らずに画面のファイルを読まれる。`/api/*` をキャッシュすると、メーカーの `/api/matrix`（全社の承認済みの内容）が覚えられ、同じ住所を呼んだサプライヤに返る。CloudFront の設定は1か所の誤りで崩れるので、API の側でも言っておく。404 を差し替えると、他社のデータの 404 が「200 と画面」に化け、テストの前提（他社は 404）が崩れる
+- **外すと落ちるテスト**：`infra/classic/tests/cloudfront.tftest.hcl` の `s3_bucket`・`s3_bucket_policy`・`distribution`（CachingDisabled・差し替えなし）。`backend/tests/test_cache_control.py` の C1・C2・C4・C5（middleware を外すと 11 件、入口の前の住所の処理を外すと 2 件が落ちた）
+- **車載ソフト開発に例えると**：ゲートウェイ ECU が中継する診断の応答を、ゲートウェイの中に保存しない。保存の禁止を、ゲートウェイの設定と応答する ECU の両方で言う
+- **ISO/SAE 21434・TARA**：情報の漏えい（機密性）の脅威シナリオへの管理策を、独立した2つに分ける（1つの設定の誤りで守りが消えない）
+
+#### 5. ALB は CloudFront の出口からだけ受け、さらに秘密のヘッダーがなければ断る（新しく決めた判断。SC3-20）
+
+- **判断**：ALB の SG は、AWS が持つ「CloudFront の出口の一覧」（prefix list）からの 80 番だけを受ける。そのうえで、CloudFront が付ける秘密のヘッダー（`X-Origin-Verify`）が合うときだけ API に渡し、合わなければ 403
+- **実際のコード**：`infra/classic/security.tf:75-88`、`infra/classic/alb.tf:60-76`
+
+  ```hcl
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
+  ...
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [random_password.origin_secret.result]
+    }
+  }
+  ```
+
+- **採らなかったら何が起きるか**：ALB の住所を直接呼ばれると、CloudFront の IP の制限と守りのヘッダーを通らずに API に届く。CloudFront の出口の一覧だけだと、ほかの人が自分の CloudFront を作って同じ ALB を指せば届くので、秘密のヘッダーで自分の CloudFront からだけにする
+- **外すと落ちるテスト**：`infra/classic/tests/cloudfront.tftest.hcl` の `alb_only_from_cloudfront`・`alb_secret_header`、`infra/classic/tests/app_alb.tftest.hcl` の `alb_ingress`（IPv6 の範囲に変えると落ちることも確かめた）
+- **守れていないこと**：秘密のヘッダーの値は state に残る（CloudFront と ALB の両方に同じ値が要るため）。監査ログの接続元の IP が、オーナーの IP ではなく CloudFront の拠点の IP になる（SC3-20 の D9。受け入れた残るリスク）
+- **車載ソフト開発に例えると**：中央ゲートウェイの後ろの ECU は、ゲートウェイからのフレームだけを受け、さらに SecOC の MAC が合うフレームだけを処理する
+- **ISO/SAE 21434・TARA**：なりすまし（Spoofing）への管理策を、経路（ネットワーク）と内容（ヘッダー）の2段にする
+
+#### 6. EC2 は決めたコミット（40 文字の SHA）を取り出して API を作る（新しく決めた判断。SC3-19）
+
+- **判断**：EC2 の起動の手順は、ブランチ名ではなく、変数で渡したコミットの SHA（小文字の 40 文字）を取り出してコンテナを作る。形が違えば plan の時点で止める
+- **実際のコード**：`infra/classic/variables.tf:76-82`
+
+  ```hcl
+  variable "app_git_ref" {
+  ...
+      condition     = can(regex("^[0-9a-f]{40}$", var.app_git_ref))
+  ```
+
+- **採らなかったら何が起きるか**：ブランチ名で取り出すと、同じ apply でも、いつ起動したかで違う版が動く。どの版を AWS で確かめたのか、記録から分からない。CI が緑でない版が動くこともある
+- **外すと落ちるテスト**：`infra/classic/tests/app_alb.tftest.hcl` の `git_ref_rejects_39`・`git_ref_rejects_41`・`git_ref_rejects_upper`・`git_ref_rejects_branch`
+- **車載ソフト開発に例えると**：ECU に書き込むソフトを、ビルドの番号とハッシュで決める（「最新のもの」では書き込まない）
+- **ISO/SAE 21434・TARA**：構成の識別（どの版で検証したか）。検証の証拠と、動いた版を結びつける

@@ -327,3 +327,38 @@ describe("画面 B2：メーカーは承認済みの版を選んで、その版�
     expect(screen.queryByText(/の差分/)).toBeNull();
   });
 });
+
+// SC3-17 画面 C3：差分の表に出るどの文字も、HTML・プログラムとして動かない
+describe("画面 C3：差分の表の XSS", () => {
+  afterEach(() => {
+    delete (window as { __hacked?: unknown }).__hacked;
+  });
+
+  it("項目名・前と今の根拠に差し込まれた HTML は文字のまま出て動かない", async () => {
+    const attack = (label: string) =>
+      `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;
+    stubRoutes({
+      "/api/ecus/12/assessment": {
+        ...PENDING,
+        entries: [entry(1, attack("title"), "done", attack("now"))],
+      },
+      "/api/ecus/12/versions/2": {
+        ...V2,
+        entries: [entry(1, attack("title"), "in_progress", attack("before"))],
+      },
+    });
+    const { container } = render(
+      <AssessmentForm token="5" ecuId={12} role="approver" />,
+    );
+    const table = await screen.findByRole("table", {
+      name: "前の承認済みの版（版 2）との差分",
+    });
+    for (const label of ["title", "now", "before"]) {
+      expect(
+        within(table).getAllByText(attack(label), { exact: false }).length,
+      ).toBeGreaterThan(0);
+    }
+    expect((window as { __hacked?: unknown }).__hacked).toBeUndefined();
+    expect(container.querySelector("script, img")).toBeNull();
+  });
+});
