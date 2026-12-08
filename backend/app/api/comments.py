@@ -15,13 +15,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
-from sqlalchemy import and_, literal, select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import approved_version, approved_versions, client_ip, latest_approved
 from app.deps import BIGINT_MAX, Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
-from app.models import Assessment, AuditLog, Comment, CommentRead, Company, Ecu, MeasureItem, User
+from app.models import Comment, Ecu, User
+from app.repository import SqlRepository
 from app.schemas import (
     AnswerIn,
     CommentOut,
@@ -63,17 +62,8 @@ def get_comments(
     is_latest = latest is not None and current.id == latest.id
     threads: dict[int, ThreadOut] = {}
     # 番号の順（ECU の行のロックで1件ずつ作るので、書いた順と同じ）。質問は回答より必ず先に来る
-    for comment, company_name, read_by in db.execute(
-        select(Comment, Company.name, CommentRead.user_id)
-        .join(User, User.id == Comment.author_id)
-        .join(Company, Company.id == User.company_id)
-        .outerjoin(
-            CommentRead,
-            and_(CommentRead.comment_id == Comment.id, CommentRead.user_id == user.id),
-        )
-        .where(Comment.assessment_id == current.id)
-        .order_by(Comment.id)
-    ).tuples():
+    repo = SqlRepository(db)
+    for comment, company_name, read_by in repo.comments_of_version(current.id, user.id):
         unread = is_latest and comment.author_id != user.id and read_by is None
         out = comment_out(comment, company_name, unread)
         if comment.parent_id is None:
@@ -81,7 +71,7 @@ def get_comments(
         else:
             threads[comment.parent_id].answers.append(out)
     # 全社共通のマスタ（会社のデータは含まない）。マトリクスと同じ並び順
-    items = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id))
+    items = repo.all_measure_items()
     return CommentsView(
         ecu_name=ecu.name,
         part_no=ecu.part_no,
@@ -110,7 +100,8 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
     if user.role != WRITERS[body.kind]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
     # ECU の行をロックしてから版を決める（新しい版の承認と同時でも、前の版に付けない）
-    db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    repo = SqlRepository(db)
+    repo.lock_ecu(ecu.id)
     recheck_user(db, user)
     current = latest_approved(db, ecu.id)
     if current is None:
@@ -125,33 +116,18 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
                 status.HTTP_409_CONFLICT, detail="新しい版が承認されました。見直してください"
             )
         item_id = body.item_id
-        if item_id is not None and db.get(MeasureItem, item_id) is None:
+        if item_id is not None and not repo.measure_item_exists(item_id):
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, detail="存在しない対策項目です"
             )
     else:
         # 親は、この ECU の最新の承認済みの版の質問だけ。ほかの ECU・他社のコメントも、
         # 存在しない番号も、同じ 422（存在が漏れない）
-        parent = db.scalars(
-            select(Comment).where(
-                Comment.id == body.parent_id,
-                Comment.assessment_id == current.id,
-                Comment.kind == "question",
-            )
-        ).one_or_none()
+        parent = repo.question_in_version(current.id, body.parent_id)
         if parent is None:
             # 同じ ECU の前の版の質問なら、版が変わったことを伝える（同じ ECU の中だけを調べるので、
             # 他社・ほかの ECU のコメントは、存在しない番号と同じ 422 のまま）
-            old = db.scalar(
-                select(Comment.id)
-                .join(Assessment, Assessment.id == Comment.assessment_id)
-                .where(
-                    Comment.id == body.parent_id,
-                    Comment.kind == "question",
-                    Assessment.ecu_id == ecu.id,
-                )
-            )
-            if old is not None:
+            if repo.question_of_ecu_exists(ecu.id, body.parent_id):
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, detail="新しい版が承認されました。見直してください"
                 )
@@ -160,30 +136,26 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
             )
         parent_id, item_id = parent.id, parent.item_id
 
-    company = db.get_one(Company, user.company_id)
-    comment = Comment(
-        assessment_id=current.id,
-        item_id=item_id,
-        parent_id=parent_id,
-        author_id=user.id,
-        kind=body.kind,
-        body=body.body,
-    )
-    db.add(comment)
+    company = repo.company(user.company_id)
     # DB の制約の違反は 409 にし、何も残さない
     try:
-        db.flush()
-        db.add(
-            AuditLog(
-                user_id=user.id,
-                action=f"comment_{body.kind}",
-                target=f"comment:{comment.id}",
-                ip=client_ip(request),
-            )
+        comment = repo.add_comment(
+            assessment_id=current.id,
+            item_id=item_id,
+            parent_id=parent_id,
+            author_id=user.id,
+            kind=body.kind,
+            body=body.body,
         )
-        db.commit()
+        repo.add_audit_log(
+            user_id=user.id,
+            action=f"comment_{body.kind}",
+            target=f"comment:{comment.id}",
+            ip=client_ip(request),
+        )
+        repo.commit()
     except IntegrityError as exc:
-        db.rollback()
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
         ) from exc
@@ -196,21 +168,7 @@ def mark_read(body: ReadIn, ecu: VisibleEcu, user: MemberUser, db: Db) -> Unread
     見たあとに届いたコメントは未読のまま残る。何度呼んでも同じ（すでに既読なら何もしない）"""
     current = latest_approved(db, ecu.id)
     if current is not None:
-        # DB の中で1文で書く（件数に比例して大きな文にしない）。番号の順に書き、同じ人の2つの画面が
-        # 同時に呼んでも、行のロックの取り合いにしない
-        seen = (
-            select(literal(user.id), Comment.id)
-            .where(
-                Comment.assessment_id == current.id,
-                Comment.id <= body.up_to_id,
-                Comment.author_id != user.id,
-            )
-            .order_by(Comment.id)
-        )
-        db.execute(
-            insert(CommentRead)
-            .from_select(["user_id", "comment_id"], seen)
-            .on_conflict_do_nothing()
-        )
-        db.commit()
+        repo = SqlRepository(db)
+        repo.mark_read(user_id=user.id, assessment_id=current.id, up_to_id=body.up_to_id)
+        repo.commit()
     return UnreadOut(unread_count=unread_counts(db, user, [ecu.id]).get(ecu.id, 0))

@@ -8,12 +8,10 @@
 """
 
 import ipaddress
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
-from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -29,11 +27,7 @@ from app.deps import (
 )
 from app.models import (
     Assessment,
-    AssessmentEditor,
-    AssessmentEntry,
-    AuditLog,
     Ecu,
-    MeasureItem,
     User,
 )
 from app.repository import SqlRepository
@@ -82,13 +76,12 @@ def approved_version(db: Session, ecu_id: int, version: int) -> Assessment:
 def saved_by(db: Session, assessment: Assessment, user: User) -> bool:
     """この版を1回でも保存・申請した人か（役割が承認者に変わっても、自分の関わった中身は
     承認できない）"""
-    return db.get(AssessmentEditor, (assessment.id, user.id)) is not None
+    return SqlRepository(db).is_editor(assessment.id, user.id)
 
 
 def record_editor(db: Session, assessment: Assessment, user: User) -> None:
     """保存・申請した人を残す（ECU の行をロックしているので、同じ人の二重の追加は起きない）"""
-    if not saved_by(db, assessment, user):
-        db.add(AssessmentEditor(assessment_id=assessment.id, user_id=user.id))
+    SqlRepository(db).add_editor(assessment.id, user.id)
 
 
 def own_work(db: Session, assessment: Assessment, user: User) -> str | None:
@@ -116,29 +109,7 @@ def can_reject(db: Session, assessment: Assessment | None, user: User | None) ->
 def entries_of(db: Session, assessment: Assessment | None) -> list[EntryOut]:
     # 対策項目を起点にする：まだ入力のない項目も、空のまま並べて返す（画面が全項目を出せるように）。
     # 版がまだない ECU でも同じ。空の一覧を返すと、画面に入力欄が出ず、最初の下書きを作れない
-    rows: Sequence[tuple[MeasureItem, AssessmentEntry | None]]
-    if assessment is None:
-        # 並びの番号が同じ項目は番号の順（登録で同じ値ができる。ほかの API と同じ順にする）
-        items = db.scalars(
-            select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id)
-        ).all()
-        rows = [(m, None) for m in items]
-    else:
-        rows = (
-            db.execute(
-                select(MeasureItem, AssessmentEntry)
-                .outerjoin(
-                    AssessmentEntry,
-                    and_(
-                        AssessmentEntry.item_id == MeasureItem.id,
-                        AssessmentEntry.assessment_id == assessment.id,
-                    ),
-                )
-                .order_by(MeasureItem.sort_order, MeasureItem.id)
-            )
-            .tuples()
-            .all()
-        )
+    rows = SqlRepository(db).items_with_entries(None if assessment is None else assessment.id)
     return [
         EntryOut(
             item_id=m.id,
@@ -192,44 +163,11 @@ def client_ip(request: Request) -> str | None:
 @router.get("", response_model=list[EcuSummary])
 def list_ecus(user: SupplierUser, db: Db) -> list[EcuSummary]:
     """自社の ECU と、それぞれの最新の版の番号・状態。"""
-    ecus = db.scalars(
-        select(Ecu).where(Ecu.supplier_id == user.company_id).order_by(Ecu.part_no)
-    ).all()
-    # ECU ごとに、番号のいちばん大きい版だけを読む（版が増えても読む行は ECU の数だけ）
-    newest = (
-        select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-        .where(Assessment.ecu_id.in_([e.id for e in ecus]))
-        .group_by(Assessment.ecu_id)
-        .subquery()
-    )
-    latest = {
-        a.ecu_id: a
-        for a in db.scalars(
-            select(Assessment).join(
-                newest,
-                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
-            )
-        )
-    }
-    newest_approved = (
-        select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-        .where(Assessment.ecu_id.in_([e.id for e in ecus]), Assessment.status == "approved")
-        .group_by(Assessment.ecu_id)
-        .subquery()
-    )
-    review_statuses = dict(
-        db.execute(
-            select(Assessment.ecu_id, Assessment.review_status).join(
-                newest_approved,
-                and_(
-                    Assessment.ecu_id == newest_approved.c.ecu_id,
-                    Assessment.version == newest_approved.c.version,
-                ),
-            )
-        )
-        .tuples()
-        .all()
-    )
+    repo = SqlRepository(db)
+    ecus = repo.ecus_of_company(user.company_id)
+    ecu_ids = [e.id for e in ecus]
+    latest = repo.newest_version_by_ecu(ecu_ids)
+    review_statuses = repo.newest_approved_review_status(ecu_ids)
     unread = unread_counts(db, user, [e.id for e in ecus])
     return [
         EcuSummary(
@@ -276,11 +214,12 @@ def save_draft(
     """下書きを保存する。送らなかった項目は前の値のまま。"""
     ecu, user = target
     # 同じ ECU への同時の保存を1つずつにする（版の番号の重複を防ぐ）
-    db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    repo = SqlRepository(db)
+    repo.lock_ecu(ecu.id)
     recheck_user(db, user)
 
     # 調べる順番：入力の誤り（422）→ 状態（409）。docs/test-plans/SC3-9.md
-    known = set(db.scalars(select(MeasureItem.id)))
+    known = repo.measure_item_ids()
     unknown = sorted({e.item_id for e in body.entries} - known)
     if unknown:
         raise HTTPException(
@@ -294,9 +233,9 @@ def save_draft(
     # 版を作る・書き込む・確定するまでの全体で、DB の制約の違反（同時の保存など）を 409 にする
     try:
         draft = write_draft(db, ecu.id, current, body, user, client_ip(request))
-        db.commit()
+        repo.commit()
     except IntegrityError as exc:
-        db.rollback()
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの保存と重なりました。やり直してください"
         ) from exc
@@ -321,47 +260,25 @@ def write_draft(
         draft = new_version(db, ecu_id)
         action = "create_draft_version"
 
-    existing = {
-        e.item_id: e
-        for e in db.scalars(
-            select(AssessmentEntry).where(AssessmentEntry.assessment_id == draft.id)
-        )
-    }
-    for entry in body.entries:
-        row = existing.get(entry.item_id)
-        if row is None:
-            row = AssessmentEntry(assessment_id=draft.id, item_id=entry.item_id)
-            db.add(row)
-        row.status = entry.status
-        row.evidence = entry.evidence
-        row.planned_date = entry.planned_date
-
+    repo = SqlRepository(db)
+    repo.put_entries(
+        draft.id, [(e.item_id, e.status, e.evidence, e.planned_date) for e in body.entries]
+    )
     record_editor(db, draft, user)
-    db.add(AuditLog(user_id=user.id, action=action, target=f"assessment:{draft.id}", ip=ip))
+    repo.add_audit_log(user_id=user.id, action=action, target=f"assessment:{draft.id}", ip=ip)
     return draft
 
 
 def new_version(db: Session, ecu_id: int) -> Assessment:
     """新しい版（番号＋1）の下書き。最新の承認済みの版の入力を写す（承認済みの版は変えない）。"""
-    last = db.scalar(select(func.max(Assessment.version)).where(Assessment.ecu_id == ecu_id))
-    draft = Assessment(ecu_id=ecu_id, version=(last or 0) + 1, status="draft")
-    db.add(draft)
-    db.flush()
-    source = latest_approved(db, ecu_id)
+    repo = SqlRepository(db)
+    draft = repo.create_version(ecu_id, (repo.max_version(ecu_id) or 0) + 1)
+    source = repo.latest_approved(ecu_id)
     if source is not None:
-        for e in db.scalars(
-            select(AssessmentEntry).where(AssessmentEntry.assessment_id == source.id)
-        ):
-            db.add(
-                AssessmentEntry(
-                    assessment_id=draft.id,
-                    item_id=e.item_id,
-                    status=e.status,
-                    evidence=e.evidence,
-                    planned_date=e.planned_date,
-                )
-            )
-        db.flush()
+        repo.put_entries(
+            draft.id,
+            [(e.item_id, e.status, e.evidence, e.planned_date) for e in repo.entries(source.id)],
+        )
     return draft
 
 
@@ -378,7 +295,7 @@ def locked_open_version(
     db: Session, ecu: Ecu, user: User, expected: str, detail: str
 ) -> Assessment:
     """ECU の行と作業中の版をロックしてから状態を確かめる（同時の操作を1つずつにする）"""
-    db.execute(select(Ecu.id).where(Ecu.id == ecu.id).with_for_update())
+    SqlRepository(db).lock_ecu(ecu.id)
     recheck_user(db, user)
     current = open_version(db, ecu.id, lock=True)
     if current is None or current.status != expected:
@@ -388,13 +305,9 @@ def locked_open_version(
 
 def is_complete(db: Session, assessment: Assessment) -> bool:
     """全部の対策項目に、状態・空白だけでない根拠、対応中・未対応なら対応予定日がある（決めたこと6）"""
-    entries = {
-        e.item_id: e
-        for e in db.scalars(
-            select(AssessmentEntry).where(AssessmentEntry.assessment_id == assessment.id)
-        )
-    }
-    for item_id in db.scalars(select(MeasureItem.id)):
+    repo = SqlRepository(db)
+    entries = {e.item_id: e for e in repo.entries(assessment.id)}
+    for item_id in repo.measure_item_ids():
         e = entries.get(item_id)
         # 行がない＝状態が未選択（行の状態・根拠は DB の NOT NULL で空にならない）
         if e is None or not has_visible(e.evidence):
@@ -415,18 +328,14 @@ def commit_with_log(
     db: Session, user: User, action: str, assessment: Assessment, request: Request
 ) -> None:
     """監査ログを足して確定する。DB の制約の違反（同時の操作など）は 409 にし、何も残さない"""
-    db.add(
-        AuditLog(
-            user_id=user.id,
-            action=action,
-            target=f"assessment:{assessment.id}",
-            ip=client_ip(request),
-        )
+    repo = SqlRepository(db)
+    repo.add_audit_log(
+        user_id=user.id, action=action, target=f"assessment:{assessment.id}", ip=client_ip(request)
     )
     try:
-        db.commit()
+        repo.commit()
     except IntegrityError as exc:
-        db.rollback()
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
         ) from exc

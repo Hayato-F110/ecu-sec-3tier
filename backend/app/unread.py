@@ -6,32 +6,12 @@
 
 from collections.abc import Collection
 
-from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Assessment, Comment, CommentRead, User
+from app.models import User
+from app.repository import SqlRepository
 
 
 def unread_counts(db: Session, user: User, ecu_ids: Collection[int]) -> dict[int, int]:
-    """ECU の番号ごとの未読の件数（0件の ECU は入らない）"""
-    newest = (
-        select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-        .where(Assessment.status == "approved", Assessment.ecu_id.in_(ecu_ids))
-        .group_by(Assessment.ecu_id)
-        .subquery()
-    )
-    rows = db.execute(
-        select(Assessment.ecu_id, func.count(Comment.id))
-        .join(
-            newest,
-            and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
-        )
-        .join(Comment, Comment.assessment_id == Assessment.id)
-        .outerjoin(
-            CommentRead,
-            and_(CommentRead.comment_id == Comment.id, CommentRead.user_id == user.id),
-        )
-        .where(Comment.author_id != user.id, CommentRead.comment_id.is_(None))
-        .group_by(Assessment.ecu_id)
-    ).tuples()
-    return dict(rows.all())
+    """ECU の番号ごとの未読の件数（0件の ECU は入らない）。中身は読み書きの層（SC3-22）"""
+    return SqlRepository(db).unread_counts(user.id, ecu_ids)

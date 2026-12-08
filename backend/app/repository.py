@@ -6,21 +6,30 @@ DynamoDB 用は、あとで同じ関数を足す。会社ごとの絞り込み�
 絞り込みの引数を必ず取る関数にして、呼ぶ側が書き忘れないようにする。
 """
 
+from collections.abc import Collection
+from datetime import date
 from typing import Protocol
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, literal, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models import (
     OPEN_STATUSES,
     Assessment,
+    AssessmentEditor,
     AssessmentEntry,
     AuditLog,
+    Comment,
+    CommentRead,
     Company,
     Ecu,
     MeasureItem,
     User,
 )
+
+# 入力1件の値：(対策項目の番号, 状態, 根拠, 対応予定日)
+EntryValues = tuple[int, str | None, str | None, date | None]
 
 
 class Repository(Protocol):
@@ -92,7 +101,105 @@ class Repository(Protocol):
         """承認済みの版 version（承認済みでない・ない版は None）"""
         ...
 
+    def lock_ecu(self, ecu_id: int) -> None:
+        """ECU の行をロックする（同じ ECU への同時の操作を1つずつにする）"""
+        ...
+
+    def ecus_of_company(self, company_id: int) -> list[Ecu]:
+        """その会社の ECU（品番の順）。会社の番号は必ず渡す（守りの決まり1）"""
+        ...
+
+    def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
+        """ECU の番号 → 番号のいちばん大きい版（状態を問わない）"""
+        ...
+
+    def newest_approved_review_status(self, ecu_ids: list[int]) -> dict[int, str | None]:
+        """ECU の番号 → いちばん新しい承認済みの版の、メーカーの確認状況"""
+        ...
+
+    def measure_item_ids(self) -> set[int]:
+        """対策項目の番号"""
+        ...
+
+    def items_with_entries(
+        self, assessment_id: int | None
+    ) -> list[tuple[MeasureItem, AssessmentEntry | None]]:
+        """対策項目（並び順・番号の順）と、その版の入力（なければ None）。
+        assessment_id が None なら、入力はすべて None"""
+        ...
+
+    def entries(self, assessment_id: int) -> list[AssessmentEntry]:
+        """その版の入力"""
+        ...
+
+    def put_entries(self, assessment_id: int, entries: list[EntryValues]) -> None:
+        """その版の入力を書く（(対策項目の番号, 状態, 根拠, 対応予定日) の並び。
+        あれば書き換え、なければ足す。送らなかった項目は前の値のまま）。確定は commit"""
+        ...
+
+    def is_editor(self, assessment_id: int, user_id: int) -> bool:
+        """その版を保存・申請した人か"""
+        ...
+
+    def add_editor(self, assessment_id: int, user_id: int) -> None:
+        """保存・申請した人を残す（すでにいれば何もしない）"""
+        ...
+
+    def max_version(self, ecu_id: int) -> int | None:
+        """その ECU の版の番号の最大（版がなければ None）"""
+        ...
+
+    def create_version(self, ecu_id: int, version: int) -> Assessment:
+        """新しい版（下書き）を作り、番号を決める（確定は commit）"""
+        ...
+
+    def comments_of_version(
+        self, assessment_id: int, reader_id: int
+    ) -> list[tuple[Comment, str, int | None]]:
+        """その版のコメント（番号の順）と、書いた人の会社の名前と、reader_id の既読の印
+        （既読なら reader_id、未読なら None）"""
+        ...
+
+    def measure_item_exists(self, item_id: int) -> bool: ...
+
+    def question_in_version(self, assessment_id: int, comment_id: int) -> Comment | None:
+        """その版の質問 comment_id（ない・回答・ほかの版なら None）"""
+        ...
+
+    def question_of_ecu_exists(self, ecu_id: int, comment_id: int) -> bool:
+        """その ECU のどれかの版の質問に comment_id があるか（同じ ECU の中だけを調べる）"""
+        ...
+
+    def company(self, company_id: int) -> Company:
+        """会社（なければ例外）"""
+        ...
+
+    def add_comment(
+        self,
+        *,
+        assessment_id: int,
+        item_id: int | None,
+        parent_id: int | None,
+        author_id: int,
+        kind: str,
+        body: str,
+    ) -> Comment:
+        """コメントを足し、番号を決める（確定は commit。制約の違反はここで例外になる）"""
+        ...
+
+    def mark_read(self, *, user_id: int, assessment_id: int, up_to_id: int) -> None:
+        """その版の、up_to_id 以下で自分以外が書いたコメントを既読にする
+        （すでに既読なら何もしない）"""
+        ...
+
+    def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
+        """ECU の番号ごとの未読の件数（0件の ECU は入らない）。会社の絞り込みはしない
+        （呼ぶ側が、見せてよい ECU の番号だけを渡す）"""
+        ...
+
     def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...
 
 
 class SqlRepository:
@@ -222,5 +329,217 @@ class SqlRepository:
             )
         ).one_or_none()
 
+    def lock_ecu(self, ecu_id: int) -> None:
+        self.session.execute(select(Ecu.id).where(Ecu.id == ecu_id).with_for_update())
+
+    def ecus_of_company(self, company_id: int) -> list[Ecu]:
+        return list(
+            self.session.scalars(
+                select(Ecu).where(Ecu.supplier_id == company_id).order_by(Ecu.part_no)
+            )
+        )
+
+    def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
+        # ECU ごとに、番号のいちばん大きい版だけを読む（版が増えても読む行は ECU の数だけ）
+        newest = (
+            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
+            .where(Assessment.ecu_id.in_(ecu_ids))
+            .group_by(Assessment.ecu_id)
+            .subquery()
+        )
+        rows = self.session.scalars(
+            select(Assessment).join(
+                newest,
+                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
+            )
+        )
+        return {a.ecu_id: a for a in rows}
+
+    def newest_approved_review_status(self, ecu_ids: list[int]) -> dict[int, str | None]:
+        newest = (
+            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
+            .where(Assessment.ecu_id.in_(ecu_ids), Assessment.status == "approved")
+            .group_by(Assessment.ecu_id)
+            .subquery()
+        )
+        rows = self.session.execute(
+            select(Assessment.ecu_id, Assessment.review_status).join(
+                newest,
+                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
+            )
+        ).tuples()
+        return dict(rows.all())
+
+    def measure_item_ids(self) -> set[int]:
+        return set(self.session.scalars(select(MeasureItem.id)))
+
+    def items_with_entries(
+        self, assessment_id: int | None
+    ) -> list[tuple[MeasureItem, AssessmentEntry | None]]:
+        # 並びの番号が同じ項目は番号の順（登録で同じ値ができる。ほかの API と同じ順にする）
+        if assessment_id is None:
+            return [(m, None) for m in self.all_measure_items()]
+        rows = self.session.execute(
+            select(MeasureItem, AssessmentEntry)
+            .outerjoin(
+                AssessmentEntry,
+                and_(
+                    AssessmentEntry.item_id == MeasureItem.id,
+                    AssessmentEntry.assessment_id == assessment_id,
+                ),
+            )
+            .order_by(MeasureItem.sort_order, MeasureItem.id)
+        ).tuples()
+        return [(m, e) for m, e in rows]
+
+    def entries(self, assessment_id: int) -> list[AssessmentEntry]:
+        return list(
+            self.session.scalars(
+                select(AssessmentEntry).where(AssessmentEntry.assessment_id == assessment_id)
+            )
+        )
+
+    def put_entries(self, assessment_id: int, entries: list[EntryValues]) -> None:
+        existing = {e.item_id: e for e in self.entries(assessment_id)}
+        for item_id, status, evidence, planned_date in entries:
+            row = existing.get(item_id)
+            if row is None:
+                row = AssessmentEntry(assessment_id=assessment_id, item_id=item_id)
+                self.session.add(row)
+            row.status = status
+            row.evidence = evidence
+            row.planned_date = planned_date
+        # 続けて同じ版の入力を読む呼び出し（新しい版に写したあとの保存）に見えるように送る
+        self.session.flush()
+
+    def is_editor(self, assessment_id: int, user_id: int) -> bool:
+        return self.session.get(AssessmentEditor, (assessment_id, user_id)) is not None
+
+    def add_editor(self, assessment_id: int, user_id: int) -> None:
+        # ECU の行をロックしているので、同じ人の二重の追加は起きない
+        if not self.is_editor(assessment_id, user_id):
+            self.session.add(AssessmentEditor(assessment_id=assessment_id, user_id=user_id))
+
+    def max_version(self, ecu_id: int) -> int | None:
+        return self.session.scalar(
+            select(func.max(Assessment.version)).where(Assessment.ecu_id == ecu_id)
+        )
+
+    def create_version(self, ecu_id: int, version: int) -> Assessment:
+        draft = Assessment(ecu_id=ecu_id, version=version, status="draft")
+        self.session.add(draft)
+        self.session.flush()
+        return draft
+
+    def comments_of_version(
+        self, assessment_id: int, reader_id: int
+    ) -> list[tuple[Comment, str, int | None]]:
+        # 番号の順（ECU の行のロックで1件ずつ作るので、書いた順と同じ）。質問は回答より必ず先に来る
+        rows = self.session.execute(
+            select(Comment, Company.name, CommentRead.user_id)
+            .join(User, User.id == Comment.author_id)
+            .join(Company, Company.id == User.company_id)
+            .outerjoin(
+                CommentRead,
+                and_(CommentRead.comment_id == Comment.id, CommentRead.user_id == reader_id),
+            )
+            .where(Comment.assessment_id == assessment_id)
+            .order_by(Comment.id)
+        ).tuples()
+        return [(comment, name, read_by) for comment, name, read_by in rows]
+
+    def measure_item_exists(self, item_id: int) -> bool:
+        return self.session.get(MeasureItem, item_id) is not None
+
+    def question_in_version(self, assessment_id: int, comment_id: int) -> Comment | None:
+        return self.session.scalars(
+            select(Comment).where(
+                Comment.id == comment_id,
+                Comment.assessment_id == assessment_id,
+                Comment.kind == "question",
+            )
+        ).one_or_none()
+
+    def question_of_ecu_exists(self, ecu_id: int, comment_id: int) -> bool:
+        found = self.session.scalar(
+            select(Comment.id)
+            .join(Assessment, Assessment.id == Comment.assessment_id)
+            .where(
+                Comment.id == comment_id,
+                Comment.kind == "question",
+                Assessment.ecu_id == ecu_id,
+            )
+        )
+        return found is not None
+
+    def company(self, company_id: int) -> Company:
+        return self.session.get_one(Company, company_id)
+
+    def add_comment(
+        self,
+        *,
+        assessment_id: int,
+        item_id: int | None,
+        parent_id: int | None,
+        author_id: int,
+        kind: str,
+        body: str,
+    ) -> Comment:
+        comment = Comment(
+            assessment_id=assessment_id,
+            item_id=item_id,
+            parent_id=parent_id,
+            author_id=author_id,
+            kind=kind,
+            body=body,
+        )
+        self.session.add(comment)
+        self.session.flush()
+        return comment
+
+    def mark_read(self, *, user_id: int, assessment_id: int, up_to_id: int) -> None:
+        # DB の中で1文で書く（件数に比例して大きな文にしない）。番号の順に書き、同じ人の2つの画面が
+        # 同時に呼んでも、行のロックの取り合いにしない
+        seen = (
+            select(literal(user_id), Comment.id)
+            .where(
+                Comment.assessment_id == assessment_id,
+                Comment.id <= up_to_id,
+                Comment.author_id != user_id,
+            )
+            .order_by(Comment.id)
+        )
+        self.session.execute(
+            insert(CommentRead)
+            .from_select(["user_id", "comment_id"], seen)
+            .on_conflict_do_nothing()
+        )
+
+    def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
+        newest = (
+            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
+            .where(Assessment.status == "approved", Assessment.ecu_id.in_(ecu_ids))
+            .group_by(Assessment.ecu_id)
+            .subquery()
+        )
+        rows = self.session.execute(
+            select(Assessment.ecu_id, func.count(Comment.id))
+            .join(
+                newest,
+                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
+            )
+            .join(Comment, Comment.assessment_id == Assessment.id)
+            .outerjoin(
+                CommentRead,
+                and_(CommentRead.comment_id == Comment.id, CommentRead.user_id == user_id),
+            )
+            .where(Comment.author_id != user_id, CommentRead.comment_id.is_(None))
+            .group_by(Assessment.ecu_id)
+        ).tuples()
+        return dict(rows.all())
+
     def commit(self) -> None:
         self.session.commit()
+
+    def rollback(self) -> None:
+        self.session.rollback()
