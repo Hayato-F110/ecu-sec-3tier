@@ -48,22 +48,32 @@ const NAMES = new Map([
 ]);
 
 /**
- * 作るときの欄を「欄の ID → 値」の形にする（SC3-80）。createJiraIssue の今の書き方は fields の一覧
- * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
+ * 一覧の1件が指す欄の ID（重なりなし）。id・key・name のすべてを見て、前後の空白を外し小文字にしてから名前を ID に読み替える
+ * （空の id のあとの name や、空白・大文字で、スプリントの確かめをすり抜けないように。レビュー2回目の指摘2）
  */
+const entryKeys = (entry) => {
+  const selectors = [entry.id, entry.key, entry.name]
+    .filter((s) => s !== undefined && s !== null)
+    .map((s) => String(s).trim().toLowerCase())
+    .filter((s) => s !== "");
+  return [...new Set(selectors.map((s) => NAMES.get(s) ?? s))];
+};
+
 /** 作るときの欄を [欄の ID, 値] の組の一覧にする（additional_fields の分と、fields の一覧の分。同じ欄が2回あってもそのまま並べる） */
 const createEntries = (toolInput) => {
   const entries = Object.entries(toolInput?.additional_fields ?? {});
   const list = Array.isArray(toolInput?.fields) ? toolInput.fields : [];
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue;
-    const raw = entry.id ?? entry.key ?? entry.name;
-    if (raw === undefined || raw === null) continue;
-    entries.push([NAMES.get(String(raw).toLowerCase()) ?? String(raw), entry.value]);
+    for (const key of entryKeys(entry)) entries.push([key, entry.value]);
   }
   return entries;
 };
 
+/**
+ * 作るときの欄を「欄の ID → 値」の形にする（SC3-80）。createJiraIssue の今の書き方は fields の一覧
+ * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
+ */
 export const createFields = (toolInput) => Object.fromEntries(createEntries(toolInput));
 
 /** 2回以上書いた欄の ID（後の値だけで判断すると、前の値を見落とすため。レビュー1回目の指摘2） */
@@ -87,7 +97,7 @@ export const findMissingJiraFields = (toolInput) => {
   return reasons;
 };
 
-// スプリントの欄（NORI-90）。additional_fields は名前でも ID でも書ける（createJiraIssue の説明）ので、両方を見る
+// スプリントの欄（NORI-90）。欄は名前でも ID でも書ける（今の createJiraIssue の fields の一覧、編集の fields・前の additional_fields）ので、両方を見る
 const SPRINT_KEYS = new Set([F.sprint, "sprint", "スプリント"]);
 
 /** スプリントを指定していれば、止める理由を返す（NORI-90。途中で見つけた課題はバックログへ） */
@@ -104,17 +114,21 @@ export const missingFieldsMessage = (reasons) =>
   `{"key":"duedate","value":"YYYY-MM-DD"}・{"id":"${F.startDate}","value":"YYYY-MM-DD"}）に入れて作り直してください。` +
   "作ったあとは getJiraIssue で読み直して確かめます（スプリントはオーナーが入れる）。";
 
-// 空の配列・false・空白だけの文字列も「指定しない」として扱う（スプリントを外すときの書き方のため）
-const noSprint = (value) =>
-  isEmpty(value) ||
-  value === false ||
-  (Array.isArray(value) && value.length === 0) ||
-  (typeof value === "string" && value.trim() === "");
+// 空（isEmpty：空の配列・空白だけの文字列を含む）と false は「指定しない」として扱う（スプリントを外すときの書き方のため）
+const noSprint = (value) => isEmpty(value) || value === false;
 const hasSprintField = (fields) =>
   Object.keys(fields ?? {}).some((key) => SPRINT_KEYS.has(key.toLowerCase()) && !noSprint(fields[key]));
 /** 入れ子の中も含めて、スプリントの欄か sprintId に値があるか（executeWrite の inputs の形は操作ごとに違うため） */
 const hasSprintDeep = (value) => {
   if (!value || typeof value !== "object") return false;
+  // fields の一覧の1件（{id か key か name, value}）は、欄の名前が値の側にある（レビュー2回目の指摘1）
+  if (
+    !Array.isArray(value) &&
+    "value" in value &&
+    entryKeys(value).some((key) => SPRINT_KEYS.has(key) || key === "sprintid") &&
+    !noSprint(value.value)
+  )
+    return true;
   return Object.entries(value).some(
     ([key, v]) =>
       ((SPRINT_KEYS.has(key.toLowerCase()) || key.toLowerCase() === "sprintid") && !noSprint(v)) ||
