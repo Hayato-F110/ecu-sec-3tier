@@ -449,6 +449,16 @@ def test_apply_resets_connection_limit_expiry_and_settings(
     owner.execute(text(f"ALTER ROLE \"{APP_ROLE}\" CONNECTION LIMIT 0 VALID UNTIL '2000-01-01'"))
     owner.execute(text(f'ALTER ROLE "{APP_ROLE}" SET search_path = pg_temp'))
     owner.execute(text(f'ALTER ROLE "{APP_ROLE}" IN DATABASE "{database}" SET work_mem = 64'))
+    try:
+        check_reset(roles_url, owner, password)
+    finally:
+        # 落ちても、後のテストに上限 0・過去の期限を残さない（2026-12-08、直す前の版で巻き込んだ）
+        owner.execute(text(f"ALTER ROLE \"{APP_ROLE}\" CONNECTION LIMIT -1 VALID UNTIL 'infinity'"))
+        owner.execute(text(f'ALTER ROLE "{APP_ROLE}" RESET ALL'))
+        owner.execute(text(f'ALTER ROLE "{APP_ROLE}" IN DATABASE "{database}" RESET ALL'))
+
+
+def check_reset(roles_url: URL, owner: Connection, password: str) -> None:
     db_roles.apply(owner, APP_ROLE, password)
     row = owner.execute(
         text(
@@ -470,14 +480,20 @@ def test_apply_resets_connection_limit_expiry_and_settings(
 
 
 @pytest.mark.parametrize("bad", ["pässword-1234567890", "tab\there-1234567890", ""])
-def test_apply_refuses_passwords_outside_printable_ascii(owner: Connection, bad: str) -> None:
+def test_apply_refuses_passwords_outside_printable_ascii(
+    owner: Connection, password: str, bad: str
+) -> None:
     """SCRAM の形は手元で作り、文字の正規化（SASLprep）をしない。印字できる ASCII のほかの文字や
     空のパスワードは、サーバーの計算と合わずにつながらなくなるので、先に止める（レビュー2回目の指摘5）。
     """
-    with pytest.raises(db_roles.RoleError, match="ASCII") as info:
-        db_roles.apply(owner, APP_ROLE, bad)
-    if bad:
-        assert bad not in str(info.value)
+    try:
+        with pytest.raises(db_roles.RoleError, match="ASCII") as info:
+            db_roles.apply(owner, APP_ROLE, bad)
+        if bad:
+            assert bad not in str(info.value)
+    finally:
+        # 止まらずにパスワードを替えてしまっても、後のテストに残さない
+        db_roles.apply(owner, APP_ROLE, password)
 
 
 def test_db_error_tells_sqlstate_but_not_the_password(owner: Connection) -> None:
