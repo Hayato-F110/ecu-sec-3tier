@@ -540,3 +540,106 @@
 - **外すと落ちるテスト**：`infra/classic/tests/app_alb.tftest.hcl` の `git_ref_rejects_39`・`git_ref_rejects_41`・`git_ref_rejects_upper`・`git_ref_rejects_branch`
 - **車載ソフト開発に例えると**：ECU に書き込むソフトを、ビルドの番号とハッシュで決める（「最新のもの」では書き込まない）
 - **ISO/SAE 21434・TARA**：構成の識別（どの版で検証したか）。検証の証拠と、動いた版を結びつける
+
+### スプリント6（2026-12-07〜12-09。SC3-22・23・24）
+
+このスプリントの判断は、すべて SC3-22（サーバーレス）のコードに表れている。SC3-22 は 12/9 の時点でまだマージしていない（ブランチ `feature/SC3-22-repository`、コミット `862a39d`）。下の `ファイル:行` は、そのコミットの行。「外すと落ちるテスト」で、実際に外して確かめたものは「確かめた」と書いた。DynamoDB での全部の API のテストは 12/9 に流している途中で、守りを外す確かめもまだのものがある（SC3-22 の PR で書く）。
+
+#### 1. API と保存先の間に「読み書きの層」を切り出し、PostgreSQL と DynamoDB を設定で選ぶ（SC3-22 の L1）
+
+- **判断**：API の処理は「ECU を読む」「版を条件つきで書く」などの関数（`Repository`）だけを呼ぶ。PostgreSQL 用（`SqlRepository`）と DynamoDB 用（`DynamoRepository`）の2つを作り、設定 `DB_BACKEND` で選ぶ
+- **実際のコード**：`backend/app/repository.py:57`・`:281`、`backend/app/deps.py:50-58`
+
+  ```python
+  def get_repo(request: Request, db: Db) -> Repository:
+      ...
+      if db is None:
+          client, names = request.app.state.dynamo
+          return DynamoRepository(client, names)
+      return SqlRepository(db)
+  ```
+
+- **採らなかったら何が起きるか**：API の中に「DynamoDB なら〜」の if を足すと、7つの API のファイルのすべての処理が2通りになる。会社ごとの絞り込みを片方だけ書き忘れても気づきにくく、その API だけ他社のデータが読める
+- **外すと落ちるテスト**：切り出しで動きが変わっていないことは、今の API のテスト 1388 件が PostgreSQL で全部通ったことで確かめた（12/9、コミット `87da10f`）。設定の選び方は `backend/tests/test_config_backend.py`（実装の前に 8 件が落ちることを確かめた）
+- **車載ソフト開発に例えると**：アプリから直にレジスタを触っている所を、ドライバの層（AUTOSAR の MCAL のような層）に切り出し、マイコンごとのドライバを差し替える
+- **ISO/SAE 21434・TARA**：管理策（会社ごとの絞り込み）を1か所の層に集め、実装の抜けという弱点を減らす
+
+#### 2. DynamoDB では、会社の番号からキーを組み立てる（スプリント5の判断3を実装した。K2）
+
+- **判断**：サプライヤの ECU の項目のキーは `CO#<会社>#ECU#<ECU>`。API はログインした人の会社の番号でキーを組み立てるので、他社の ECU の番号を送っても、キーが存在せず 404 になる
+- **実際のコード**：`backend/app/dynamo_repository.py:131-132`・`:588-595`
+
+  ```python
+  def ecu_pk(company_id: int, ecu_id: int) -> str:
+      return f"CO#{company_id}#ECU#{ecu_id}"
+  ...
+          # 会社の番号からキーを組み立てるので、他社の ECU には届かない（キーが存在しない＝404）
+          item = self._get(ecu_key(company_id, ecu_id))
+  ```
+
+- **採らなかったら何が起きるか**：ECU の番号だけをキーにすると、読んでから会社を比べる形になる。比べ忘れた API が1つあれば、URL の番号を書き換えるだけで他社の対策状況が読める（IDOR。権限のない相手のデータを番号の書き換えで読む攻撃）
+- **外すと落ちるテスト**：他社の ECU で呼ぶと 404 になる全部の API のテスト（`test_other_company_data_is_404_on_every_route_with_ids` など）を、DynamoDB でも流している途中。外して落ちるかは、まだ確かめていない
+- **車載ソフト開発に例えると**：if 文で区画を分けるのではなく、MPU（メモリー保護）で区画を分ける
+- **ISO/SAE 21434・TARA**：会社ごとのデータの機密性。管理策を「アプリの比べ」から「データの置き方」に移す
+
+#### 3. 監査ログは別の表に置き、Lambda には「足す」と「読む」だけを許す（SC3-22 の L4）
+
+- **判断**：監査ログは本体とは別の DynamoDB の表（`ecu-sec-audit`）にする。Lambda の役割（IAM。AWS の中の身分と権限）には、その表への PutItem（足す）と Query（読む）だけを許し、書き換え・消す権限を付けない
+- **実際のコード**：`infra/serverless/lambda.tf:56-59`
+
+  ```hcl
+  Sid      = "AuditAppendOnly"
+  Effect   = "Allow"
+  Action   = ["dynamodb:PutItem", "dynamodb:Query"]
+  Resource = [aws_dynamodb_table.audit.arn]
+  ```
+
+- **採らなかったら何が起きるか**：1つの表の中に監査ログを置くと、本体の書き換えの権限で監査ログも書き換え・消せる。API に弱点があって乗っ取られたとき、攻撃の跡を消せる。12/5 の案（1つの表で、監査ログの項目だけ拒否する）は、公式の資料で確かめられなかったのでやめた
+- **外すと落ちるテスト**：`infra/serverless/tests/serverless.tftest.hcl` の `lambda_role_least_privilege`（監査ログの表に UpdateItem を足すと落ちることを確かめた）。`tests/infra/guardrails.test.mjs`（消す・全件読む・「*」の権限を見つける）
+- **車載ソフト開発に例えると**：故障の記録（DTC・イベントのログ）を、追記だけできる領域に置き、アプリからは消せないようにする
+- **ISO/SAE 21434・TARA**：否認（Repudiation）と記録の改ざんへの管理策
+
+#### 4. 同時の書き換えは「読んだ時の書き換えの回数」を条件にして、ぶつかったら 409 にする（新しく決めた判断。SC3-22）
+
+- **判断**：DynamoDB の各項目に、書き換えた回数（`rev`）を持たせる。書くときは「読んだ時の回数のままなら書く」という条件つきの取引（TransactWriteItems。全部が通るか、全部が断られるかのまとめた書き込み）にし、断られたら PostgreSQL の一意の違反と同じ「ぶつかり」（409）を返す
+- **実際のコード**：`backend/app/dynamo_repository.py:337-338`・`:362-365`
+
+  ```python
+  put["ConditionExpression"] = "rev = :rev"
+  ...
+  if exc.response["Error"]["Code"] == "TransactionCanceledException":
+      raise Conflict(...)
+  ```
+
+- **採らなかったら何が起きるか**：2人が同じ版を同時に承認・差し戻しすると、あとから書いた方が先の結果を黙って上書きする。承認済みの版が書き換わったり、監査ログと版の状態が食い違ったりする（守りの決まり4・5）
+- **外すと落ちるテスト**：`backend/tests/test_dynamo_repository.py`（読んだあとに別の書き込みがあると断られる）。DynamoDB Local では本物の取引のぶつかりが起きないので、本物での確かめは AWS の手順 M5 で1回行う（まだ）
+- **車載ソフト開発に例えると**：共有のデータを書く前に、読んだ時のシーケンス番号が変わっていないかを見る（ロックを取らない排他。CAS 命令）
+- **ISO/SAE 21434・TARA**：完全性（承認済みの内容が黙って変わらない）
+
+#### 5. Lambda は VPC に入れず、鍵は環境変数に置かずに SSM から読む（SC3-22 の L8）
+
+- **判断**：Lambda は VPC（AWS の中の閉じたネットワーク）に入れない。DynamoDB・SSM・ログには AWS の公開の入口で届く。JWT の鍵は SSM に暗号化して置き、Lambda の環境変数には「置き場所の名前」だけを渡して、起動のときに1回読む
+- **実際のコード**：`backend/app/lambda_handler.py:21-29`、`infra/serverless/lambda.tf`（`JWT_SECRET_KEY_PARAMETER`）
+
+  ```python
+  name = os.environ.get(KEY_PARAMETER_ENV)
+  if name:
+      ssm = ssm or boto3.client("ssm")
+      res = ssm.get_parameter(Name=name, WithDecryption=True)
+  ```
+
+- **採らなかったら何が起きるか**：VPC に入れると、DynamoDB・SSM に届くために NAT Gateway（時間で課金。費用ゼロのガードレールで禁止）か、有料の入口が要る。鍵を環境変数に値で置くと、Lambda の画面や Terraform の状態のファイルに見え、見た人がだれのトークン（ログインの印）でも作れる
+- **外すと落ちるテスト**：`backend/tests/test_lambda_handler.py` の `test_jwt_key_is_read_from_ssm`（実装の前に落ちることを確かめた）。`infra/serverless/tests/serverless.tftest.hcl` の `lambda_settings`（VPC に入れない・環境変数に `JWT_SECRET_KEY` がない）
+- **車載ソフト開発に例えると**：鍵をソフトの中に書かず、HSM（鍵を守る専用の回路）に置き、起動のときに鍵の番号で使う
+- **ISO/SAE 21434・TARA**：鍵の機密性（鍵の管理）。費用の面では、常に動いているもの（NAT Gateway）を作らない
+
+#### 6. 同じ API のテストを、PostgreSQL と DynamoDB の両方で流す（SC3-22 の L2。12/9 に方式を変えた）
+
+- **判断**：DynamoDB 用に別のテストを書かず、今の API のテスト（約1400件）を `--db-backend dynamodb` でも流す。テストのデータの準備は PostgreSQL に直に書く所が約500か所あるので、書き換えずに、API を呼ぶごとに「PostgreSQL → DynamoDB へ写す → API を DynamoDB で動かす → 結果を PostgreSQL へ戻す → DynamoDB の中身の形を確かめる」
+- **変更**：2026-12-09。12/7 の案（テストのデータの準備を読み書きの層の関数に置き換える）は、直書きが見積もりの約120か所より多い約500か所あったため、写し合う方式に変えた。テストの中身は変えず、形の確かめが1つ増える（オーナーの「品質が変わらずに効率化できるなら OK」による）
+- **実際のコード**：`backend/tests/dynamo_sync.py`（`Mirror.push`・`pull_and_check`）、`backend/tests/api_helpers.py`（`SyncedClient`）
+- **採らなかったら何が起きるか**：DynamoDB 用に別のテストを書くと、守りのテスト（他社は 404・職務分離・承認済みは上書きしない）を書き写し忘れる。「同じテストが両方で通る」ことが、動かす場所だけを変えた証拠になる
+- **外すと落ちるテスト**：12/9 に流している途中（1回目は約25件が落ちている。直すのは次のスプリントの見込み）。写しで隠れないように、API を呼ぶたびに DynamoDB の中身を PostgreSQL から作り直した形と比べる
+- **残るリスク**：写すのに時間がかかる（手元で全部に2〜3時間）。CI に入れるかは、所要時間を見て決める
+- **車載ソフト開発に例えると**：同じ試験仕様を、実機（HILS）と模擬（SILS）の両方で流し、結果が同じことを確かめる
+- **ISO/SAE 21434・TARA**：検証（第10章の、要件に対する試験）。環境を変えても管理策が効いていることの証拠
