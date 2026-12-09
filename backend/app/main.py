@@ -13,6 +13,7 @@ from app.api import audit, auth, comments, ecus, health, master, matrix, users
 from app.cache_control import NoStoreMiddleware
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
+from app.dynamo_tables import TableNames, make_client
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,8 +32,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs else None,
     )
     app.state.settings = settings
-    # 接続はここでは開かない（最初の問い合わせのときに開く）
-    app.state.session_factory = make_session_factory(make_engine(settings.database_url()))
+    # 保存先を選ぶ（SC3-22 の L1）。どちらも、接続はここでは開かない（最初の問い合わせのときに開く）
+    app.state.session_factory = None
+    app.state.dynamo = None
+    if settings.db_backend == "dynamodb":
+        names = TableNames(main=settings.dynamodb_table_main, audit=settings.dynamodb_table_audit)
+        endpoint = settings.dynamodb_endpoint_url
+        # 場所を書いたときだけ手元の DynamoDB Local（見本の鍵）。AWS では Lambda の役割の鍵
+        app.state.dynamo = (make_client(endpoint_url=endpoint, local=endpoint is not None), names)
+    else:
+        app.state.session_factory = make_session_factory(make_engine(settings.database_url()))
     app.include_router(auth.router)
     app.include_router(ecus.router)
     app.include_router(comments.router)

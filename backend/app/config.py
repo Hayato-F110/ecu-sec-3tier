@@ -77,7 +77,32 @@ class DbSettings(BaseSettings):
 
 
 class Settings(DbSettings):
-    """API が使う設定（DB の接続先＋認証）。"""
+    """API が使う設定（保存先＋認証）。"""
+
+    # 保存先（SC3-22 の L1）。手元の compose・AWS 従来型は postgres、AWS サーバーレスは dynamodb
+    db_backend: Literal["postgres", "dynamodb"] = "postgres"
+    # dynamodb のときは PostgreSQL の接続先が要らない（Lambda には PostgreSQL がない）。
+    # postgres のときは、下の確かめで今までどおり必須にする
+    postgres_db: str | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
+    postgres_user: str | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
+    postgres_password: SecretStr | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
+    # DynamoDB の表の名前（Terraform の infra/serverless/ と同じ名前）
+    dynamodb_table_main: str = "ecu-sec"
+    dynamodb_table_audit: str = "ecu-sec-audit"
+    # 手元の DynamoDB Local の場所。AWS では書かない（AWS の既定の入口と、Lambda の役割の鍵を使う）
+    dynamodb_endpoint_url: str | None = None
+
+    @model_validator(mode="after")
+    def postgres_needs_its_settings(self):
+        if self.db_backend == "postgres":
+            missing = [
+                name.upper()
+                for name in ("postgres_db", "postgres_user", "postgres_password")
+                if getattr(self, name) is None
+            ]
+            if missing:
+                raise ValueError(f"DB_BACKEND=postgres のときは {', '.join(missing)} が要ります")
+        return self
 
     # トークン（JWT）に署名する鍵。既定の値は置かない（鍵がなければ起動しない）。
     # HS256 の鍵は 32バイト以上（RFC 7518 3.2：ハッシュの長さ以上）

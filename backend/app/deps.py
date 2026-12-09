@@ -20,6 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.dynamo_repository import DynamoRepository
 from app.models import Ecu, User
 from app.repository import Repository, SqlRepository
 from app.security import user_id_from_token
@@ -33,16 +34,27 @@ def get_settings_dep(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_db(request: Request) -> Iterator[Session]:
-    with request.app.state.session_factory() as session:
+def get_db(request: Request) -> Iterator[Session | None]:
+    factory = request.app.state.session_factory
+    if factory is None:
+        # DynamoDB のとき（DB_BACKEND=dynamodb）。PostgreSQL の接続を作らない
+        yield None
+        return
+    with factory() as session:
         yield session
 
 
-Db = Annotated[Session, Depends(get_db)]
+Db = Annotated[Session | None, Depends(get_db)]
 
 
-def get_repo(db: Db) -> Repository:
-    """読み書きの層（SC3-22）。今は PostgreSQL 用だけ。同じ要求の中では、Db と同じ接続を使う"""
+def get_repo(request: Request, db: Db) -> Repository:
+    """読み書きの層（SC3-22 の L1）。設定の DB_BACKEND で選ぶ。
+
+    PostgreSQL では、同じ要求の中は Db と同じ接続を使う。DynamoDB では要求ごとに1つ作る
+    （読んだ項目の覚えを、要求をまたいで持ち越さない）"""
+    if db is None:
+        client, names = request.app.state.dynamo
+        return DynamoRepository(client, names)
     return SqlRepository(db)
 
 
