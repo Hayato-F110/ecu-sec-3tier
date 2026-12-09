@@ -20,6 +20,7 @@ User・Ecu など）を返す。API は入れ物の欄を書き換えて commit 
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
@@ -65,6 +66,9 @@ def _to_attr(value: Any) -> Any:
         return value.astimezone(UTC).isoformat()
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, IPv4Address | IPv6Address):
+        # PostgreSQL の INET は IP アドレスの型で返る。DynamoDB には文字で置く
+        return str(value)
     return value
 
 
