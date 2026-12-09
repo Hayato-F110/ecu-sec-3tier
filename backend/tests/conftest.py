@@ -76,9 +76,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 # 同時の操作のテスト（tests/test_api_users.py の concurrent_engine を使うもの）は、
-# PostgreSQL の行の鍵
-# （SELECT … FOR UPDATE）と待ちの数（pg_stat_activity）で順番を作るので、DynamoDB では流せない
-CONCURRENT_REASON = "同時の操作を PostgreSQL の行の鍵で作るテスト（DynamoDB は条件つきの書き込み）"
+# PostgreSQL の行の鍵（SELECT … FOR UPDATE）と待ちの数（pg_stat_activity）で順番を作るので、
+# DynamoDB では流せない（DynamoDB は条件つきの書き込みで確かめる。下の deselect で外す）
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -90,21 +89,29 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """DynamoDB で流すときだけ、PostgreSQL だけのテストを飛ばす（理由を結果に出す）。
-    飛ばしたテストの一覧と理由は docs/test-plans/SC3-22.md に書く"""
+    """DynamoDB で流すときだけ、PostgreSQL だけのテストを流す対象から外す（deselect）。
+    飛ばす（skip）にしないのは、CI のまとめ（tools/ci/report.py）が「飛ばしたテストがある」を
+    失敗にする決まりを、そのまま使うため。外した件数は結果の「N deselected」に出て、
+    CI は流した件数の下限（--min-tests）で見る。外したテストの一覧と理由は
+    docs/test-plans/SC3-22.md に書く。
+    出典：https://docs.pytest.org/en/stable/reference/reference.html#pytest.hookspec.pytest_deselected
+    """
     for item in items:
         marker = item.get_closest_marker("postgres_only")
         if marker is not None and not marker.kwargs.get("reason"):
-            # 理由のない「飛ばし」で、確かめが黙って減らないようにする
+            # 理由のない印で、確かめが黙って減らないようにする
             raise pytest.UsageError(f"postgres_only に reason がない：{item.nodeid}")
     if config.getoption("--db-backend") != "dynamodb":
         return
+    kept, removed = [], []
     for item in items:
-        marker = item.get_closest_marker("postgres_only")
-        if marker is not None:
-            item.add_marker(pytest.mark.skip(reason=f"PostgreSQL だけ：{marker.kwargs['reason']}"))
-        elif "concurrent_engine" in getattr(item, "fixturenames", ()):
-            item.add_marker(pytest.mark.skip(reason=f"PostgreSQL だけ：{CONCURRENT_REASON}"))
+        postgres_only = item.get_closest_marker("postgres_only") is not None or (
+            "concurrent_engine" in getattr(item, "fixturenames", ())
+        )
+        (removed if postgres_only else kept).append(item)
+    if removed:
+        config.hook.pytest_deselected(items=removed)
+        items[:] = kept
 
 
 @pytest.fixture(scope="session")
