@@ -44,15 +44,20 @@ resource "aws_iam_role_policy" "api" {
     Version = "2012-10-17"
     Statement = [
       {
-        # 本体の表：読む（1件・区画）、書く（条件つき）、数え上げを1つ増やす。消す（DeleteItem）・全件読む（Scan）は許さない
+        # 本体の表：読む（1件・区画）、書く（条件つき）、数え上げを1つ増やす、版が読んだ時のままかを確かめる
+        # （取引の中の ConditionCheck。利用者の共有のロックの代わり）。消す（DeleteItem）・全件読む（Scan）は許さない
         Sid    = "MainTable"
         Effect = "Allow"
-        Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
         # 索引は名前で書く（「index/*」にしない。あとで足した索引に、黙って権限が広がらない）
         Resource = [aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/GSI1", "${aws_dynamodb_table.main.arn}/index/GSI2"]
       },
       {
-        # 監査ログの表：足すことと読むことだけ（書き換え・消すことを許さない。L4）
+        # 監査ログの表：足すことと読むことだけ（UpdateItem・DeleteItem を許さない。L4）。
+        # ただし PutItem は、同じキーの項目があれば上書きする。上書きしないのはアプリの条件
+        # （attribute_not_exists(PK)）で、IAM はこの条件を強制できない。Lambda の中でコードを動かせる人
+        # （またはアプリの誤り）は、監査ログを上書きできる（残るリスク。PostgreSQL 版は、API 用の DB ユーザーに
+        # 追加と読み取りの権限しかないので上書きできない。docs/test-plans/SC3-22.md）
         Sid      = "AuditAppendOnly"
         Effect   = "Allow"
         Action   = ["dynamodb:PutItem", "dynamodb:Query"]

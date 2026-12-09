@@ -40,6 +40,11 @@ class Conflict(Exception):
     API が DB の種類ごとの例外を知らなくて済むようにする"""
 
 
+class TooLarge(Exception):
+    """1回に書く中身が、保存先の上限を超えた（DynamoDB の1項目は 400KB まで）。API は 422 にする。
+    出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html"""
+
+
 # API が 409 にする例外。PostgreSQL では、読む問い合わせの前に書きかけの行が自動で送られ
 # （autoflush）、そこで制約の違反が起きることがあるので、IntegrityError も入れる
 # （置き換えきれない所でも、今までと同じ 409 にする。動きを変えない）

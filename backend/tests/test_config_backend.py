@@ -65,6 +65,7 @@ def test_dynamodb_app_reads_dynamodb(dynamo_tables) -> None:
         settings(
             db_backend="dynamodb",
             dynamodb_endpoint_url=DEFAULT_ENDPOINT,
+            dynamodb_local=True,
             dynamodb_table_main=names.main,
             dynamodb_table_audit=names.audit,
         )
@@ -75,3 +76,25 @@ def test_dynamodb_app_reads_dynamodb(dynamo_tables) -> None:
             "/api/auth/login", json={"email": "nobody@example.com", "password": "x" * 12}
         )
     assert res.status_code == 401
+
+
+@pytest.mark.parametrize(("local", "expected"), [(False, False), (True, True)])
+def test_endpoint_alone_does_not_mean_local(
+    monkeypatch: pytest.MonkeyPatch, local: bool, expected: bool
+) -> None:
+    """場所（DYNAMODB_ENDPOINT_URL）を書いただけでは、見本の鍵（DynamoDB Local 用）にしない。
+    AWS の入口の場所を書いたときに、偽の鍵で送らないため（レビュー1回目の指摘8）"""
+    import app.main
+
+    calls: list[dict] = []
+    monkeypatch.setattr(app.main, "make_client", lambda **kw: calls.append(kw))
+    create_app(
+        settings(
+            db_backend="dynamodb",
+            dynamodb_endpoint_url="https://dynamodb.ap-northeast-1.amazonaws.com",
+            dynamodb_local=local,
+        )
+    )
+    assert calls == [
+        {"endpoint_url": "https://dynamodb.ap-northeast-1.amazonaws.com", "local": expected}
+    ]

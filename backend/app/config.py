@@ -115,6 +115,9 @@ class Settings(AppDbSettings):
     dynamodb_table_audit: str = "ecu-sec-audit"
     # 手元の DynamoDB Local の場所。AWS では書かない（AWS の既定の入口と、Lambda の役割の鍵を使う）
     dynamodb_endpoint_url: str | None = None
+    # 手元の DynamoDB Local を使う（鍵は見本の値）。場所を書いただけでは見本の鍵にしない
+    # （AWS の入口の場所を書いたときに、偽の鍵で送らないため。レビュー1回目の指摘8）
+    dynamodb_local: bool = False
 
     @model_validator(mode="after")
     def postgres_needs_its_settings(self):

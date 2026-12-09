@@ -58,3 +58,23 @@ def test_conflict_on_registration_commit_keeps_its_message(
     res = api.post(path, payload, email)
     monkeypatch.undo()
     assert (res.status_code, res.json()) == (409, {"detail": expected})
+
+
+def test_too_large_on_commit_is_422(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """保存先の1項目の上限（DynamoDB は 400KB）を超えたら、500 ではなく 422（レビュー1回目）"""
+    from app.repository import TooLarge
+
+    target = api.user(A_EDITOR)
+
+    def refuse(_self) -> None:
+        raise TooLarge("1項目の上限を超えた（テストで作った）")
+
+    monkeypatch.setattr(type(api.repo()), "commit", refuse)
+    res = api.client.patch(
+        f"/api/users/{target.id}", json={"role": "approver"}, headers=api.headers(A_ADMIN)
+    )
+    monkeypatch.undo()
+    assert (res.status_code, res.json()) == (
+        422,
+        {"detail": "入力が大きすぎて保存できません。根拠などを短くしてください"},
+    )

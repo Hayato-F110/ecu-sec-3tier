@@ -103,6 +103,48 @@ def test_読み直しのあとにほかの人が変えていたら確定で断�
         repo.commit()
 
 
+def operation_by(repo, user_id: int, target: str) -> DynamoRepository:
+    """その人の操作を1つ（確かめ直し＝共有のロック → 何かを書く）。確定はしない"""
+    mine = DynamoRepository(repo.client, repo.names)
+    me = mine.user_by_id(user_id)
+    mine.reload_user(me, lock=True)
+    mine.add_audit_log(user_id=user_id, action="draft_saved", target=target, ip=None)
+    return mine
+
+
+def test_同じ人の同時の操作は両方とも確定できる(repo):
+    # PostgreSQL の共有のロック（FOR SHARE）と同じ：同じ人の操作どうしは重ならない
+    # （2つのタブで別の ECU を同時に保存しても、片方が 409 にならない。レビュー1回目の指摘2）
+    _, user = add_company_and_user(repo)
+    first = operation_by(repo, user.id, "ecu:1")
+    second = operation_by(repo, user.id, "ecu:2")
+    first.commit()
+    second.commit()
+
+
+def test_操作の途中で無効になった人の操作は確定で断る(repo):
+    # 共有のロックの代わり：確定のときに、利用者の項目が読んだ時のままかを確かめる
+    _, user = add_company_and_user(repo)
+    working = operation_by(repo, user.id, "ecu:1")
+    admin = DynamoRepository(repo.client, repo.names)
+    target = admin.user_by_id(user.id)
+    admin.lock_user_for_update(target)
+    target.is_active = False
+    admin.commit()
+    with pytest.raises(Conflict):
+        working.commit()
+
+
+def test_1項目の上限を超える書き込みは大きすぎるとして断る(repo):
+    # DynamoDB の1項目は 400KB まで。超えたら 500 ではなく、API が 422 にできる例外にする
+    # （版の入力は1つの項目に入れるので、根拠を長く書くと超えうる。レビュー1回目の指摘3）
+    from app.repository import TooLarge
+
+    repo.add_company(name="架" * 150_000, type="supplier")  # UTF-8 で約 450KB
+    with pytest.raises(TooLarge):
+        repo.commit()
+
+
 def test_利用者の一覧は会社で絞れる(repo):
     a, _ = add_company_and_user(repo)
     b = repo.add_company(name="架空サプライヤB", type="supplier")

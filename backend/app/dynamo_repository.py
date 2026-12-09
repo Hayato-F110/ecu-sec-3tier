@@ -39,7 +39,7 @@ from app.models import (
     MeasureItem,
     User,
 )
-from app.repository import Conflict, EntryValues
+from app.repository import Conflict, EntryValues, TooLarge
 
 _ser = TypeSerializer()
 _de = TypeDeserializer()
@@ -204,6 +204,10 @@ class DynamoRepository:
         self._pending: list[dict] = []
         # commit で版を1つ上げる「ロック」の印：(PK, SK) → 読んだ時の版
         self._touched: dict[tuple[str, str], int] = {}
+        # 「共有のロック」の印：(PK, SK) → 読んだ時の版。commit で、書かずに「版が読んだ時のまま」
+        # かだけを確かめる（ConditionCheck）。PostgreSQL の FOR SHARE と同じく、同じ人の操作
+        # どうしは重ならず、その人の無効化・役割の変更（版を上げる書き込み）とは重なる
+        self._checked: dict[tuple[str, str], int] = {}
         # commit のあとに書く既読（何度書いても同じ。取引の件数の上限に入れない）
         self._reads: list[dict] = []
         # 番号 → キー（版・ECU。読んだものだけ）
@@ -324,6 +328,8 @@ class DynamoRepository:
             extra = loaded.extra or {}
             changed = now != loaded.fields or extra != (loaded.extra_saved or {})
             if loaded.rev != NEW and not changed and key not in self._touched:
+                if key in self._checked:
+                    ops.append((key, self._condition_check(key, self._checked[key])))
                 continue
             item = {
                 "PK": key[0],
@@ -341,6 +347,20 @@ class DynamoRepository:
                 put["ExpressionAttributeValues"] = serialize({":rev": loaded.rev})
             ops.append((key, {"Put": put}))
         return ops
+
+    def _condition_check(self, key: tuple[str, str], rev: int) -> dict:
+        """書かずに、版が読んだ時のままかだけを確かめる（取引の中の ConditionCheck。
+        出典：
+        https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ConditionCheck.html
+        """
+        return {
+            "ConditionCheck": {
+                "TableName": self.names.main,
+                "Key": serialize({"PK": key[0], "SK": key[1]}),
+                "ConditionExpression": "rev = :rev",
+                "ExpressionAttributeValues": serialize({":rev": rev}),
+            }
+        }
 
     def _touch(self, key: tuple[str, str], model: type, index_keys_of) -> object | None:
         """「ロック」：読んで、commit で版を上げる印を付ける（同時の操作は、あとの方が Conflict）"""
@@ -362,7 +382,11 @@ class DynamoRepository:
             try:
                 self.client.transact_write_items(TransactItems=ops)
             except ClientError as exc:
-                if exc.response["Error"]["Code"] == "TransactionCanceledException":
+                error = exc.response["Error"]
+                # 1項目の上限（400KB）を超えた：入力が大きすぎる（500 にせず、API が 422 にする）
+                if error["Code"] == "ValidationException" and "size" in error.get("Message", ""):
+                    raise TooLarge("1項目の上限を超えた") from exc
+                if error["Code"] == "TransactionCanceledException":
                     raise Conflict(
                         "条件つきの書き込みが断られた（同時の操作・一意の決まり）"
                     ) from exc
@@ -377,6 +401,7 @@ class DynamoRepository:
             self._write_reads()
         self._pending = []
         self._touched = {}
+        self._checked = {}
         # 次の取引は、次に使ったときの時刻（PostgreSQL の now() と同じ）
         self._now = None
 
@@ -448,7 +473,8 @@ class DynamoRepository:
         return None if found is None else self.user_by_id(int(found["owner_id"]))
 
     def reload_user(self, user: User, *, lock: bool) -> None:
-        """読み直して、入れ物の欄を今の値にする。lock：commit で版を上げ、同時の変更と重ねない"""
+        """読み直して、入れ物の欄を今の値にする。lock：共有のロック（commit で、版が読んだ時の
+        ままかを確かめる。その人の無効化・役割の変更とは重ねるが、同じ人の操作どうしは重ねない）"""
         key = user_key(user.id)
         item = self._get(key)
         if item is None:
@@ -463,10 +489,14 @@ class DynamoRepository:
             index_keys=self._user_index(user.company_id, user.id),
         )
         if lock:
-            self._touched[key] = self._loaded[key].rev
+            self._checked[key] = self._loaded[key].rev
 
     def lock_user_for_update(self, user: User) -> None:
-        self.reload_user(user, lock=True)
+        # 排他のロック（FOR UPDATE）：commit で版を上げる
+        # （同じ人のパスワードの同時の変更を1つずつにする）
+        self.reload_user(user, lock=False)
+        key = user_key(user.id)
+        self._touched[key] = self._loaded[key].rev
 
     def add_user(self, *, company_id: int, email: str, password_hash: str, role: str) -> User:
         user = User(

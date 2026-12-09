@@ -189,6 +189,7 @@ const SERVERLESS_ACTIONS = [
   '"dynamodb:Query"',
   '"dynamodb:PutItem"',
   '"dynamodb:UpdateItem"',
+  '"dynamodb:ConditionCheckItem"', // 取引の中で「版が読んだ時のままか」だけを確かめる（共有のロックの代わり）
   '"ssm:GetParameter"',
   '"logs:CreateLogStream"',
   '"logs:PutLogEvents"',
@@ -319,6 +320,17 @@ export const problems = (files) => {
         );
         const extra = actions.filter((a) => !SERVERLESS_ACTIONS.includes(a));
         if (extra.length > 0) found.push(`${path}: Lambda の役割に、API が使わない操作（${extra.join("・")}）`);
+        // 監査ログの表（L4）を相手にする文は、追加（PutItem）と読み取り（Query）だけ。
+        // 一覧で見るだけでは、本体の表のための操作が監査ログの表に付いても通るので、文ごとに見る
+        const statements = checked.replaceAll(/\$\{([^}]*)\}/g, "$1").match(/\{[^{}]*\}/g) ?? [];
+        for (const s of statements.filter((x) => /aws_dynamodb_table\.audit\b/.test(x))) {
+          const acts = [...s.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
+            m[1].split(",").map((a) => a.trim()).filter(Boolean),
+          );
+          const bad = acts.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a));
+          if (bad.length > 0)
+            found.push(`${path}: 監査ログの表に、追加と読み取りのほかの操作（${bad.join("・")}）`);
+        }
       } else
         for (const m of b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)) {
           if (m[1].trim() !== '"ssm:GetParameter"')
@@ -621,7 +633,7 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
   const goodLambda = `resource "aws_iam_role_policy" "api" {
   policy = jsonencode({
     Statement = [
-      { Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"] },
+      { Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"] },
       { Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] },
       { Action = ["ssm:GetParameter"], Resource = [aws_ssm_parameter.jwt_secret.arn] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["\${aws_cloudwatch_log_group.api.arn}:*"] },
@@ -638,6 +650,15 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "ログの置き場所でない * ": goodLambda.replace('"${aws_cloudwatch_log_group.api.arn}:*"', '"arn:aws:logs:*:*:*"'),
     "ログの置き場所を作る権限": goodLambda.replace('"logs:CreateLogStream"', '"logs:CreateLogGroup"'),
     "Resource が *": goodLambda.replace("[aws_dynamodb_table.audit.arn]", '["*"]'),
+    // 操作は全部の文を合わせた一覧では許されていても、監査ログの表に付けたら止める（L4。レビュー1回目の指摘1）
+    "監査ログの表に書き換え（UpdateItem）": goodLambda.replace(
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] }',
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.audit.arn] }',
+    ),
+    "監査ログの表を本体の表の文に混ぜる": goodLambda.replace(
+      'Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"]',
+      'Resource = [aws_dynamodb_table.main.arn, aws_dynamodb_table.audit.arn]',
+    ),
   };
   it("サーバーレスの見本は通る", () => assert.deepEqual(problems({ [sl]: goodLambda }), []));
   for (const [name, text] of Object.entries(brokenLambda)) {

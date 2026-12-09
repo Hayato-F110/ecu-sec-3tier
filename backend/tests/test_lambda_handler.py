@@ -50,6 +50,7 @@ def handler(dynamo_tables):
         jwt_secret_key=SecretStr(TEST_JWT_SECRET_KEY),
         db_backend="dynamodb",
         dynamodb_endpoint_url=DEFAULT_ENDPOINT,
+        dynamodb_local=True,
         dynamodb_table_main=names.main,
         dynamodb_table_audit=names.audit,
     )
