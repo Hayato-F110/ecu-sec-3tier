@@ -99,11 +99,12 @@ def make_api(session: Session, dynamo: tuple[Any, Any] | None = None) -> Api:
         （tests/dynamo_sync.py）"""
 
         def request(self, *args, **kwargs):
-            dynamo_sync.push(session, client, names)
+            mirror.push()
             response = super().request(*args, **kwargs)
-            dynamo_sync.pull(session, client, names)
-            dynamo_sync.check(session, client, names)
+            mirror.pull_and_check()
             return response
+
+    mirror = dynamo_sync.Mirror(session, client, names)
 
     # 要求ごとに新しい層を作る（読んだ項目の覚えを、要求をまたいで持ち越さない）
     app.dependency_overrides[get_repo] = lambda: DynamoRepository(client, names)
