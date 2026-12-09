@@ -27,25 +27,47 @@ services:
       timeout: 3s
       retries: 10
 
-  api:
-    # API（処理の層）。backend/Dockerfile から作る
+  migrate:
+    # 表の準備（SC3-27）。起動のたびに1回だけ動いて終わる。持ち主（表を作ったユーザー）のパスワードは、
+    # このコンテナだけが持つ（API のコンテナには渡さない）。
+    # 表を最新にし（Alembic）→ API 用の DB ユーザーと権限を付け直し（app.db_roles）→ ダミーデータを入れる。
+    # どれも、済んでいれば同じ結果になる。これで docker compose up -d だけで使える状態になる（完了条件1）
     build: ./backend
-    restart: unless-stopped
-    # 起動のたびに、テーブルを最新にし（Alembic）、ダミーデータを入れてから API を動かす。
-    # どちらも、済んでいれば何もしない。これで docker compose up -d だけで使える状態になる（完了条件1）
+    # 終わったら起こし直さない（「no」は引用符で囲む。囲まないと YAML の false になる）
+    restart: "no"
     command: >-
-      sh -c "alembic upgrade head && python -m app.seed &&
-      uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"
+      sh -c "alembic upgrade head && python -m app.db_roles && python -m app.seed"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?.env に POSTGRES_DB を書く}
       POSTGRES_USER: ${POSTGRES_USER:?.env に POSTGRES_USER を書く}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を書く}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:?.env に POSTGRES_APP_USER を書く}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?.env に POSTGRES_APP_PASSWORD を書く}
+      # コンテナどうしは、サービスの名前（db）で相手を探す
+      POSTGRES_HOST: db
+      # ダミーデータの利用者のパスワード（全員共通）。空なら全員ログインできない（「!」）
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
+    depends_on:
+      # DB が接続を受け付けられるようになってから動く
+      db:
+        condition: service_healthy
+
+  api:
+    # API（処理の層）。backend/Dockerfile から作る
+    build: ./backend
+    restart: unless-stopped
+    # 表の準備は migrate が行う。API は動かすだけ
+    command: uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?.env に POSTGRES_DB を書く}
+      # API 用の DB ユーザー（表を持たず、監査ログは追加と読み取りだけ。SC3-27）。
+      # 持ち主のユーザーとパスワード（POSTGRES_USER・POSTGRES_PASSWORD）は渡さない
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:?.env に POSTGRES_APP_USER を書く}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?.env に POSTGRES_APP_PASSWORD を書く}
       # コンテナどうしは、サービスの名前（db）で相手を探す
       POSTGRES_HOST: db
       # トークン（JWT）の署名の鍵。既定の値は置かない（なければ起動しない）
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?.env に JWT_SECRET_KEY を書く}
-      # ダミーデータの利用者のパスワード（全員共通）。空なら全員ログインできない（「!」）
-      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
       # 中継のヘッダー（X-Forwarded-For）を信じる相手は、nginx（web の固定のアドレス）だけ（SC3-26）。
       # uvicorn はこのアドレスから来た要求でだけ、ヘッダーを右から読んで本当の接続元を監査ログに残す。
       # ほかから来た要求（8000番を直接呼ぶなど）のヘッダーは使わない。"*"（すべて信じる）にしない。
@@ -57,9 +79,9 @@ services:
       # 手元の PC からだけ接続できるように 127.0.0.1 に限る
       - "127.0.0.1:8000:8000"
     depends_on:
-      # DB が接続を受け付けられるようになってから起動する
-      db:
-        condition: service_healthy
+      # 表の準備（migrate）が成功して終わってから起動する。失敗したら API は起動しない
+      migrate:
+        condition: service_completed_successfully
 
   dynamodb:
     # DynamoDB Local（SC3-22 の L2。API のテストを DynamoDB 用でも流すため）。

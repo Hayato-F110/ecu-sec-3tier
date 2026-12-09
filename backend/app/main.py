@@ -41,7 +41,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 場所を書いたときだけ手元の DynamoDB Local（見本の鍵）。AWS では Lambda の役割の鍵
         app.state.dynamo = (make_client(endpoint_url=endpoint, local=endpoint is not None), names)
     else:
-        app.state.session_factory = make_session_factory(make_engine(settings.database_url()))
+        # API 用の DB ユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ。SC3-27）
+        app.state.session_factory = make_session_factory(make_engine(settings.app_database_url()))
     app.include_router(auth.router)
     app.include_router(ecus.router)
     app.include_router(comments.router)

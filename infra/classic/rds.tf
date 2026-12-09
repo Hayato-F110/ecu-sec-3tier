@@ -21,7 +21,7 @@ resource "aws_db_instance" "main" {
   storage_encrypted = true  # 保存するデータを暗号化（AWS が管理する鍵。追加の費用なし）
 
   db_name  = "ecu_sec"
-  username = "ecu_sec_admin" # 管理者（移行に使う）。API 用のユーザーは Day 13 に分ける（SC3-27）
+  username = "ecu_sec_admin" # 持ち主（表の作成・移行・ダミーデータ）。API 用は ecu_sec_api（ec2.tf の local.app_db_user。SC3-27）
 
   # 書き込みだけのパスワード。password_wo_version が変わったときだけ送られる
   password_wo         = ephemeral.random_password.db.result
@@ -57,6 +57,25 @@ resource "aws_ssm_parameter" "db_password" {
   lifecycle {
     replace_triggered_by = [aws_db_instance.main.id]
   }
+}
+
+# ---- API 用の DB ユーザーのパスワード（SC3-27 の A1） ----
+# 持ち主のパスワードと同じ形：その場だけの値で作り、書き込みだけの値で SSM に置く（記録に残らない）。
+# RDS には渡さない（ユーザーは EC2 の起動の手順で app.db_roles が作る）ので、RDS の作り直しには合わせない。
+# RDS を作り直すと EC2 も作り直され、起動の手順がこの値でユーザーを作り直す
+ephemeral "random_password" "app_db" {
+  length           = 32
+  special          = true
+  override_special = "-_.~" # URL に入れても意味が変わらない記号だけ（持ち主と同じ）
+}
+
+resource "aws_ssm_parameter" "app_db_password" {
+  name             = "/ecu-sec/classic/db/app-password"
+  description      = "Password for the API database user (write-only from Terraform)"
+  type             = "SecureString"
+  tier             = "Standard" # 標準（無料）
+  value_wo         = ephemeral.random_password.app_db.result
+  value_wo_version = var.app_db_password_version
 }
 
 # ---- JWT の鍵（SC3-19） ----

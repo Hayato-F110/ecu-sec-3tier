@@ -14,7 +14,7 @@ from app.main import create_app
 from tests.conftest import TEST_JWT_SECRET_KEY
 from tests.dynamo_helpers import DEFAULT_ENDPOINT
 
-POSTGRES_ENV = ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
+POSTGRES_ENV = ("POSTGRES_DB", "POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD")
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def settings(**values) -> Settings:
     return Settings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
 
 
-PG = {"postgres_db": "x", "postgres_user": "x", "postgres_password": SecretStr("x")}
+PG = {"postgres_db": "x", "postgres_app_user": "x", "postgres_app_password": SecretStr("x")}
 
 
 def test_postgres_is_the_default() -> None:
