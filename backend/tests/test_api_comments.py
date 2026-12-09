@@ -226,6 +226,7 @@ def test_too_big_numbers_are_422(api: Api, field: str) -> None:
 
 
 @pytest.mark.parametrize("step", ["flush", "commit"])
+@pytest.mark.postgres_only(reason="PostgreSQL の session の flush・commit を差し替える")
 def test_db_constraint_error_is_409_and_changes_nothing(
     api: Api, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
@@ -511,6 +512,7 @@ def test_unread_counts_only_latest_approved_version(api: Api) -> None:
     assert mark_read(api, ecu, A_EDITOR).json() == {"unread_count": 0}
 
 
+@pytest.mark.postgres_only(reason="PostgreSQL に送った SQL 文の数と大きさを数える")
 def test_mark_read_is_one_statement_for_many_comments(api: Api) -> None:
     """件数に比例して大きくなる文を作らない（1文の値の上限に当たって 500 にならない）"""
     from sqlalchemy import event

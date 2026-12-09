@@ -125,14 +125,15 @@ def create_user(body: UserCreateIn, admin: AdminUser, repo: Repo, request: Reque
             password_hash=security.hash_password(body.password),
             role=body.role,
         )
+        log(repo, request, admin, "user_created", f"user:{user.id}")
+        # DynamoDB では、メールアドレスの重複は確定のとき（一意の印の条件）に分かる（SC3-22）
+        repo.commit()
     except CONFLICT_ERRORS as exc:
         # メールアドレスの重複（大文字・小文字を区別しない索引）。自社でも他社でも同じ応答
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="このメールアドレスは使われています"
         ) from exc
-    log(repo, request, admin, "user_created", f"user:{user.id}")
-    repo.commit()
     return out_of(user, company, admin)
 
 

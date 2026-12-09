@@ -14,6 +14,7 @@ from app.cache_control import NoStoreMiddleware
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.dynamo_tables import TableNames, make_client
+from app.repository import Conflict
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -52,9 +53,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit.router)
     app.include_router(health.router)
     app.add_exception_handler(RequestValidationError, validation_error)
+    # 確定のときに書き込みが断られた（同時の操作など）ら、
+    # 個別に扱っていない API でも 409（SC3-22）。
+    # 出典：https://fastapi.tiangolo.com/tutorial/handling-errors/#install-custom-exception-handlers
+    app.add_exception_handler(Conflict, conflict_error)
     # API の応答を中継・ブラウザに保存させない（SC3-33）
     app.add_middleware(NoStoreMiddleware)
     return app
+
+
+async def conflict_error(_request: Request, _exc: Exception) -> JSONResponse:
+    """書き込みが断られた（409）。中の事情（例外の文・表の名前）は返さない。
+    何も確定していない（PostgreSQL は確定せずに接続を閉じ、
+    DynamoDB はまとめた書き込みが全部断られる）"""
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "ほかの操作と重なりました。読み直してから、やり直してください"},
+    )
 
 
 async def validation_error(_request: Request, exc: Exception) -> JSONResponse:

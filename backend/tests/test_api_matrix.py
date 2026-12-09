@@ -365,6 +365,7 @@ def odd_user(s: Session, company_email: str, role: str) -> User:
         ("a-editor@example.com", "sys_admin"),  # サプライヤの会社のシステム管理者
     ],
 )
+@pytest.mark.postgres_only(reason="PostgreSQL に送った SQL 文に、ECU・版の表がないことを見る")
 def test_supplier_request_does_not_read_ecus_or_assessments(
     api: Api, company_email: str, role: str
 ) -> None:

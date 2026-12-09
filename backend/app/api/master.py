@@ -63,16 +63,18 @@ def clean(value: str, label: str, limit: int, *, lines: bool = False) -> str:
 def save[Row: (Company, Ecu, MeasureItem)](
     repo: Repository, request: Request, admin: User, add: Callable[[Repository], Row], kind: str
 ) -> Row:
-    """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない"""
+    """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない。
+    PostgreSQL は登録したとき（flush）、DynamoDB は確定のとき（一意の印の条件つきの書き込み）に
+    重複が分かるので、確定も同じ try の中で行う（SC3-22）"""
     try:
         row = add(repo)
+        log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
+        repo.commit()
     except CONFLICT_ERRORS as exc:
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="同じものがすでに登録されています"
         ) from exc
-    log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
-    repo.commit()
     return row
 
 

@@ -209,6 +209,9 @@ class DynamoRepository:
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
+        # この取引の時刻（最初に使ったときに決める）。PostgreSQL の now() が取引の始まりの時刻で、
+        # 1回の操作の中の確認の日時・コメント・監査ログが同じ時刻になるのに合わせる
+        self._now: datetime | None = None
 
     # ---- 低い層の道具 ----
 
@@ -374,6 +377,8 @@ class DynamoRepository:
             self._write_reads()
         self._pending = []
         self._touched = {}
+        # 次の取引は、次に使ったときの時刻（PostgreSQL の now() と同じ）
+        self._now = None
 
     def rollback(self) -> None:
         self._reset()
@@ -502,7 +507,7 @@ class DynamoRepository:
             action=action,
             target=target,
             ip=ip,
-            created_at=datetime.now(UTC),
+            created_at=self.db_now(),
         )
         self._append_audit(log)
 
@@ -729,7 +734,7 @@ class DynamoRepository:
             ecu_id=ecu_id,
             version=version,
             status="draft",
-            created_at=datetime.now(UTC),
+            created_at=self.db_now(),
         )
         key = (ecu_pk(company_id, ecu_id), version_sk(version))
         # 同じ番号の版が同時に作られたら、あとの方は「まだないときだけ書く」で断られる
@@ -783,8 +788,11 @@ class DynamoRepository:
         self._extra(assessment_id)["editors"].add(user_id)
 
     def db_now(self) -> datetime:
-        # DynamoDB には DB の時計がないので、アプリの時計（UTC）。コメント・監査ログも同じ時計
-        return datetime.now(UTC)
+        # DynamoDB には DB の時計がないので、アプリの時計（UTC）。コメント・監査ログも同じ時計。
+        # 取引の中では同じ時刻（PostgreSQL の now() と同じ。確定・取り消しで次の取引になる）
+        if self._now is None:
+            self._now = datetime.now(UTC)
+        return self._now
 
     # ---- コメントと既読 ----
 
@@ -872,13 +880,13 @@ class DynamoRepository:
             author_id=author_id,
             kind=kind,
             body=body,
-            created_at=created_at or datetime.now(UTC),
+            created_at=created_at or self.db_now(),
         )
         self._put_new((pk, comment_sk(version, comment.id)), comment, {})
         return comment
 
     def mark_read(self, *, user_id: int, assessment_id: int, up_to_id: int) -> None:
-        now = datetime.now(UTC).isoformat()
+        now = self.db_now().isoformat()
         for c in self._comments(assessment_id):
             if c.id <= up_to_id and c.author_id != user_id:
                 self._reads.append(

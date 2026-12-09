@@ -75,6 +75,38 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+# 同時の操作のテスト（tests/test_api_users.py の concurrent_engine を使うもの）は、
+# PostgreSQL の行の鍵
+# （SELECT … FOR UPDATE）と待ちの数（pg_stat_activity）で順番を作るので、DynamoDB では流せない
+CONCURRENT_REASON = "同時の操作を PostgreSQL の行の鍵で作るテスト（DynamoDB は条件つきの書き込み）"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "postgres_only(reason): PostgreSQL の中（接続・SQL 文・DB の時計）を直接見るテスト。"
+        "--db-backend dynamodb では飛ばす。理由は必須",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """DynamoDB で流すときだけ、PostgreSQL だけのテストを飛ばす（理由を結果に出す）。
+    飛ばしたテストの一覧と理由は docs/test-plans/SC3-22.md に書く"""
+    for item in items:
+        marker = item.get_closest_marker("postgres_only")
+        if marker is not None and not marker.kwargs.get("reason"):
+            # 理由のない「飛ばし」で、確かめが黙って減らないようにする
+            raise pytest.UsageError(f"postgres_only に reason がない：{item.nodeid}")
+    if config.getoption("--db-backend") != "dynamodb":
+        return
+    for item in items:
+        marker = item.get_closest_marker("postgres_only")
+        if marker is not None:
+            item.add_marker(pytest.mark.skip(reason=f"PostgreSQL だけ：{marker.kwargs['reason']}"))
+        elif "concurrent_engine" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.skip(reason=f"PostgreSQL だけ：{CONCURRENT_REASON}"))
+
+
 @pytest.fixture(scope="session")
 def test_url() -> URL:
     return recreate_test_database(TEST_DB)
