@@ -61,7 +61,8 @@ def _columns(model: type) -> dict[str, type]:
 
 def _to_attr(value: Any) -> Any:
     if isinstance(value, datetime):
-        return value.isoformat()
+        # UTC にそろえる（同じ時刻が、時差の書き方の違いで別の文字にならないように）
+        return value.astimezone(UTC).isoformat()
     if isinstance(value, date):
         return value.isoformat()
     return value

@@ -61,11 +61,17 @@ def _item(key: tuple[str, str], row: object, index: dict[str, str] | None = None
     return {"PK": key[0], "SK": key[1], "rev": 1, **(index or {}), **to_fields(row), **more}
 
 
-def copy_to_dynamo(session: Session, client, names: TableNames) -> dict[str, int]:
-    """PostgreSQL の全部の表を写す。種類ごとの件数を返す"""
+def copy_to_dynamo(session: Session, client, names: TableNames) -> None:
+    """PostgreSQL の全部の表を写す"""
+    main, audit = build_items(session)
+    _write(client, names.main, main)
+    _write(client, names.audit, audit)
+
+
+def build_items(session: Session) -> tuple[list[dict], list[dict]]:
+    """PostgreSQL の中身から、DynamoDB の項目（本体の表, 監査ログの表）を作る"""
     main: list[dict] = []
     audit: list[dict] = []
-    counts: dict[str, int] = {}
 
     companies = list(session.scalars(select(Company)))
     for c in companies:
@@ -138,11 +144,7 @@ def copy_to_dynamo(session: Session, client, names: TableNames) -> dict[str, int
     ):
         last = session.scalar(select(func.max(model.id))) or 0
         main.append({"PK": f"COUNTER#{kind}", "SK": "COUNTER", "last_id": last})
-        counts[kind] = session.scalar(select(func.count()).select_from(model)) or 0
-
-    _write(client, names.main, main)
-    _write(client, names.audit, audit)
-    return counts
+    return main, audit
 
 
 def _uniq(kind: str, value: str, owner_id: int) -> dict[str, Any]:

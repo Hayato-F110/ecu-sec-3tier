@@ -89,15 +89,26 @@ def make_api(session: Session, dynamo: tuple[Any, Any] | None = None) -> Api:
     if dynamo is None:
         return Api(TestClient(app), session, repo=lambda: SqlRepository(session))
 
-    from app.dynamo_copy import copy_to_dynamo
     from app.dynamo_repository import DynamoRepository
+    from tests import dynamo_sync
 
     client, names = dynamo
-    copy_to_dynamo(session, client, names)
+
+    class SyncedClient(TestClient):
+        """API を1回呼ぶごとに、PostgreSQL と DynamoDB を写し合い、形を確かめる
+        （tests/dynamo_sync.py）"""
+
+        def request(self, *args, **kwargs):
+            dynamo_sync.push(session, client, names)
+            response = super().request(*args, **kwargs)
+            dynamo_sync.pull(session, client, names)
+            dynamo_sync.check(session, client, names)
+            return response
+
     # 要求ごとに新しい層を作る（読んだ項目の覚えを、要求をまたいで持ち越さない）
     app.dependency_overrides[get_repo] = lambda: DynamoRepository(client, names)
     return Api(
-        TestClient(app),
+        SyncedClient(app),
         session,
         repo=lambda: DynamoRepository(client, names),
         backend="dynamodb",
