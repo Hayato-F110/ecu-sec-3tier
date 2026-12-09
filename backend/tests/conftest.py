@@ -15,7 +15,7 @@ from sqlalchemy import URL, Connection, Engine, create_engine, text
 from app.config import get_db_settings
 
 # API のテストの準備（db_session・api）
-pytest_plugins = ["tests.api_helpers"]
+pytest_plugins = ["tests.api_helpers", "tests.dynamo_helpers"]
 
 TEST_DB = "ecu_sec_test"
 
