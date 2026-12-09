@@ -97,8 +97,8 @@ jobs:
             echo "::add-mask::$value"
             echo "$name=$value" >> "$GITHUB_ENV"
           done
-      - name: DB を起動する（手元と同じ docker-compose.yml の db だけ）
-        run: docker compose up -d --wait db
+      - name: DB と DynamoDB Local を起動する（手元と同じ docker-compose.yml の db・dynamodb だけ）
+        run: docker compose --profile dynamodb up -d --wait db dynamodb
       - name: 部品を入れる（uv.lock のとおり）
         working-directory: backend
         run: uv sync --locked
@@ -134,7 +134,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1388
+          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1413
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -197,7 +197,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  infra: # Terraform（infra/classic）の検査。AWS にはつながず、鍵も使わない（SC3-71）
+  infra: # Terraform（infra/classic・infra/serverless）の検査。AWS にはつながず、鍵も使わない（SC3-71・SC3-22）
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -224,18 +224,28 @@ jobs:
             echo "- infra $tree、$tf、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
-        run: terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+        run: |
+          terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly
       - name: 書き方と設定の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: |
           terraform -chdir=infra/classic fmt -check -recursive
           terraform -chdir=infra/classic validate
+          terraform -chdir=infra/serverless fmt -check -recursive
+          terraform -chdir=infra/serverless validate
       - name: Terraform のテスト（偽のプロバイダ。AWS につながない）
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
           terraform -chdir=infra/classic test -no-color
           -junit-xml="$GITHUB_WORKSPACE/test-results/terraform.xml"
           > test-results/terraform.txt 2>&1
+      - name: Terraform のテスト（サーバーレス。偽のプロバイダ）
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          terraform -chdir=infra/serverless test -no-color
+          -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-serverless.xml"
+          > test-results/terraform-serverless.txt 2>&1
       - name: 書いてはいけない書き方の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
@@ -245,7 +255,9 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=35 --min-tests infra.xml=119
+        run: >-
+          python3 tools/ci/report.py test-results --min-tests terraform.xml=35
+          --min-tests terraform-serverless.xml=5 --min-tests infra.xml=128
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'

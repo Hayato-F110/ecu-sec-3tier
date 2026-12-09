@@ -101,8 +101,8 @@
           "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
         },
         {
-          "name": "DB を起動する（手元と同じ docker-compose.yml の db だけ）",
-          "run": "docker compose up -d --wait db"
+          "name": "DB と DynamoDB Local を起動する（手元と同じ docker-compose.yml の db・dynamodb だけ）",
+          "run": "docker compose --profile dynamodb up -d --wait db dynamodb"
         },
         {
           "name": "部品を入れる（uv.lock のとおり）",
@@ -141,7 +141,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1388 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1413 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -241,17 +241,22 @@
         },
         {
           "name": "部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）",
-          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly"
+          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly\nterraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly\n"
         },
         {
           "name": "書き方と設定の検査",
           "if": "${{ !cancelled() }}",
-          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\n"
+          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\nterraform -chdir=infra/serverless fmt -check -recursive\nterraform -chdir=infra/serverless validate\n"
         },
         {
           "name": "Terraform のテスト（偽のプロバイダ。AWS につながない）",
           "if": "${{ !cancelled() }}",
           "run": "terraform -chdir=infra/classic test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform.xml\" > test-results/terraform.txt 2>&1"
+        },
+        {
+          "name": "Terraform のテスト（サーバーレス。偽のプロバイダ）",
+          "if": "${{ !cancelled() }}",
+          "run": "terraform -chdir=infra/serverless test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-serverless.xml\" > test-results/terraform-serverless.txt 2>&1"
         },
         {
           "name": "書いてはいけない書き方の検査",
@@ -262,7 +267,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=35 --min-tests infra.xml=119"
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=35 --min-tests terraform-serverless.xml=5 --min-tests infra.xml=128"
         },
         {
           "uses": "actions/upload-artifact",
