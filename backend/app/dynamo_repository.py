@@ -17,6 +17,7 @@ User・Ecu など）を返す。API は入れ物の欄を書き換えて commit 
 まとめて不揮発メモリーに書く」形。途中で他から書かれていたら、全部書かずにやり直してもらう。
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -26,8 +27,18 @@ from botocore.exceptions import ClientError
 from sqlalchemy import inspect
 
 from app.dynamo_tables import TableNames
-from app.models import AuditLog, Company, User
-from app.repository import Conflict
+from app.models import (
+    OPEN_STATUSES,
+    Assessment,
+    AssessmentEntry,
+    AuditLog,
+    Comment,
+    Company,
+    Ecu,
+    MeasureItem,
+    User,
+)
+from app.repository import Conflict, EntryValues
 
 _ser = TypeSerializer()
 _de = TypeDeserializer()
@@ -108,12 +119,69 @@ def uniq_key(kind: str, value: str) -> tuple[str, str]:
     return f"UNIQ#{kind}#{value.lower()}", "UNIQ"
 
 
+def ecu_key(company_id: int, ecu_id: int) -> tuple[str, str]:
+    return ecu_pk(company_id, ecu_id), "META"
+
+
+def ecu_pk(company_id: int, ecu_id: int) -> str:
+    return f"CO#{company_id}#ECU#{ecu_id}"
+
+
+def version_sk(version: int) -> str:
+    return f"V#{pad(version)}"
+
+
+def comment_sk(version: int, comment_id: int) -> str:
+    return f"{version_sk(version)}#C#{pad(comment_id)}"
+
+
 @dataclass
 class _Loaded:
     row: object
     fields: dict[str, Any]  # 読んだ時（または最後に書いた時）の欄
     rev: int
     index_keys: dict[str, str]
+    # 入れ物の欄のほかに、項目に入れて持つもの（版の入力・保存した人。K4）
+    extra: dict[str, Any] | None = None
+    extra_saved: dict[str, Any] | None = None
+
+
+# まだ書いていない新しい項目の印（版の番号の代わり）
+NEW = -1
+
+
+def _copy_extra(extra: dict[str, Any] | None) -> dict[str, Any] | None:
+    if extra is None:
+        return None
+    return {
+        "entries": {k: dict(v) for k, v in extra["entries"].items()},
+        "editors": set(extra["editors"]),
+    }
+
+
+def _extra_attrs(extra: dict[str, Any]) -> dict[str, Any]:
+    """版の入力（対策項目の番号ごと）と保存した人を、項目の欄にする"""
+    if not extra:
+        return {}
+    entries = []
+    for item_id, e in sorted(extra["entries"].items()):
+        entry = {"item_id": item_id, "status": e["status"], "evidence": e["evidence"]}
+        if e.get("planned_date") is not None:
+            entry["planned_date"] = e["planned_date"].isoformat()
+        entries.append(entry)
+    return {"entries": entries, "editors": sorted(extra["editors"])}
+
+
+def _extra_from(item: dict[str, Any]) -> dict[str, Any]:
+    entries = {}
+    for e in item.get("entries", []):
+        planned = e.get("planned_date")
+        entries[int(e["item_id"])] = {
+            "status": e["status"],
+            "evidence": e["evidence"],
+            "planned_date": None if planned is None else date.fromisoformat(planned),
+        }
+    return {"entries": entries, "editors": {int(u) for u in item.get("editors", [])}}
 
 
 class DynamoRepository:
@@ -131,6 +199,11 @@ class DynamoRepository:
         self._pending: list[dict] = []
         # commit で版を1つ上げる「ロック」の印：(PK, SK) → 読んだ時の版
         self._touched: dict[tuple[str, str], int] = {}
+        # commit のあとに書く既読（何度書いても同じ。取引の件数の上限に入れない）
+        self._reads: list[dict] = []
+        # 番号 → キー（版・ECU。読んだものだけ）
+        self._version_keys: dict[int, tuple[str, str]] = {}
+        self._ecu_companies: dict[int, int] = {}
 
     # ---- 低い層の道具 ----
 
@@ -175,37 +248,51 @@ class DynamoRepository:
         )
         return int(_de.deserialize(res["Attributes"]["last_id"]))
 
-    def _remember(self, model: type, item: dict, index_keys: dict[str, str]) -> Any:
+    def _remember(
+        self, model: type, item: dict, index_keys: dict[str, str], *, with_extra: bool = False
+    ) -> Any:
         """読んだ項目を入れ物にし、読んだ時の中身を覚える（同じ項目は同じ入れ物を返す）"""
         key = (item["PK"], item["SK"])
         if key in self._loaded:
             return self._loaded[key].row
         row = from_item(model, item)
+        extra = _extra_from(item) if with_extra else None
         self._loaded[key] = _Loaded(
-            row=row, fields=to_fields(row), rev=int(item.get("rev", 0)), index_keys=index_keys
+            row=row,
+            fields=to_fields(row),
+            rev=int(item.get("rev", 0)),
+            index_keys=index_keys,
+            extra=extra,
+            extra_saved=_copy_extra(extra),
         )
         return row
 
     def _put_new(
-        self, key: tuple[str, str], row: object, index_keys: dict[str, str], *, table=None
+        self,
+        key: tuple[str, str],
+        row: object,
+        index_keys: dict[str, str],
+        *,
+        extra: dict[str, Any] | None = None,
     ) -> None:
-        """新しい項目を commit で書く（同じキーがすでにあれば Conflict）"""
-        item = {"PK": key[0], "SK": key[1], "rev": 1, **index_keys, **to_fields(row)}
+        """新しい項目を commit で書く（同じキーがすでにあれば Conflict）。
+        中身は commit の時点のものを書く（作ったあとに同じ要求の中で足した入力も入る）"""
+        self._loaded[key] = _Loaded(
+            row=row, fields={}, rev=NEW, index_keys=index_keys, extra=extra, extra_saved=None
+        )
+
+    def _append_audit(self, log: AuditLog) -> None:
+        """監査ログは別の表に、追加だけ（書き換えない。L4）"""
+        item = {"PK": "AUDIT", "SK": pad(log.id), **to_fields(log)}
         self._pending.append(
             {
                 "Put": {
-                    "TableName": table or self.names.main,
+                    "TableName": self.names.audit,
                     "Item": serialize(item),
                     "ConditionExpression": "attribute_not_exists(PK)",
                 }
             }
         )
-        if table is None or table == self.names.main:
-            self._loaded[key] = _Loaded(
-                row=row, fields=to_fields(row), rev=0, index_keys=index_keys
-            )
-            # 新しい項目は上の Put で書くので、変更の書き込みの対象にしない
-            self._loaded[key].rev = -1
 
     def _reserve(self, kind: str, value: str, owner_id: int) -> None:
         """一意の予約（まだないときだけ書く。K5）"""
@@ -220,26 +307,31 @@ class DynamoRepository:
             }
         )
 
-    def _changes(self) -> list[dict]:
-        """読んだ項目のうち、変わったものの書き込み（読んだ時の版のままなら書く）"""
+    def _changes(self) -> list[tuple[tuple[str, str], dict]]:
+        """新しい項目と、読んだ項目のうち変わったもの・「ロック」したものの書き込み。
+        新しい項目はまだないときだけ、読んだ項目は読んだ時の版のままのときだけ書く"""
         ops = []
         for key, loaded in self._loaded.items():
-            if loaded.rev < 0:
-                continue
             now = to_fields(loaded.row)
-            if now == loaded.fields and key not in self._touched:
+            extra = loaded.extra or {}
+            changed = now != loaded.fields or extra != (loaded.extra_saved or {})
+            if loaded.rev != NEW and not changed and key not in self._touched:
                 continue
-            item = {"PK": key[0], "SK": key[1], "rev": loaded.rev + 1, **loaded.index_keys, **now}
-            ops.append(
-                {
-                    "Put": {
-                        "TableName": self.names.main,
-                        "Item": serialize(item),
-                        "ConditionExpression": "rev = :rev",
-                        "ExpressionAttributeValues": serialize({":rev": loaded.rev}),
-                    }
-                }
-            )
+            item = {
+                "PK": key[0],
+                "SK": key[1],
+                "rev": 1 if loaded.rev == NEW else loaded.rev + 1,
+                **loaded.index_keys,
+                **now,
+                **_extra_attrs(extra),
+            }
+            put: dict[str, Any] = {"TableName": self.names.main, "Item": serialize(item)}
+            if loaded.rev == NEW:
+                put["ConditionExpression"] = "attribute_not_exists(PK)"
+            else:
+                put["ConditionExpression"] = "rev = :rev"
+                put["ExpressionAttributeValues"] = serialize({":rev": loaded.rev})
+            ops.append((key, {"Put": put}))
         return ops
 
     def _touch(self, key: tuple[str, str], model: type, index_keys_of) -> object | None:
@@ -254,7 +346,8 @@ class DynamoRepository:
     # ---- 確定と取り消し ----
 
     def commit(self) -> None:
-        ops = self._changes() + self._pending
+        changes = self._changes()
+        ops = [op for _, op in changes] + self._pending
         if len(ops) > MAX_TRANSACTION_ITEMS:
             raise RuntimeError(f"1回の取引に入れられる件数を超えた（{len(ops)} 件）")
         if ops:
@@ -266,10 +359,14 @@ class DynamoRepository:
                         "条件つきの書き込みが断られた（同時の操作・一意の決まり）"
                     ) from exc
                 raise
-        # 書いた中身を「読んだ時の中身」にする（同じ要求の中で続けて書くとき）
-        for loaded in self._loaded.values():
+        # 書いた項目だけ、書いた中身と版を「読んだ時」にする（同じ要求の中で続けて書くとき）
+        for key, _ in changes:
+            loaded = self._loaded[key]
             loaded.fields = to_fields(loaded.row)
-            loaded.rev = loaded.rev + 1 if loaded.rev >= 0 else 1
+            loaded.extra_saved = _copy_extra(loaded.extra)
+            loaded.rev = 1 if loaded.rev == NEW else loaded.rev + 1
+        if self._reads:
+            self._write_reads()
         self._pending = []
         self._touched = {}
 
@@ -402,7 +499,7 @@ class DynamoRepository:
             ip=ip,
             created_at=datetime.now(UTC),
         )
-        self._put_new(("AUDIT", pad(log.id)), log, {}, table=self.names.audit)
+        self._append_audit(log)
 
     def audit_logs_before(
         self, *, before_id: int | None, limit: int
@@ -425,4 +522,395 @@ class DynamoRepository:
             user = None if log.user_id is None else self.user_by_id(log.user_id)
             company = None if user is None else self.find_company(user.company_id)
             out.append((log, user, company))
+        return out
+
+    # ---- 対策項目（全社共通のマスタ。会社のデータではない） ----
+
+    def all_measure_items(self) -> list[MeasureItem]:
+        items = self._query(
+            KeyConditionExpression="PK = :pk",
+            ExpressionAttributeValues=serialize({":pk": "ITEMS"}),
+        )
+        rows = [self._remember(MeasureItem, i, {}) for i in items]
+        return sorted(rows, key=lambda m: (m.sort_order, m.id))
+
+    def measure_item_ids(self) -> set[int]:
+        return {m.id for m in self.all_measure_items()}
+
+    def measure_item_exists(self, item_id: int) -> bool:
+        return item_id in self.measure_item_ids()
+
+    def add_measure_item(
+        self, *, code: str, title: str, description: str, sort_order: int
+    ) -> MeasureItem:
+        item = MeasureItem(
+            id=self._next_id("measure_item"),
+            code=code,
+            title=title,
+            description=description,
+            sort_order=sort_order,
+        )
+        # 並びのキーは番号で一意にする（並び順はアプリで並べ直す。負の並び順もあるため）
+        self._put_new(("ITEMS", pad(item.id)), item, {})
+        self._reserve("ITEMCODE", code, item.id)
+        return item
+
+    # ---- ECU（PK に会社の番号を入れる。K2） ----
+
+    @staticmethod
+    def _ecu_index(ecu: Ecu) -> dict[str, str]:
+        return {
+            "GSI1PK": "ECUS",
+            "GSI1SK": f"{pad(ecu.supplier_id)}#{ecu.part_no}#{pad(ecu.id)}",
+            "GSI2PK": f"CO#{ecu.supplier_id}#ECUS",
+            "GSI2SK": f"{ecu.part_no.lower()}#{pad(ecu.id)}",
+        }
+
+    def _ecu_from(self, item: dict) -> Ecu:
+        ecu = from_item(Ecu, item)
+        self._ecu_companies[ecu.id] = ecu.supplier_id
+        return self._remember(Ecu, item, self._ecu_index(ecu))
+
+    def _ecu_company(self, ecu_id: int) -> int | None:
+        """ECU の番号から会社の番号を引く（メーカーの API と、番号だけで呼ぶ内部の道具が使う）"""
+        if ecu_id not in self._ecu_companies:
+            ref = self._get((f"ECUREF#{ecu_id}", "META"))
+            if ref is None:
+                return None
+            self._ecu_companies[ecu_id] = int(ref["company_id"])
+        return self._ecu_companies[ecu_id]
+
+    def ecu_in_scope(self, ecu_id: int, *, company_id: int | None) -> Ecu | None:
+        if company_id is None:
+            company_id = self._ecu_company(ecu_id)
+            if company_id is None:
+                return None
+        # 会社の番号からキーを組み立てるので、他社の ECU には届かない（キーが存在しない＝404）
+        item = self._get(ecu_key(company_id, ecu_id))
+        return None if item is None else self._ecu_from(item)
+
+    def _all_ecus(self) -> list[Ecu]:
+        return [self._ecu_from(i) for i in self._query_index("GSI1", "ECUS")]
+
+    def ecus_of_company(self, company_id: int) -> list[Ecu]:
+        rows = [self._ecu_from(i) for i in self._query_index("GSI2", f"CO#{company_id}#ECUS")]
+        return sorted(rows, key=lambda e: (e.part_no, e.id))
+
+    def all_ecus_with_supplier(self) -> list[tuple[Ecu, Company]]:
+        rows = [(e, self.company(e.supplier_id)) for e in self._all_ecus()]
+        return sorted(rows, key=lambda r: (r[1].id, r[0].part_no, r[0].id))
+
+    def ecus_with_supplier_by_name(self) -> list[tuple[Ecu, Company]]:
+        rows = [(e, self.company(e.supplier_id)) for e in self._all_ecus()]
+        return sorted(rows, key=lambda r: (r[1].name, r[0].part_no, r[0].id))
+
+    def add_ecu(self, *, supplier_id: int, name: str, part_no: str, vehicle_model: str) -> Ecu:
+        ecu = Ecu(
+            id=self._next_id("ecu"),
+            supplier_id=supplier_id,
+            name=name,
+            part_no=part_no,
+            vehicle_model=vehicle_model,
+        )
+        self._put_new(ecu_key(supplier_id, ecu.id), ecu, self._ecu_index(ecu))
+        self._ecu_companies[ecu.id] = supplier_id
+        self._pending.append(
+            {
+                "Put": {
+                    "TableName": self.names.main,
+                    "Item": serialize(
+                        {"PK": f"ECUREF#{ecu.id}", "SK": "META", "company_id": supplier_id}
+                    ),
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        )
+        self._reserve("PART", f"{supplier_id}#{part_no}", ecu.id)
+        return ecu
+
+    def lock_ecu(self, ecu_id: int) -> None:
+        company_id = self._ecu_company(ecu_id)
+        if company_id is None:
+            return
+        self._touch(ecu_key(company_id, ecu_id), Ecu, lambda i: self._ecu_index(from_item(Ecu, i)))
+
+    # ---- 版（ECU の区切りの中。入力と保存した人は版の項目の中。K4） ----
+
+    def _versions(self, ecu_id: int) -> list[Assessment]:
+        company_id = self._ecu_company(ecu_id)
+        if company_id is None:
+            return []
+        items = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :v)",
+            ExpressionAttributeValues=serialize({":pk": ecu_pk(company_id, ecu_id), ":v": "V#"}),
+            ConsistentRead=True,
+        )
+        rows = []
+        for item in items:
+            if "#C#" in item["SK"]:
+                continue  # コメント
+            row = self._remember(Assessment, item, {}, with_extra=True)
+            self._version_keys[row.id] = (item["PK"], item["SK"])
+            rows.append(row)
+        # 同じ要求の中で作った、まだ書いていない版も入れる
+        known = {r.id for r in rows}
+        for key, loaded in self._loaded.items():
+            row = loaded.row
+            if (
+                loaded.rev == NEW
+                and isinstance(row, Assessment)
+                and row.ecu_id == ecu_id
+                and row.id not in known
+            ):
+                rows.append(row)
+                self._version_keys[row.id] = key
+        return sorted(rows, key=lambda a: a.version)
+
+    def _approved(self, ecu_id: int) -> list[Assessment]:
+        return [a for a in self._versions(ecu_id) if a.status == "approved"]
+
+    def open_version(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
+        found = [a for a in self._versions(ecu_id) if a.status in OPEN_STATUSES]
+        if lock:
+            self.lock_ecu(ecu_id)
+        return found[0] if found else None
+
+    def latest_approved(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
+        approved = self._approved(ecu_id)
+        if lock:
+            self.lock_ecu(ecu_id)
+        return approved[-1] if approved else None
+
+    def approved_version_numbers(self, ecu_id: int) -> list[int]:
+        return [a.version for a in self._approved(ecu_id)]
+
+    def approved_version(self, ecu_id: int, version: int) -> Assessment | None:
+        return next((a for a in self._approved(ecu_id) if a.version == version), None)
+
+    def max_version(self, ecu_id: int) -> int | None:
+        versions = self._versions(ecu_id)
+        return versions[-1].version if versions else None
+
+    def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
+        out = {}
+        for ecu_id in ecu_ids:
+            versions = self._versions(ecu_id)
+            if versions:
+                out[ecu_id] = versions[-1]
+        return out
+
+    def newest_approved_review_status(self, ecu_ids: list[int]) -> dict[int, str | None]:
+        out = {}
+        for ecu_id in ecu_ids:
+            approved = self._approved(ecu_id)
+            if approved:
+                out[ecu_id] = approved[-1].review_status
+        return out
+
+    def newest_approved_by_ecu(self) -> dict[int, Assessment]:
+        out = {}
+        for ecu in self._all_ecus():
+            approved = self._approved(ecu.id)
+            if approved:
+                out[ecu.id] = approved[-1]
+        return out
+
+    def create_version(self, ecu_id: int, version: int) -> Assessment:
+        company_id = self._ecu_company(ecu_id)
+        if company_id is None:
+            raise LookupError(f"ECU がない：{ecu_id}")
+        draft = Assessment(
+            id=self._next_id("assessment"),
+            ecu_id=ecu_id,
+            version=version,
+            status="draft",
+            created_at=datetime.now(UTC),
+        )
+        key = (ecu_pk(company_id, ecu_id), version_sk(version))
+        # 同じ番号の版が同時に作られたら、あとの方は「まだないときだけ書く」で断られる
+        self._put_new(key, draft, {}, extra={"entries": {}, "editors": set()})
+        self._version_keys[draft.id] = key
+        return draft
+
+    def _extra(self, assessment_id: int) -> dict[str, Any]:
+        key = self._version_keys.get(assessment_id)
+        if key is None:
+            raise LookupError(f"読んでいない版：{assessment_id}")
+        extra = self._loaded[key].extra
+        if extra is None:
+            raise LookupError(f"版ではない項目：{assessment_id}")
+        return extra
+
+    def entries(self, assessment_id: int) -> list[AssessmentEntry]:
+        return [
+            AssessmentEntry(
+                assessment_id=assessment_id,
+                item_id=item_id,
+                status=e["status"],
+                evidence=e["evidence"],
+                planned_date=e["planned_date"],
+            )
+            for item_id, e in sorted(self._extra(assessment_id)["entries"].items())
+        ]
+
+    def entry_statuses(self, assessment_ids: list[int]) -> dict[tuple[int, int], str]:
+        return {
+            (aid, item_id): e["status"]
+            for aid in assessment_ids
+            for item_id, e in self._extra(aid)["entries"].items()
+        }
+
+    def items_with_entries(
+        self, assessment_id: int | None
+    ) -> list[tuple[MeasureItem, AssessmentEntry | None]]:
+        found = {} if assessment_id is None else {e.item_id: e for e in self.entries(assessment_id)}
+        return [(m, found.get(m.id)) for m in self.all_measure_items()]
+
+    def put_entries(self, assessment_id: int, entries: list[EntryValues]) -> None:
+        stored = self._extra(assessment_id)["entries"]
+        for item_id, status, evidence, planned_date in entries:
+            stored[item_id] = {"status": status, "evidence": evidence, "planned_date": planned_date}
+
+    def is_editor(self, assessment_id: int, user_id: int) -> bool:
+        return user_id in self._extra(assessment_id)["editors"]
+
+    def add_editor(self, assessment_id: int, user_id: int) -> None:
+        self._extra(assessment_id)["editors"].add(user_id)
+
+    def db_now(self) -> datetime:
+        # DynamoDB には DB の時計がないので、アプリの時計（UTC）。コメント・監査ログも同じ時計
+        return datetime.now(UTC)
+
+    # ---- コメントと既読 ----
+
+    def _version_of(self, assessment_id: int) -> Assessment:
+        key = self._version_keys.get(assessment_id)
+        if key is None:
+            raise LookupError(f"読んでいない版：{assessment_id}")
+        return self._loaded[key].row
+
+    def _comments(self, assessment_id: int) -> list[Comment]:
+        pk, _ = self._version_keys[assessment_id]
+        version = self._version_of(assessment_id).version
+        items = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :c)",
+            ExpressionAttributeValues=serialize({":pk": pk, ":c": f"{version_sk(version)}#C#"}),
+            ConsistentRead=True,
+        )
+        rows = [self._remember(Comment, i, {}) for i in items]
+        # 同じ要求の中で足した、まだ書いていないコメントも入れる
+        known = {c.id for c in rows}
+        rows += [
+            loaded.row
+            for loaded in self._loaded.values()
+            if loaded.rev == NEW
+            and isinstance(loaded.row, Comment)
+            and loaded.row.assessment_id == assessment_id
+            and loaded.row.id not in known
+        ]
+        return sorted(rows, key=lambda c: c.id)
+
+    def _read_ids(self, user_id: int, assessment_id: int) -> set[int]:
+        items = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :r)",
+            ExpressionAttributeValues=serialize(
+                {":pk": f"USER#{user_id}", ":r": f"READ#{pad(assessment_id)}#"}
+            ),
+            ConsistentRead=True,
+        )
+        return {int(i["comment_id"]) for i in items}
+
+    def comments_of_version(
+        self, assessment_id: int, reader_id: int
+    ) -> list[tuple[Comment, str, int | None]]:
+        read = self._read_ids(reader_id, assessment_id)
+        out = []
+        for comment in self._comments(assessment_id):
+            author = self.user_by_id(comment.author_id)
+            name = self.company(author.company_id).name if author else ""
+            out.append((comment, name, reader_id if comment.id in read else None))
+        return out
+
+    def question_in_version(self, assessment_id: int, comment_id: int) -> Comment | None:
+        return next(
+            (
+                c
+                for c in self._comments(assessment_id)
+                if c.id == comment_id and c.kind == "question"
+            ),
+            None,
+        )
+
+    def question_of_ecu_exists(self, ecu_id: int, comment_id: int) -> bool:
+        return any(
+            self.question_in_version(a.id, comment_id) is not None for a in self._versions(ecu_id)
+        )
+
+    def add_comment(
+        self,
+        *,
+        assessment_id: int,
+        item_id: int | None,
+        parent_id: int | None,
+        author_id: int,
+        kind: str,
+        body: str,
+        created_at: datetime | None = None,
+    ) -> Comment:
+        pk, _ = self._version_keys[assessment_id]
+        version = self._version_of(assessment_id).version
+        comment = Comment(
+            id=self._next_id("comment"),
+            assessment_id=assessment_id,
+            item_id=item_id,
+            parent_id=parent_id,
+            author_id=author_id,
+            kind=kind,
+            body=body,
+            created_at=created_at or datetime.now(UTC),
+        )
+        self._put_new((pk, comment_sk(version, comment.id)), comment, {})
+        return comment
+
+    def mark_read(self, *, user_id: int, assessment_id: int, up_to_id: int) -> None:
+        now = datetime.now(UTC).isoformat()
+        for c in self._comments(assessment_id):
+            if c.id <= up_to_id and c.author_id != user_id:
+                self._reads.append(
+                    {
+                        "PK": f"USER#{user_id}",
+                        "SK": f"READ#{pad(assessment_id)}#{pad(c.id)}",
+                        "comment_id": c.id,
+                        "read_at": now,
+                    }
+                )
+
+    def _write_reads(self) -> None:
+        # 既読は、すでにあれば書かない（最初に読んだ時刻を残す。
+        # PostgreSQL の ON CONFLICT DO NOTHING と同じ）
+        for item in self._reads:
+            try:
+                self.client.put_item(
+                    TableName=self.names.main,
+                    Item=serialize(item),
+                    ConditionExpression="attribute_not_exists(PK)",
+                )
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+        self._reads = []
+
+    def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
+        out = {}
+        for ecu_id in ecu_ids:
+            approved = self._approved(ecu_id)
+            if not approved:
+                continue
+            latest = approved[-1]
+            read = self._read_ids(user_id, latest.id)
+            count = sum(
+                1 for c in self._comments(latest.id) if c.author_id != user_id and c.id not in read
+            )
+            if count:
+                out[ecu_id] = count
         return out

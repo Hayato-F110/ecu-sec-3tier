@@ -7,7 +7,7 @@
   DB のテストは読み込みで落ちないように）
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +25,10 @@ class Api:
 
     client: Any  # fastapi.testclient.TestClient
     session: Session
+    # 今の保存先の読み書きの層を新しく作る（API が書いた結果をテストで読むときに使う。SC3-22）。
+    # 保存先が PostgreSQL ならテストの接続の上、DynamoDB ならテスト用の表
+    repo: Callable[[], Any]
+    backend: str = "postgres"
 
     def user(self, email: str) -> User:
         return self.session.scalars(select(User).where(User.email == email)).one()
@@ -66,12 +70,15 @@ def db_session(conn: Connection) -> Iterator[Session]:
         yield session
 
 
-def make_api(session: Session) -> Api:
+def make_api(session: Session, dynamo: tuple[Any, Any] | None = None) -> Api:
+    """dynamo（接続, 表の名前）を渡すと、API の保存先を DynamoDB にする。
+    テストのデータは、PostgreSQL に入れたダミーデータを同じ番号のまま写す（app.dynamo_copy）"""
     from fastapi.testclient import TestClient
 
     from app.config import get_settings
-    from app.deps import get_db
+    from app.deps import get_db, get_repo
     from app.main import create_app
+    from app.repository import SqlRepository
 
     app = create_app(get_settings())
 
@@ -79,9 +86,26 @@ def make_api(session: Session) -> Api:
         yield session
 
     app.dependency_overrides[get_db] = override_db
-    return Api(TestClient(app), session)
+    if dynamo is None:
+        return Api(TestClient(app), session, repo=lambda: SqlRepository(session))
+
+    from app.dynamo_copy import copy_to_dynamo
+    from app.dynamo_repository import DynamoRepository
+
+    client, names = dynamo
+    copy_to_dynamo(session, client, names)
+    # 要求ごとに新しい層を作る（読んだ項目の覚えを、要求をまたいで持ち越さない）
+    app.dependency_overrides[get_repo] = lambda: DynamoRepository(client, names)
+    return Api(
+        TestClient(app),
+        session,
+        repo=lambda: DynamoRepository(client, names),
+        backend="dynamodb",
+    )
 
 
 @pytest.fixture
-def api(db_session: Session) -> Api:
+def api(db_session: Session, request: pytest.FixtureRequest) -> Api:
+    if request.config.getoption("--db-backend") == "dynamodb":
+        return make_api(db_session, request.getfixturevalue("dynamo_tables"))
     return make_api(db_session)

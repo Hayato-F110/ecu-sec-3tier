@@ -60,6 +60,16 @@ def drop_test_database(name: str) -> None:
     admin.dispose()
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    # API の保存先（SC3-22 の L2）。同じテストを、PostgreSQL と DynamoDB Local の2通りで流す
+    parser.addoption(
+        "--db-backend",
+        choices=("postgres", "dynamodb"),
+        default="postgres",
+        help="API の保存先（既定は postgres。dynamodb は DynamoDB Local を使う）",
+    )
+
+
 @pytest.fixture(scope="session")
 def test_url() -> URL:
     return recreate_test_database(TEST_DB)
