@@ -6,12 +6,14 @@ DynamoDB 用は、あとで同じ関数を足す。会社ごとの絞り込み�
 絞り込みの引数を必ず取る関数にして、呼ぶ側が書き忘れないようにする。
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Protocol
 
 from sqlalchemy import and_, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -30,6 +32,26 @@ from app.models import (
 
 # 入力1件の値：(対策項目の番号, 状態, 根拠, 対応予定日)
 EntryValues = tuple[int, str | None, str | None, date | None]
+
+
+class Conflict(Exception):
+    """一意の決まり・状態の決まりに反した書き込み（同時の操作など）。API は 409 にする。
+    PostgreSQL では制約の違反、DynamoDB では条件つきの書き込みの失敗をこれに置き換え、
+    API が DB の種類ごとの例外を知らなくて済むようにする"""
+
+
+# API が 409 にする例外。PostgreSQL では、読む問い合わせの前に書きかけの行が自動で送られ
+# （autoflush）、そこで制約の違反が起きることがあるので、IntegrityError も入れる
+# （置き換えきれない所でも、今までと同じ 409 にする。動きを変えない）
+CONFLICT_ERRORS: tuple[type[Exception], ...] = (Conflict, IntegrityError)
+
+
+@contextmanager
+def _conflict_on_integrity_error() -> Iterator[None]:
+    try:
+        yield
+    except IntegrityError as exc:
+        raise Conflict(str(exc.orig)) from exc
 
 
 class Repository(Protocol):
@@ -249,7 +271,9 @@ class Repository(Protocol):
         None なら全社（呼ぶ側がメーカーの役割だと確かめてから渡す）"""
         ...
 
-    def commit(self) -> None: ...
+    def commit(self) -> None:
+        """確定する。決まりに反していれば Conflict（何も残さない。呼ぶ側が rollback する）"""
+        ...
 
     def rollback(self) -> None: ...
 
@@ -468,7 +492,7 @@ class SqlRepository:
             row.evidence = evidence
             row.planned_date = planned_date
         # 続けて同じ版の入力を読む呼び出し（新しい版に写したあとの保存）に見えるように送る
-        self.session.flush()
+        self._flush()
 
     def is_editor(self, assessment_id: int, user_id: int) -> bool:
         return self.session.get(AssessmentEditor, (assessment_id, user_id)) is not None
@@ -486,7 +510,7 @@ class SqlRepository:
     def create_version(self, ecu_id: int, version: int) -> Assessment:
         draft = Assessment(ecu_id=ecu_id, version=version, status="draft")
         self.session.add(draft)
-        self.session.flush()
+        self._flush()
         return draft
 
     def comments_of_version(
@@ -556,7 +580,7 @@ class SqlRepository:
         if created_at is not None:
             comment.created_at = created_at
         self.session.add(comment)
-        self.session.flush()
+        self._flush()
         return comment
 
     def mark_read(self, *, user_id: int, assessment_id: int, up_to_id: int) -> None:
@@ -625,7 +649,7 @@ class SqlRepository:
 
     def _added[T](self, row: T) -> T:
         self.session.add(row)
-        self.session.flush()
+        self._flush()
         return row
 
     def add_user(self, *, company_id: int, email: str, password_hash: str, role: str) -> User:
@@ -666,8 +690,13 @@ class SqlRepository:
             query = query.where(Ecu.supplier_id == company_id)
         return self.session.scalars(query).one_or_none()
 
+    def _flush(self) -> None:
+        with _conflict_on_integrity_error():
+            self.session.flush()
+
     def commit(self) -> None:
-        self.session.commit()
+        with _conflict_on_integrity_error():
+            self.session.commit()
 
     def rollback(self) -> None:
         self.session.rollback()

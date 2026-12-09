@@ -17,15 +17,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import client_ip, commit_with_log
-from app.deps import BIGINT_MAX, Db, OemUser, Repo, recheck_user, reviewer_of_ecu
+from app.deps import BIGINT_MAX, OemUser, Repo, recheck_user, reviewer_of_ecu
 from app.models import (
     Ecu,
     User,
 )
-from app.repository import SqlRepository
+from app.repository import CONFLICT_ERRORS
 from app.schemas import (
     ChangeRequestIn,
     ConfirmIn,
@@ -46,7 +45,6 @@ ItemFilter = Annotated[EntryStatus | None, Query()]
 
 
 def build_matrix(
-    db: Db,
     repo: Repo,
     user: OemUser,
     supplier_id: int | None,
@@ -59,7 +57,7 @@ def build_matrix(
     - item_status：その状態の対策項目を1つ以上もつ ECU（承認済みの版の状態で見る）
     列（対策項目）は絞らない
     """
-    view = _whole_matrix(user, db, repo)
+    view = _whole_matrix(user, repo)
     view.rows = [
         r
         for r in view.rows
@@ -73,13 +71,12 @@ def build_matrix(
 @router.get("", response_model=MatrixView)
 def get_matrix(
     user: OemUser,
-    db: Db,
     repo: Repo,
     supplier_id: SupplierFilter = None,
     review_status: ReviewFilter = None,
     item_status: ItemFilter = None,
 ) -> MatrixView:
-    return build_matrix(db, repo, user, supplier_id, review_status, item_status)
+    return build_matrix(repo, user, supplier_id, review_status, item_status)
 
 
 # CSV の値がこの文字で始まると、表計算ソフトが式として動かす（CSV injection）。
@@ -99,7 +96,6 @@ def _cell(value: object) -> str:
 @router.get(".csv", response_class=Response)
 def export_matrix_csv(
     user: OemUser,
-    db: Db,
     repo: Repo,
     request: Request,
     supplier_id: SupplierFilter = None,
@@ -109,7 +105,7 @@ def export_matrix_csv(
     """今の条件のマトリクスを CSV で返す（決めたこと M・P）。出力したことを監査ログに残す。
     Excel で文字化けしないよう、先頭に BOM（UTF-8 の印）を付ける
     """
-    view = build_matrix(db, repo, user, supplier_id, review_status, item_status)
+    view = build_matrix(repo, user, supplier_id, review_status, item_status)
     out = io.StringIO()
     writer = csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
     writer.writerow(
@@ -142,7 +138,6 @@ def export_matrix_csv(
         )
         if v is not None
     )
-    repo = SqlRepository(db)
     repo.add_audit_log(
         user_id=user.id,
         action="matrix_exported",
@@ -157,7 +152,7 @@ def export_matrix_csv(
     )
 
 
-def _whole_matrix(user: OemUser, db: Db, repo: Repo) -> MatrixView:
+def _whole_matrix(user: OemUser, repo: Repo) -> MatrixView:
     items = repo.all_measure_items()
 
     # ECU ごとの、承認済みの版の中でいちばん新しい版（作業中の版は見ない）
@@ -201,16 +196,15 @@ ReviewIn = Annotated[ConfirmIn | ChangeRequestIn, Body(discriminator="result")]
 
 
 @router.post("/ecus/{ecu_id}/review", response_model=ReviewOut)
-def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> ReviewOut:
+def review(body: ReviewIn, target: Reviewer, repo: Repo, request: Request) -> ReviewOut:
     """最新の承認済みの版に、確認完了か修正依頼を記録する（1つの版に1回だけ）。
     修正依頼の理由は、種類「修正依頼」のコメントとして残す（監査ログには入れない）。
     修正依頼のあと、サプライヤが保存すると新しい版の下書きができる（app/api/ecus.py の new_version）
     """
     ecu, user = target
     # ECU の行と版をロックしてから状態を確かめる（同時の確認を1つずつにする）
-    repo = SqlRepository(db)
     repo.lock_ecu(ecu.id)
-    recheck_user(db, user)
+    recheck_user(repo, user)
     current = repo.latest_approved(ecu.id, lock=True)
     if current is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認済みの版がありません")
@@ -245,7 +239,7 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
                 body=body.reason,
                 created_at=current.reviewed_at,
             )
-        except IntegrityError as exc:
+        except CONFLICT_ERRORS as exc:
             repo.rollback()
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
@@ -260,5 +254,5 @@ def review(body: ReviewIn, target: Reviewer, db: Db, request: Request) -> Review
         action = "request_change"
     else:
         action = "confirm"
-    commit_with_log(db, user, action, current, request)
+    commit_with_log(repo, user, action, current, request)
     return ReviewOut(ecu_id=ecu.id, version=current.version, review_status=current.review_status)

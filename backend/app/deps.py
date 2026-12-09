@@ -83,14 +83,14 @@ def current_user(
     return user
 
 
-def recheck_user(db: Session, user: User, *, lock: bool = True) -> None:
+def recheck_user(repo: Repository, user: User, *, lock: bool = True) -> None:
     """行のロックを待つ間に、呼んだ人が無効・別の役割になっていないかを確かめ直す。
 
     lock（FOR SHARE）：この操作が確定するまで、その人の無効化・役割変更を待たせる。
     確かめた直後に無効になった人の操作が、無効化のあとに確定しないように。
     """
     role = user.role
-    SqlRepository(db).reload_user(user, lock=lock)
+    repo.reload_user(user, lock=lock)
     if not user.is_active:
         raise current_user_error()
     if user.role != role:

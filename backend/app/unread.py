@@ -6,12 +6,10 @@
 
 from collections.abc import Collection
 
-from sqlalchemy.orm import Session
-
 from app.models import User
-from app.repository import SqlRepository
+from app.repository import Repository
 
 
-def unread_counts(db: Session, user: User, ecu_ids: Collection[int]) -> dict[int, int]:
+def unread_counts(repo: Repository, user: User, ecu_ids: Collection[int]) -> dict[int, int]:
     """ECU の番号ごとの未読の件数（0件の ECU は入らない）。中身は読み書きの層（SC3-22）"""
-    return SqlRepository(db).unread_counts(user.id, ecu_ids)
+    return repo.unread_counts(user.id, ecu_ids)

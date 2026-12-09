@@ -13,13 +13,11 @@ import unicodedata
 from collections.abc import Callable
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.api.users import lock_company_and_recheck, log, unprocessable
-from app.deps import Db, Repo, SysAdminUser
+from app.deps import Repo, SysAdminUser
 from app.models import Company, Ecu, MeasureItem, User
-from app.repository import Repository, SqlRepository
+from app.repository import CONFLICT_ERRORS, Repository
 from app.schemas import (
     CompanyCreateIn,
     CompanyOut,
@@ -63,18 +61,17 @@ def clean(value: str, label: str, limit: int, *, lines: bool = False) -> str:
 
 
 def save[Row: (Company, Ecu, MeasureItem)](
-    db: Session, request: Request, admin: User, add: Callable[[Repository], Row], kind: str
+    repo: Repository, request: Request, admin: User, add: Callable[[Repository], Row], kind: str
 ) -> Row:
     """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない"""
-    repo = SqlRepository(db)
     try:
         row = add(repo)
-    except IntegrityError as exc:
+    except CONFLICT_ERRORS as exc:
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="同じものがすでに登録されています"
         ) from exc
-    log(db, request, admin, f"{kind}_created", f"{kind}:{row.id}")
+    log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
     repo.commit()
     return row
 
@@ -86,12 +83,12 @@ def list_companies(_admin: SysAdminUser, repo: Repo) -> list[CompanyOut]:
 
 @router.post("/companies", response_model=CompanyOut)
 def create_company(
-    body: CompanyCreateIn, admin: SysAdminUser, db: Db, request: Request
+    body: CompanyCreateIn, admin: SysAdminUser, repo: Repo, request: Request
 ) -> CompanyOut:
-    lock_company_and_recheck(db, admin, admin.company_id)
+    lock_company_and_recheck(repo, admin, admin.company_id)
     name = clean(body.name, "会社の名前", 100)
     company = save(
-        db, request, admin, lambda r: r.add_company(name=name, type="supplier"), "company"
+        repo, request, admin, lambda r: r.add_company(name=name, type="supplier"), "company"
     )
     return CompanyOut(id=company.id, name=company.name, type=company.type)
 
@@ -113,8 +110,10 @@ def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
 
 
 @router.post("/ecus-master", response_model=EcuMasterOut)
-def create_ecu(body: EcuCreateIn, admin: SysAdminUser, db: Db, request: Request) -> EcuMasterOut:
-    company = lock_company_and_recheck(db, admin, body.supplier_id)
+def create_ecu(
+    body: EcuCreateIn, admin: SysAdminUser, repo: Repo, request: Request
+) -> EcuMasterOut:
+    company = lock_company_and_recheck(repo, admin, body.supplier_id)
     if company is None:
         raise unprocessable("会社がありません")
     if company.type != "supplier":
@@ -125,7 +124,7 @@ def create_ecu(body: EcuCreateIn, admin: SysAdminUser, db: Db, request: Request)
         "part_no": clean(body.part_no, "品番", 50),
         "vehicle_model": clean(body.vehicle_model, "車種", 100),
     }
-    ecu = save(db, request, admin, lambda r: r.add_ecu(**fields), "ecu")
+    ecu = save(repo, request, admin, lambda r: r.add_ecu(**fields), "ecu")
     return ecu_out(ecu, company)
 
 
@@ -146,14 +145,14 @@ def item_out(item: MeasureItem) -> MeasureItemOut:
 
 @router.post("/measure-items", response_model=MeasureItemOut)
 def create_item(
-    body: MeasureItemCreateIn, admin: SysAdminUser, db: Db, request: Request
+    body: MeasureItemCreateIn, admin: SysAdminUser, repo: Repo, request: Request
 ) -> MeasureItemOut:
-    lock_company_and_recheck(db, admin, admin.company_id)
+    lock_company_and_recheck(repo, admin, admin.company_id)
     code = clean(body.code, "番号", 30)
     title = clean(body.title, "名前", 100)
     description = clean(body.description, "説明", 4000, lines=True)
     item = save(
-        db,
+        repo,
         request,
         admin,
         lambda r: r.add_measure_item(

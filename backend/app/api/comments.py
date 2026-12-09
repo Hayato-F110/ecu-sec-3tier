@@ -15,12 +15,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
-from sqlalchemy.exc import IntegrityError
 
 from app.api.ecus import approved_version, approved_versions, client_ip, latest_approved
-from app.deps import BIGINT_MAX, Db, MemberUser, VisibleEcu, commenter_of_ecu, recheck_user
+from app.deps import BIGINT_MAX, MemberUser, Repo, VisibleEcu, commenter_of_ecu, recheck_user
 from app.models import Comment, Ecu, User
-from app.repository import SqlRepository
+from app.repository import CONFLICT_ERRORS
 from app.schemas import (
     AnswerIn,
     CommentOut,
@@ -46,15 +45,15 @@ WRITERS = {"question": "reviewer", "answer": "approver"}
 def get_comments(
     ecu: VisibleEcu,
     user: MemberUser,
-    db: Db,
+    repo: Repo,
     version: Annotated[int | None, Query(gt=0, le=BIGINT_MAX)] = None,
 ) -> CommentsView:
     """承認済みの版のコメント。version がなければ最新の承認済みの版。読むだけで、既読にはしない。
     前の版（SC3-57）は読むだけで、未読の印を付けない（未読は最新の版だけ。決めたこと L）。
     承認済みでない版・ない版は、ない ECU と同じ 404（中身も有無も見せない）"""
-    latest = latest_approved(db, ecu.id)
-    current = latest if version is None else approved_version(db, ecu.id, version)
-    versions = approved_versions(db, ecu.id)
+    latest = latest_approved(repo, ecu.id)
+    current = latest if version is None else approved_version(repo, ecu.id, version)
+    versions = approved_versions(repo, ecu.id)
     if current is None:
         return CommentsView(
             ecu_name=ecu.name, part_no=ecu.part_no, version=None, items=[], threads=[]
@@ -62,7 +61,6 @@ def get_comments(
     is_latest = latest is not None and current.id == latest.id
     threads: dict[int, ThreadOut] = {}
     # 番号の順（ECU の行のロックで1件ずつ作るので、書いた順と同じ）。質問は回答より必ず先に来る
-    repo = SqlRepository(db)
     for comment, company_name, read_by in repo.comments_of_version(current.id, user.id):
         unread = is_latest and comment.author_id != user.id and read_by is None
         out = comment_out(comment, company_name, unread)
@@ -95,15 +93,14 @@ def comment_out(comment: Comment, company_name: str, unread: bool) -> CommentOut
 
 
 @router.post("/{ecu_id}/comments", response_model=CommentOut)
-def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) -> CommentOut:
+def add_comment(body: CommentIn, target: Commenter, repo: Repo, request: Request) -> CommentOut:
     ecu, user = target
     if user.role != WRITERS[body.kind]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
     # ECU の行をロックしてから版を決める（新しい版の承認と同時でも、前の版に付けない）
-    repo = SqlRepository(db)
     repo.lock_ecu(ecu.id)
-    recheck_user(db, user)
-    current = latest_approved(db, ecu.id)
+    recheck_user(repo, user)
+    current = latest_approved(repo, ecu.id)
     if current is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認済みの版がありません")
 
@@ -154,7 +151,7 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
             ip=client_ip(request),
         )
         repo.commit()
-    except IntegrityError as exc:
+    except CONFLICT_ERRORS as exc:
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
@@ -163,12 +160,11 @@ def add_comment(body: CommentIn, target: Commenter, db: Db, request: Request) ->
 
 
 @router.post("/{ecu_id}/comments/read", response_model=UnreadOut)
-def mark_read(body: ReadIn, ecu: VisibleEcu, user: MemberUser, db: Db) -> UnreadOut:
+def mark_read(body: ReadIn, ecu: VisibleEcu, user: MemberUser, repo: Repo) -> UnreadOut:
     """画面で見た番号（up_to_id）までを、自分だけ既読にする。
     見たあとに届いたコメントは未読のまま残る。何度呼んでも同じ（すでに既読なら何もしない）"""
-    current = latest_approved(db, ecu.id)
+    current = latest_approved(repo, ecu.id)
     if current is not None:
-        repo = SqlRepository(db)
         repo.mark_read(user_id=user.id, assessment_id=current.id, up_to_id=body.up_to_id)
         repo.commit()
-    return UnreadOut(unread_count=unread_counts(db, user, [ecu.id]).get(ecu.id, 0))
+    return UnreadOut(unread_count=unread_counts(repo, user, [ecu.id]).get(ecu.id, 0))
