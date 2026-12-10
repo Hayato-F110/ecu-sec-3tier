@@ -30,7 +30,7 @@ disable-model-invocation: true
 
 **承認待ちで実装が止まったら**、今のスプリントの未着手の課題**すべて**について、設計案とテストの一覧（守りに関わる課題は `docs/test-plans/<課題キー>.md`、それ以外は `tmp/plan-<課題キー>.md`）を作り、test-plan-reviewer に突き合わせてもらう。戻られたときに、承認のお願いをまとめて出す（承認待ちでも、案は作れるため）。
 
-**「待つ間に進める課題：なし」と書く前に**、`searchJiraIssuesUsingJql`（`project = SC3 AND sprint in openSprints() AND statusCategory != Done`）で今のスプリントの課題を一覧にし、1件ずつ「進められない理由」（例：設計案とテストの一覧まで作り済みで、承認待ち）を書く。理由が書けない課題があれば、それを進める。すべての課題に理由が書けたら、引き継ぎを更新して待つ。
+**「待つ間に進める課題：なし」と書く前に**、`searchJiraIssuesUsingJql`（`project = SC3 AND sprint in openSprints() AND statusCategory != Done`。0件なら `openSprints()` を `futureSprints()` に替えて、未開始のスプリントも見る）で今のスプリントの課題を一覧にし、1件ずつ「進められない理由」（例：設計案とテストの一覧まで作り済みで、承認待ち）を書く。理由が書けない課題があれば、それを進める。すべての課題に理由が書けたら、引き継ぎを更新して待つ。
 
 ## 戻ってきたとき
 
