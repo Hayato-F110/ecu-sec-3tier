@@ -2,7 +2,8 @@
 // 道具の呼び出しを止め（終了コード 2）、その回の返答を終えて答えるよう伝える。
 // 理由：2026-12-09 に「一覧表で示して」に合間の文で答えて作業を続け、合間の文は折りたたまれて見えず、
 //       オーナーに3回送らせた。answer-in-final（SC3-78）は回の終わりに答えがあるかを見るが、答えが遅いことは見ない。
-//       設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：言葉の一覧で見分ける・すべての道具を止める）。
+//       設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：言葉の一覧で見分ける・すべての道具を止める。
+//       同じ日に、答えに要る読み取りは通すように変えた。レビュー1回目の指摘2）。
 // 区切り：返答を終えると記録に stop_hook_summary が残り、次の回では数えない（answer-in-final と同じ数え方）。
 // 裏の処理は、返答を終えても通知で続きを始められるので、止めても作業は止まらない。
 // 見ないもの：サブエージェントの道具（input に agent_id がある。返答を終えて答える相手ではないため。レビュー1回目）、
@@ -43,6 +44,14 @@ export const asksForAnswer = (text) => {
   return ASK_PATTERNS.some((p) => p.test(t)) || t.split(/\r?\n/).some((line) => /\?\s*$/.test(line));
 };
 
+// 答えに要る、読むだけの道具（通す）。作業を進める道具（Bash・編集・Jira の書き込み・サブエージェントなど）は止める
+// （レビュー1回目の指摘2。2026-12-10 にオーナーが Q2「すべての道具を止める」をこの形に変えた）。
+// Bash は git log のように読むだけのこともあるが、中身で見分けると抜け道になるので止める
+const READ_ONLY = new Set(["Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch"]);
+// MCP の道具は名前が get・search・list で始まるもの（Jira の取得・検索・一覧）と、汎用の読み取り（executeRead）
+const READ_ONLY_MCP = /^mcp__.+__(get|search|list)[A-Z]|^mcp__.+__executeRead$/;
+export const isReadOnlyTool = (name) => READ_ONLY.has(String(name ?? "")) || READ_ONLY_MCP.test(String(name ?? ""));
+
 /** この回に届いた、答えを求めるメッセージの一覧 */
 export const findAnswerRequests = (jsonl) => queuedMessagesOfThisTurn(jsonl).filter(asksForAnswer);
 
@@ -57,12 +66,14 @@ const main = async () => {
   if (typeof input.transcript_path !== "string") return;
   // サブエージェントの道具は止めない（オーナーに答えるのは本体の会話のため）
   if (input.agent_id !== undefined) return;
+  if (isReadOnlyTool(input.tool_name)) return;
   const asks = findAnswerRequests(readFileSync(input.transcript_path, "utf8"));
   if (asks.length === 0) return;
   const short = (q) => `- ${q.replace(/\s+/g, " ").slice(0, 80)}`;
   process.stderr.write(
     `止めました（SC3-83）：作業の途中に、答えを求めるオーナーのメッセージが届いています：\n${asks.map(short).join("\n")}\n` +
-      "道具を呼ばずに、この回の返答を終えて答えてください（合間の文はオーナーの画面で折りたたまれて見えないことがある）。" +
+      "答えに要る読み取り（Read・Grep・Jira の取得など）だけをして、作業を進める道具を呼ばずに、この回の返答を終えて答えてください" +
+      "（合間の文はオーナーの画面で折りたたまれて見えないことがある）。" +
       "裏の処理は、終わると通知で続きを始められます。答えは「## 途中のメッセージへの答え」に、直す行だけを書きます。\n",
   );
   process.exit(BLOCK);

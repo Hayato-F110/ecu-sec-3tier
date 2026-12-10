@@ -87,9 +87,36 @@ describe("answer-first：Hook として動かす", () => {
     assert.match(r.stderr, /返答を終えて答え/);
     assert.match(r.stderr, /終了日を教えて/);
   });
-  test("読むだけの道具（Read）でも止める（Q2：すべての道具）", () => {
-    assert.equal(runHook([stopSummary, queued("一覧で見せて")], "Read").status, 2);
-  });
+  // レビュー1回目の指摘2（2026-12-10 にオーナーが Q2 を変えた）：答えに要る読むだけの道具は通し、作業を進める道具は止める
+  for (const tool of [
+    "Read",
+    "Grep",
+    "Glob",
+    "WebFetch",
+    "WebSearch",
+    "ToolSearch",
+    "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
+    "mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql",
+    "mcp__claude_ai_Atlassian_MCP__listJiraIssueComments",
+    "mcp__claude_ai_Atlassian_MCP__executeRead",
+  ])
+    test(`読むだけの道具は通す：${tool}`, () => {
+      assert.equal(runHook([stopSummary, queued("一覧で見せて")], tool).status, 0);
+    });
+  for (const tool of [
+    "Bash",
+    "PowerShell",
+    "Edit",
+    "Write",
+    "Agent",
+    "Skill",
+    "mcp__claude_ai_Atlassian_MCP__editJiraIssue",
+    "mcp__claude_ai_Atlassian_MCP__executeWrite",
+    "mcp__claude_ai_Atlassian_MCP__transitionJiraIssue",
+  ])
+    test(`作業を進める道具は止める：${tool}`, () => {
+      assert.equal(runHook([stopSummary, queued("一覧で見せて")], tool).status, 2);
+    });
   test("作業の依頼のあとは止めない", () => {
     assert.equal(runHook([stopSummary, queued("開始日と期限を更新して。")]).status, 0);
   });
