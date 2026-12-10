@@ -36,6 +36,28 @@ export const findInlineBackslashRisk = (command) => {
   return null;
 };
 
+// SC3-75（2026-12-10 にオーナーが承認）：Windows のプログラムに Git Bash の /c/ で始まる場所を渡すと、Git Bash が読み替えない
+// とき（スクリプトの中・MSYS_NO_PATHCONV・ほかの文字とくっついた引数）に「今のドライブの直下の c フォルダ」と読まれ、
+// プロジェクトの外にフォルダを作る（2026-12-02 に C:\c を作った）。C:/… の書き方と相対の場所は通す。
+// Git Bash の中だけで使うコマンド（cd・ls・cat など）は見ない
+const WINDOWS_PROGRAMS = new Set(["uv", "uvx", "python", "python3", "py", "node", "npm", "npx", "pytest", "terraform", "docker", "gh", "ruff"]);
+const DRIVE_PATH = /(?:^|=)\/[A-Za-z]\//;
+
+/** Windows のプログラムに /c/… の場所を渡すなら、その引数。そうでなければ null */
+export const findDrivePathRisk = (command) => {
+  if (typeof command !== "string") return null;
+  for (const part of command.split(/&&|\|\||[;|\n]/)) {
+    // 前の環境変数の指定（X=1）を飛ばして、最初の語を見る
+    const words = part.trim().split(/\s+/).filter((w) => w !== "");
+    while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+    const program = (words[0] ?? "").replace(/\.exe$/i, "").toLowerCase();
+    if (!WINDOWS_PROGRAMS.has(program)) continue;
+    const arg = words.slice(1).find((w) => DRIVE_PATH.test(w.replace(/^["']/, "")));
+    if (arg !== undefined) return arg;
+  }
+  return null;
+};
+
 const readStdin = async () => {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -45,6 +67,16 @@ const readStdin = async () => {
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (!["Bash", "PowerShell"].includes(input.tool_name)) return;
+  // /c/… の書き方は Git Bash だけのもの（PowerShell では見ない）
+  const drive = input.tool_name === "Bash" ? findDrivePathRisk(input.tool_input?.command) : null;
+  if (drive !== null) {
+    process.stderr.write(
+      `止めました（SC3-75）：Windows のプログラムに Git Bash の /c/ の形の場所（${drive}）を渡しています。` +
+        "読み替えられないと「今のドライブの直下の c フォルダ」と読まれ、プロジェクトの外にフォルダを作ります。" +
+        "プロジェクトの中からの相対の場所（../tmp/… など）か、C:/… の形で書いてください。\n",
+    );
+    process.exit(BLOCK);
+  }
   const reason = findInlineBackslashRisk(input.tool_input?.command);
   if (reason === null) return;
   process.stderr.write(
