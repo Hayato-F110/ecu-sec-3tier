@@ -60,10 +60,32 @@ describe("guard-jira-fields：executeWrite で課題を作る（SC3-82）", () =
       assert.match(r.stderr, /読めない/);
     }
   });
-  test("executeWrite で作るときも、スプリントの指定を止める", () => {
+  test("6：executeWrite で作るときも、スプリントの指定を止める", () => {
     const r = runHook("guard-jira-fields.mjs", viaExecute({ projectKey: JIRA_KEY, issueType: "Task", fields: FULL, assignToSprint: 46 }));
     assert.equal(r.status, 2);
     assert.match(r.stderr, /スプリント/);
+  });
+  test("11：レビュー1回目の指摘4：fields のスプリントと欄の抜けを、1つの文でまとめて伝える", () => {
+    const fields = [{ name: "Sprint", value: 46 }, { key: "duedate", value: "2026-12-12" }];
+    const r = runHook("guard-jira-fields.mjs", viaExecute({ projectKey: JIRA_KEY, issueType: "Task", fields }));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /スプリント/);
+    assert.match(r.stderr, /ポイント/);
+  });
+  test("12：レビュー1回目の指摘5：前後に空白のあるキーは見る。数字だけのキー（プロジェクトの ID）は読めないとして止める", () => {
+    const spaced = runHook("guard-jira-fields.mjs", viaExecute({ projectKey: ` ${JIRA_KEY} `, issueType: "Task" }));
+    assert.equal(spaced.status, 2);
+    assert.match(spaced.stderr, /ポイント/);
+    const numeric = runHook("guard-jira-fields.mjs", viaExecute({ projectKey: "10001", issueType: "Task" }));
+    assert.equal(numeric.status, 2);
+    assert.match(numeric.stderr, /読めない/);
+  });
+  test("13：レビュー1回目の指摘6：課題を作るらしい知らない操作（createJiraIssues など）は、読めないとして止める", () => {
+    for (const name of ["createJiraIssues", "bulkCreateJiraIssue"]) {
+      const r = runHook("guard-jira-fields.mjs", viaExecute({ projectKey: JIRA_KEY, issueType: "Task", fields: FULL }, name));
+      assert.equal(r.status, 2, name);
+      assert.match(r.stderr, /読めない/, name);
+    }
   });
 });
 
@@ -86,32 +108,61 @@ describe("main-checkout-stale：元の場所が古い版なら警告する（SC3
   const newCommit = git("rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/main", newCommit);
 
-  test("6：HEAD が origin/main を含まない（古い版を取り出した）なら警告の文を返す", () => {
+  test("7：古い版を取り出した（ブランチなし）なら、警告の文（main に戻す）を返す", () => {
     git("checkout", "-q", "--detach", oldCommit);
     const w = staleWarning(work);
     assert.match(w, /古い/);
     assert.match(w, /Hook/);
     assert.match(w, new RegExp(oldCommit.slice(0, 7)));
+    assert.match(w, /git switch main/);
   });
-  test("7：HEAD が origin/main を含むなら何も返さない", () => {
+  test("7：レビュー1回目の指摘1：main のブランチで origin/main より遅れていれば、最新にする文だけを返す", () => {
+    git("checkout", "-q", "-B", "main", oldCommit);
+    const w = staleWarning(work);
+    assert.match(w, /git pull --ff-only/);
+    assert.doesNotMatch(w, /git switch main/);
+  });
+  test("8：レビュー1回目の指摘1：main 以外のブランチ（作業のブランチ）では、古くても何も返さない", () => {
+    git("checkout", "-q", "-B", "feature/x", oldCommit);
+    assert.equal(staleWarning(work), "");
+  });
+  test("8：HEAD が origin/main を含むなら何も返さない", () => {
     git("checkout", "-q", "--detach", newCommit);
     assert.equal(staleWarning(work), "");
   });
-  test("origin/main がない・Git でない場所では何も返さない", () => {
+  test("9：Git でない場所・origin/main のない Git の場所では何も返さない（レビュー1回目の指摘7）", () => {
     assert.equal(staleWarning(`${work}nai`), "");
+    const bare = `${work}no-origin/`;
+    mkdirSync(bare, { recursive: true });
+    spawnSync("git", ["-C", bare, "init", "-q"]);
+    spawnSync("git", ["-C", bare, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]);
+    git("-C", bare, "checkout", "-q", "--detach");
+    assert.equal(staleWarning(bare), "");
   });
-  test("実際に動かす：古い版なら、追加の文脈（additionalContext）で Claude に伝える。止めない", () => {
+  test("10：実際に動かす：古い版なら、追加の文脈（additionalContext）で Claude に伝える。止めない", () => {
+    const state = `${work}state-10/`;
     git("checkout", "-q", "--detach", oldCommit);
     for (const event of ["SessionStart", "PostToolUse"]) {
-      const r = runHook("main-checkout-stale.mjs", { hook_event_name: event }, { CLAUDE_PROJECT_DIR: work });
+      // 事象ごとに状態の場所を分ける（同じ版で2回目は知らせない動きは、テスト 14 で見る）
+      const r = runHook("main-checkout-stale.mjs", { hook_event_name: event }, { CLAUDE_PROJECT_DIR: work, MAIN_CHECKOUT_STALE_STATE_DIR: `${state}${event}` });
       assert.equal(r.status, 0);
       const out = JSON.parse(r.stdout);
       assert.equal(out.hookSpecificOutput.hookEventName, event);
       assert.match(out.hookSpecificOutput.additionalContext, /古い/);
     }
     git("checkout", "-q", "--detach", newCommit);
-    const r = runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, { CLAUDE_PROJECT_DIR: work });
+    const r = runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, { CLAUDE_PROJECT_DIR: work, MAIN_CHECKOUT_STALE_STATE_DIR: state });
     assert.equal(r.status, 0);
     assert.equal(r.stdout, "");
+  });
+  test("14：レビュー1回目の指摘2：道具の後は、同じ古い版で2回目からは知らせない。版が変わるか会話の始めなら知らせる", () => {
+    const state = `${work}state-14/`;
+    const env = { CLAUDE_PROJECT_DIR: work, MAIN_CHECKOUT_STALE_STATE_DIR: state };
+    git("checkout", "-q", "--detach", oldCommit);
+    assert.notEqual(runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, env).stdout, "");
+    assert.equal(runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, env).stdout, "");
+    assert.notEqual(runHook("main-checkout-stale.mjs", { hook_event_name: "SessionStart" }, env).stdout, "");
+    git("checkout", "-q", "-B", "main", oldCommit);
+    assert.notEqual(runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, env).stdout, "");
   });
 });

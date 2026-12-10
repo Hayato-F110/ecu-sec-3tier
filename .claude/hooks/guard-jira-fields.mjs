@@ -184,8 +184,28 @@ export const createInputOf = (toolName, toolInput) => {
   return null;
 };
 
-/** 汎用の書き込みで作るときに、プロジェクトのキーが読めるか（読めなければ止める側に倒す。SC3-82） */
-const readable = (input) => !!input && typeof input === "object" && typeof input.projectKey === "string";
+// 課題を作らないと discover で確かめた操作（名前に create と issue を含むが、課題は作らない）
+const NOT_CREATING = new Set(["createjiraissuelink", "createjiraissueremoteissuelink"]);
+/**
+ * 汎用の書き込みで、課題を作るらしいが、確かめ方を知らない操作か（createJiraIssues など。読めないとして止める。
+ * SC3-82 レビュー1回目の指摘6）
+ */
+const unknownCreate = (toolName, toolInput) => {
+  if (!String(toolName ?? "").endsWith("__executeWrite")) return false;
+  const op = String(toolInput?.name ?? "").trim().toLowerCase();
+  return /create.*issue/.test(op) && op !== "createjiraissue" && !NOT_CREATING.has(op);
+};
+
+/**
+ * 汎用の書き込みで作るときに、プロジェクトのキーが読めるか（読めなければ止める側に倒す。SC3-82）。
+ * 数字だけ（プロジェクトの ID）は、このプロジェクトかを見分けられないので読めないとする（レビュー1回目の指摘5）
+ */
+const readable = (input) =>
+  !!input && typeof input === "object" && typeof input.projectKey === "string" && /^[A-Z][A-Z0-9_]*$/i.test(input.projectKey.trim());
+
+/** プロジェクトのキーの前後の空白を外す（空白でこのプロジェクトの確かめをすり抜けないように。レビュー1回目の指摘5） */
+const trimmedKey = (input) =>
+  input && typeof input === "object" && typeof input.projectKey === "string" ? { ...input, projectKey: input.projectKey.trim() } : input;
 
 const readStdin = async () => {
   const chunks = [];
@@ -195,7 +215,9 @@ const readStdin = async () => {
 
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
-  const moves = findSprintMove(input.tool_name, input.tool_input);
+  const raw = createInputOf(input.tool_name, input.tool_input);
+  // 課題を作る操作は、スプリントの指定も下の作成の確かめで欄の抜けと一緒に伝える（レビュー1回目の指摘4）
+  const moves = raw === null ? findSprintMove(input.tool_name, input.tool_input) : [];
   if (moves.length > 0) {
     process.stderr.write(
       `止めました：${moves.join("・")}。スプリントに入れるのはオーナーです（スプリント3のふりかえり I1・NORI-90）。` +
@@ -203,18 +225,21 @@ const main = async () => {
     );
     process.exit(BLOCK);
   }
-  const create = createInputOf(input.tool_name, input.tool_input);
-  if (create === null) return;
-  if (String(input.tool_name ?? "").endsWith("__executeWrite") && !readable(create)) {
+  if ((raw === null && unknownCreate(input.tool_name, input.tool_input)) ||
+      (raw !== null && String(input.tool_name ?? "").endsWith("__executeWrite") && !readable(raw))) {
     process.stderr.write(
       "止めました（SC3-82）：汎用の書き込み（executeWrite）で課題を作る入力の形が読めないため、ポイント・期限・開始日を確かめられません。" +
         "inputs に projectKey（文字列）と fields の一覧を入れるか、createJiraIssue で作ってください。\n",
     );
     process.exit(BLOCK);
   }
+  if (raw === null) return;
+  const create = trimmedKey(raw);
   // 両方の理由を 1 つの文にまとめる（片方を直して、もう片方でまた止まらないように）
   const messages = [];
-  if (findSprintAssignment(create).length > 0) {
+  // 汎用の書き込みの入れ子のスプリントの指定（sprintId など）も、ここで一緒に見る（上で findSprintMove を飛ばしたため）
+  const sprintDeep = findSprintMove(input.tool_name, input.tool_input).length > 0;
+  if (findSprintAssignment(create).length > 0 || sprintDeep) {
     messages.push(
       "Jira の課題を作るときに、スプリントを指定しています（assignToSprint かスプリントの欄）。" +
         "途中で見つけた課題は、今のスプリントに入れずバックログへ置きます（スプリント3のふりかえり I1・NORI-90）。" +
