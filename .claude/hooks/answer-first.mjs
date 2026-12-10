@@ -47,9 +47,11 @@ export const asksForAnswer = (text) => {
 // 答えに要る、読むだけの道具（通す）。作業を進める道具（Bash・編集・Jira の書き込み・サブエージェントなど）は止める
 // （レビュー1回目の指摘2。2026-12-10 にオーナーが Q2「すべての道具を止める」をこの形に変えた）。
 // Bash は git log のように読むだけのこともあるが、中身で見分けると抜け道になるので止める
-const READ_ONLY = new Set(["Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch"]);
-// MCP の道具は名前が get・search・list で始まるもの（Jira の取得・検索・一覧）と、汎用の読み取り（executeRead）
-const READ_ONLY_MCP = /^mcp__.+__(get|search|list)[A-Z]|^mcp__.+__executeRead$/;
+// 裏の処理の進み具合を読む道具も通す（「CI の状況は?」に答えるため。レビュー2回目の指摘4）
+const READ_ONLY = new Set(["Read", "Grep", "Glob", "WebFetch", "WebSearch", "ToolSearch", "TaskOutput", "TaskList", "TaskGet", "BashOutput"]);
+// MCP の道具は名前が get・search・list・read で始まるもの（Jira の取得・検索・一覧、read_artifact など。小文字と _ の
+// 名前も。レビュー2回目の指摘4）と、汎用の読み取り（executeRead）
+const READ_ONLY_MCP = /^mcp__.+__(get|search|list|read)[A-Z_]|^mcp__.+__executeRead$/;
 export const isReadOnlyTool = (name) => READ_ONLY.has(String(name ?? "")) || READ_ONLY_MCP.test(String(name ?? ""));
 
 /** この回に届いた、答えを求めるメッセージの一覧 */

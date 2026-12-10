@@ -1,5 +1,6 @@
 // SC3-83：答えを求める途中のメッセージが届いたら、道具を呼ばずにその回の返答を終えて答えさせる Hook のテスト。
-// 設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：Q1 は言葉の一覧で見分ける、Q2 はすべての道具を止める）
+// 設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：Q1 は言葉の一覧で見分ける。Q2 は、同じ日に
+// 「読むだけの道具は通し、作業を進める道具を止める」に変えた）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -120,14 +121,40 @@ describe("answer-first：Hook として動かす", () => {
   test("作業の依頼のあとは止めない", () => {
     assert.equal(runHook([stopSummary, queued("開始日と期限を更新して。")]).status, 0);
   });
-  test("サブエージェントの道具（agent_id がある）は止めない（指摘3）", () => {
+  test("サブエージェントの道具（agent_id がある）は止めない（指摘3。2回目の指摘3で、止める道具 Bash で確かめる）", () => {
     const file = path.join(dir, "sub.jsonl");
     writeFileSync(file, [stopSummary, queued("終了日を教えて。")].join("\n"));
-    const r = spawnSync(process.execPath, [hook], {
-      input: JSON.stringify({ tool_name: "Read", agent_id: "a1", transcript_path: file }),
-      encoding: "utf8",
+    const run = (extra) =>
+      spawnSync(process.execPath, [hook], {
+        input: JSON.stringify({ tool_name: "Bash", transcript_path: file, ...extra }),
+        encoding: "utf8",
+      });
+    assert.equal(run({ agent_id: "a1" }).status, 0);
+    assert.equal(run({}).status, 2);
+  });
+  // レビュー2回目の指摘4：裏の処理の進み具合を読む道具・MCP の読むだけの道具（小文字と _ の名前）も通す
+  for (const tool of ["TaskOutput", "TaskList", "TaskGet", "BashOutput", "mcp__claude-artifacts__read_artifact", "mcp__claude-artifacts__list_files", "mcp__claude-artifacts__get_artifact"])
+    test(`読むだけの道具は通す（2回目の指摘4）：${tool}`, () => {
+      assert.equal(runHook([stopSummary, queued("一覧で見せて")], tool).status, 0);
     });
-    assert.equal(r.status, 0);
+  // レビュー2回目の指摘1：answer-first が止めた回は、no-idle-stop が返答を終えるのを止めない（2つの Hook が逆を言わない）
+  test("no-idle-stop：答えを求めるメッセージが届いた回は、裏の処理がなくても返答を終えてよい（2回目の指摘1）", () => {
+    const noIdle = fileURLToPath(new URL("../../.claude/hooks/no-idle-stop.mjs", import.meta.url));
+    const run = (lines) => {
+      const file = path.join(dir, `idle-${Math.random().toString(36).slice(2)}.jsonl`);
+      writeFileSync(file, lines.join("\n"));
+      return spawnSync(process.execPath, [noIdle], {
+        input: JSON.stringify({
+          background_tasks: [],
+          session_crons: [],
+          last_assistant_message: "## 途中のメッセージへの答え\n- 一覧で見せて：表のとおり",
+          transcript_path: file,
+        }),
+        encoding: "utf8",
+      });
+    };
+    assert.equal(run([stopSummary, assistant, queued("一覧で見せて")]).status, 0);
+    assert.equal(run([stopSummary, assistant, queued("開始日と期限を更新して。")]).status, 2);
   });
   test("止める文に「直す行だけ」を書く（設計案の 3）", () => {
     assert.match(runHook([stopSummary, queued("一覧で見せて")]).stderr, /直す行だけ/);
