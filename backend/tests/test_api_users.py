@@ -21,7 +21,7 @@ from app.main import create_app
 from app.models import Assessment, AssessmentEditor, AuditLog, Company, MeasureItem, User
 from app.security import hash_password, verify_password
 from app.seed import seed
-from tests.api_helpers import Api
+from tests.api_helpers import Api, sql_api
 from tests.conftest import (
     TEST_DB,
     alembic_config,
@@ -355,7 +355,7 @@ def test_two_admins_cannot_remove_each_other(
 
     def run(caller: int, target: int, body: dict) -> None:
         with maker() as s:
-            api = Api(client, s)
+            api = sql_api(client, s)
             headers = api.headers_for(s.get(User, caller))  # type: ignore[arg-type]
             s.rollback()
             res = api.client.patch(f"{USERS}/{target}", json=body, headers=headers)
@@ -396,7 +396,7 @@ def test_simultaneous_same_email_is_409(concurrent_engine: Engine) -> None:
 
     def run(email: str) -> None:
         with maker() as s:
-            headers = Api(client, s).headers(email)
+            headers = sql_api(client, s).headers(email)
         results.append(client.post(USERS, json=body, headers=headers).status_code)
 
     # 同じメールアドレスを、確定しないまま入れておく。2つの追加は索引で待ち、取り消すと競う
@@ -452,7 +452,7 @@ def test_admin_removed_while_waiting_cannot_create(
         admin = s.scalars(select(User).where(User.email == A_ADMIN)).one()
         admin.is_active, admin.role = True, "supplier_admin"
         s.commit()
-        headers = Api(client, s).headers(A_ADMIN)
+        headers = sql_api(client, s).headers(A_ADMIN)
         admin_id, company_id = admin.id, admin.company_id
         before = s.scalar(select(func.count()).select_from(User))
     results: list[int] = []
@@ -486,7 +486,7 @@ def test_user_deactivated_while_waiting_cannot_change_password(
         user = s.scalars(select(User).where(User.email == A_EDITOR)).one()
         user.is_active = True
         s.commit()
-        headers = Api(client, s).headers(A_EDITOR)
+        headers = sql_api(client, s).headers(A_EDITOR)
         user_id, old = user.id, user.password_hash
         logged = s.scalar(select(func.count()).select_from(AuditLog))
     results: list[int] = []
@@ -527,7 +527,7 @@ def start_call(eng: Engine, route: Route, email: str) -> tuple[threading.Thread,
         user.is_active = True
         user.role = {A_EDITOR: "editor", A_APPROVER: "approver", REVIEWER: "reviewer"}[email]
         s.commit()
-        headers = Api(client, s).headers(email)
+        headers = sql_api(client, s).headers(email)
         params = route.own(s)
         body = route.body(s) if route.body else None
         user_id = user.id

@@ -62,6 +62,13 @@ class Api:
         return self.client.post(path, json=body, headers=headers or self.headers(email))
 
 
+def sql_api(client: Any, session: Session) -> Api:
+    """保存先を PostgreSQL にした Api（同時の操作のテストなど、PostgreSQL だけで流すテスト用）"""
+    from app.repository import SqlRepository
+
+    return Api(client, session, repo=lambda: SqlRepository(session))
+
+
 @pytest.fixture
 def db_session(conn: Connection) -> Iterator[Session]:
     with Session(bind=conn, join_transaction_mode="create_savepoint") as session:
@@ -78,7 +85,6 @@ def make_api(session: Session, dynamo: tuple[Any, Any] | None = None) -> Api:
     from app.config import get_settings
     from app.deps import get_db, get_repo
     from app.main import create_app
-    from app.repository import SqlRepository
 
     app = create_app(get_settings())
 
@@ -87,7 +93,7 @@ def make_api(session: Session, dynamo: tuple[Any, Any] | None = None) -> Api:
 
     app.dependency_overrides[get_db] = override_db
     if dynamo is None:
-        return Api(TestClient(app), session, repo=lambda: SqlRepository(session))
+        return sql_api(TestClient(app), session)
 
     from app.dynamo_repository import DynamoRepository
     from tests import dynamo_sync

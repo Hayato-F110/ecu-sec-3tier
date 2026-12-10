@@ -12,7 +12,7 @@ from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Assessment, AssessmentEntry, AuditLog, Company, Ecu, MeasureItem, User
-from tests.api_helpers import Api
+from tests.api_helpers import Api, sql_api
 from tests.permissions_table import (
     A_ADMIN,
     B_ADMIN,
@@ -125,7 +125,7 @@ def test_admin_removed_while_waiting_cannot_register(
         admin = s.scalars(select(User).where(User.email == OEM_ADMIN)).one()
         admin.is_active, admin.role = True, "sys_admin"
         s.commit()
-        api = Api(client, s)
+        api = sql_api(client, s)
         headers, body, n = api.headers(OEM_ADMIN), body_of(api, path), counts(s)
         company_id, admin_id = admin.company_id, admin.id
     results: list[int] = []
@@ -361,7 +361,7 @@ def test_simultaneous_duplicates_are_409(concurrent_engine: Engine, path: str) -
         admin = s.scalars(select(User).where(User.email == OEM_ADMIN)).one()
         admin.is_active, admin.role = True, "sys_admin"
         s.commit()
-        api = Api(client, s)
+        api = sql_api(client, s)
         headers, body = api.headers(OEM_ADMIN), body_of(api, path)
         company_id = admin.company_id
     results: list[int] = []
@@ -419,7 +419,7 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
     次の版の申請は、新しい項目を埋めるまで 409"""
     client, maker = client_on(concurrent_engine), sessionmaker(concurrent_engine)
     with maker() as s:
-        api = Api(client, s)
+        api = sql_api(client, s)
         for email, role in ((OEM_ADMIN, "sys_admin"), (A_APPROVER, "approver")):
             user = s.scalars(select(User).where(User.email == email)).one()
             user.is_active, user.role = True, role
@@ -495,7 +495,7 @@ def test_registration_and_other_work_do_not_block_each_other(
     """登録と、保存・申請・承認・コメントを同時に流しても、止まらない・500 にならない"""
     client, maker = client_on(concurrent_engine), sessionmaker(concurrent_engine)
     with maker() as s:
-        api = Api(client, s)
+        api = sql_api(client, s)
         admin = s.scalars(select(User).where(User.email == OEM_ADMIN)).one()
         admin.is_active, admin.role = True, "sys_admin"
         s.commit()
