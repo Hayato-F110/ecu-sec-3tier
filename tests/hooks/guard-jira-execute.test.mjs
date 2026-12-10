@@ -165,4 +165,23 @@ describe("main-checkout-stale：元の場所が古い版なら警告する（SC3
     git("checkout", "-q", "-B", "main", oldCommit);
     assert.notEqual(runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, env).stdout, "");
   });
+  test("15：レビュー2回目の指摘1：一度新しくなったあと、同じ古い版にまた戻ったら、もう一度知らせる", () => {
+    const env = { CLAUDE_PROJECT_DIR: work, MAIN_CHECKOUT_STALE_STATE_DIR: `${work}state-15/` };
+    const post = () => runHook("main-checkout-stale.mjs", { hook_event_name: "PostToolUse" }, env).stdout;
+    git("checkout", "-q", "--detach", oldCommit);
+    assert.notEqual(post(), "");
+    git("checkout", "-q", "--detach", newCommit);
+    assert.equal(post(), "");
+    git("checkout", "-q", "--detach", oldCommit);
+    assert.notEqual(post(), "");
+  });
+  test("16：レビュー2回目の指摘5：状態のファイルを書けなくても、知らせは出す", () => {
+    git("checkout", "-q", "--detach", oldCommit);
+    // 状態の場所にファイルを置き、その下にフォルダを作れなくする
+    const blocker = `${work}state-16-file`;
+    writeFileSync(blocker, "x");
+    const r = runHook("main-checkout-stale.mjs", { hook_event_name: "SessionStart" }, { CLAUDE_PROJECT_DIR: work, MAIN_CHECKOUT_STALE_STATE_DIR: `${blocker}/sub` });
+    assert.equal(r.status, 0);
+    assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /古い/);
+  });
 });

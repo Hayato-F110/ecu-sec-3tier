@@ -67,14 +67,25 @@ const main = async () => {
   const root = process.env.CLAUDE_PROJECT_DIR || input.cwd;
   if (typeof root !== "string" || root === "") return;
   const state = staleState(root);
-  if (state === null) return;
-  const hookEventName = input.hook_event_name === "SessionStart" ? "SessionStart" : "PostToolUse";
   const file = stateFile(root);
+  // 新しくなったら、覚えた状態を空にする（同じ古い版にまた戻ったときに、もう一度知らせるため。レビュー2回目の指摘1）
+  const remember = (key) => {
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, key);
+    } catch {
+      // 覚えられなくても、知らせは出す（レビュー2回目の指摘5）
+    }
+  };
+  if (state === null) {
+    if (lastKey(file) !== "") remember("");
+    return;
+  }
+  const hookEventName = input.hook_event_name === "SessionStart" ? "SessionStart" : "PostToolUse";
   // 会話の始めは毎回知らせる。道具の後は、前に知らせた状態と違うときだけ
   if (hookEventName === "PostToolUse" && lastKey(file) === state.key) return;
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, state.key);
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: state.warning } }));
+  remember(state.key);
 };
 
 // テストから import したときは動かさない（ほかの Hook と同じ書き方）
