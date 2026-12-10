@@ -171,6 +171,22 @@ export const findSprintMove = (toolName, toolInput) => {
   return [];
 };
 
+/**
+ * 課題を作る操作なら、その入力を返す（SC3-82）。createJiraIssue はそのまま、汎用の書き込み（executeWrite）で
+ * name が createJiraIssue のものは inputs（2026-12-10 に discover で確かめた。課題を作る操作は createJiraIssue だけで、
+ * createJiraIssueLink・createJiraIssueRemoteIssueLink は課題を作らない）。それ以外は null
+ */
+export const createInputOf = (toolName, toolInput) => {
+  const name = String(toolName ?? "");
+  if (name.endsWith("__createJiraIssue")) return toolInput ?? {};
+  if (name.endsWith("__executeWrite") && String(toolInput?.name ?? "").trim().toLowerCase() === "createjiraissue")
+    return toolInput.inputs;
+  return null;
+};
+
+/** 汎用の書き込みで作るときに、プロジェクトのキーが読めるか（読めなければ止める側に倒す。SC3-82） */
+const readable = (input) => !!input && typeof input === "object" && typeof input.projectKey === "string";
+
 const readStdin = async () => {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -187,17 +203,25 @@ const main = async () => {
     );
     process.exit(BLOCK);
   }
-  if (!String(input.tool_name ?? "").endsWith("createJiraIssue")) return;
+  const create = createInputOf(input.tool_name, input.tool_input);
+  if (create === null) return;
+  if (String(input.tool_name ?? "").endsWith("__executeWrite") && !readable(create)) {
+    process.stderr.write(
+      "止めました（SC3-82）：汎用の書き込み（executeWrite）で課題を作る入力の形が読めないため、ポイント・期限・開始日を確かめられません。" +
+        "inputs に projectKey（文字列）と fields の一覧を入れるか、createJiraIssue で作ってください。\n",
+    );
+    process.exit(BLOCK);
+  }
   // 両方の理由を 1 つの文にまとめる（片方を直して、もう片方でまた止まらないように）
   const messages = [];
-  if (findSprintAssignment(input.tool_input).length > 0) {
+  if (findSprintAssignment(create).length > 0) {
     messages.push(
       "Jira の課題を作るときに、スプリントを指定しています（assignToSprint かスプリントの欄）。" +
         "途中で見つけた課題は、今のスプリントに入れずバックログへ置きます（スプリント3のふりかえり I1・NORI-90）。" +
         "スプリントの指定を外して作り直してください。スプリントに入れたいときは、作ったあとでオーナーに聞き、オーナーが入れます。",
     );
   }
-  const reasons = findMissingJiraFields(input.tool_input);
+  const reasons = findMissingJiraFields(create);
   if (reasons.length > 0) {
     messages.push(missingFieldsMessage(reasons));
   }
