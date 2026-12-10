@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1581
+          python3 tools/ci/report.py test-results --min-tests ci.xml=96 --min-tests docs.xml=25 --min-tests api.xml=1590
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -148,6 +148,60 @@ jobs:
           path: test-results/
           if-no-files-found: error
           retention-days: 90
+
+  api-dynamodb: # 同じ API のテストを、保存先を DynamoDB Local にして流す（SC3-22 の S2）
+    runs-on: ubuntu-24.04
+    # API の仕事と同時に流す。手元で 26 分かかった（12/9）ので、API の仕事（30 分）とは別の上限にする
+    timeout-minutes: 45
+    env:
+      POSTGRES_DB: ecu_sec
+      POSTGRES_USER: ecu_sec_ci
+      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（SC3-27。compose が必ず要る）
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.14"
+          enable-cache: false # 前の実行の保存物を使わない
+          require-checksums: true # 取ってきた uv が、知っているハッシュと合わなければ失敗にする
+      - name: この実行だけのパスワードと鍵を作る
+        run: |
+          mkdir -p test-results
+          for name in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: DB と DynamoDB Local を起動する（テストのデータは PostgreSQL に入れてから DynamoDB へ写す）
+        run: docker compose --profile dynamodb up -d --wait db dynamodb
+      - name: 部品を入れる（uv.lock のとおり）
+        working-directory: backend
+        run: uv sync --locked
+      - name: API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）
+        working-directory: backend
+        run: >-
+          uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml
+          > ../test-results/api-dynamodb.txt 2>&1
+      - name: 結果のまとめ（他社のデータは 404 のテストの件数も見る）
+        id: report
+        if: always()
+        run: >-
+          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1540
+          --require test_other_company_data_is_404_on_every_route_with_ids=11
+          --require test_other_company_looks_the_same_as_missing=11
+          --require test_permission_table=120
+          --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-api-dynamodb
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90 # 公開リポジトリの上限
 
   web: # 画面（React）
     runs-on: ubuntu-24.04
@@ -269,7 +323,7 @@ jobs:
           retention-days: 90
 
   ci-ok: # 全部の job が成功したときだけ緑（飛ばされた・取り消された job も赤）
-    needs: [hooks, api, web, infra]
+    needs: [hooks, api, api-dynamodb, web, infra]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -277,4 +331,4 @@ jobs:
       - name: 全部の job の結果を見る
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: echo "$RESULTS" | jq -e 'length == 4 and all(.[]; .result == "success")'
+        run: echo "$RESULTS" | jq -e 'length == 5 and all(.[]; .result == "success")'

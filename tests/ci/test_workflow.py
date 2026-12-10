@@ -21,6 +21,10 @@ WORKFLOWS = sorted(
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 GATE = "ci-ok"
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+# 時間の上限を 30 分より長くしてよい仕事（名前 → 分）。DynamoDB Local で全部の API のテストを
+# 流すと手元で 26 分かかるため、別の仕事にして 45 分までとした
+# （スプリント6のふりかえり O3、2026-12-09 オーナー承認）
+LONG_JOBS = {"api-dynamodb": 45}
 USES_WITH_VERSION = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
 
 
@@ -82,8 +86,9 @@ def problems(flow: dict, text: str) -> list[str]:
             found.append(f"{name}：job ごとの権限を足さない")
         if job.get("runs-on") != "ubuntu-24.04":
             found.append(f"{name}：OS を ubuntu-24.04 に固定する")
-        if not 1 <= job.get("timeout-minutes", 0) <= 30:
-            found.append(f"{name}：時間の上限を 30 分までで置く")
+        limit = LONG_JOBS.get(name, 30)
+        if not 1 <= job.get("timeout-minutes", 0) <= limit:
+            found.append(f"{name}：時間の上限を {limit} 分までで置く")
         if job.get("continue-on-error"):
             found.append(f"{name}：失敗を見のがさない")
         if "defaults" in job:
@@ -177,6 +182,10 @@ LOOSEN: dict[str, Callable[[dict], None]] = {
     "job を飛ばす": lambda f: put(first_job(f), "if", "false"),
     "OS を固定しない": lambda f: put(first_job(f), "runs-on", "ubuntu-latest"),
     "時間の上限を外す": lambda f: first_job(f).pop("timeout-minutes"),
+    "ほかの仕事の上限を 30 分より長くする": lambda f: put(first_job(f), "timeout-minutes", 31),
+    "長い仕事の上限を例外より長くする": lambda f: put(
+        f["jobs"]["api-dynamodb"], "timeout-minutes", 46
+    ),
     "集計から1つ外す": lambda f: f["jobs"][GATE]["needs"].pop(),
     "集計が飛ばされる": lambda f: f["jobs"][GATE].pop("if"),
     "集計の job を消す": lambda f: f["jobs"].pop(GATE),
