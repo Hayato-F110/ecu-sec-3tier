@@ -109,6 +109,19 @@ describe("link-paths", () => {
       assert.deepEqual(bad("```\n[a](nai.md)\n```"), []);
       assert.deepEqual(bad("> ```\n> [a](nai.md)\n> ```"), []);
     });
+    test("レビュー1回目：根の直下のファイルの行の指定（README.md:10）は絶対パスとみなさない", () => {
+      const rootFiles = (p) => ["README.md", "CLAUDE.md"].includes(p);
+      for (const link of ["README.md:10", "CLAUDE.md:12-20", "README.md#L3"])
+        assert.deepEqual(findBrokenLinks(`[a](${link})`, rootFiles), [], link);
+    });
+    test("レビュー1回目：逆引用符の中のリンクの書き方は見ない", () => {
+      assert.deepEqual(bad("`[a](docs/nai.md)` の形は止める。`](…)` を取り出す"), []);
+      assert.deepEqual(bad("``[a](docs/nai.md)``"), []);
+    });
+    test("レビュー1回目：.. があってもプロジェクトの中に留まるなら、あるかだけを見る", () => {
+      assert.deepEqual(bad("[a](docs/../docs/spec.md)"), []);
+      assert.deepEqual(bad("[a](docs/../docs/nai.md)"), ["docs/../docs/nai.md"]);
+    });
     test("同じリンクは1回だけ数える。文がない入力では止めない", () => {
       assert.deepEqual(bad("[a](docs/nai.md) [b](docs/nai.md#L3)"), ["docs/nai.md"]);
       for (const t of [undefined, null, "", 3]) assert.deepEqual(bad(t), []);

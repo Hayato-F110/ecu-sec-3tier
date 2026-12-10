@@ -5,8 +5,9 @@
 // SC3-84（2026-12-10 にオーナーが承認）：リンク先がプロジェクトの根から開けない（ない・.. で外に出る・絶対パス）ときも止める。
 //       URL・メール・ページの中の見出しへのリンクと、コードブロックの中は見ない。
 // 入力の形は https://code.claude.com/docs/en/hooks で確かめた（Stop は last_assistant_message・stop_hook_active を受け取る）。
-// 見ないもの：コードブロックの中、空白を含む逆引用符（コマンドなど）、/ を含まない名前、終わりの / を除くと / がないフォルダー
-// （docs/ など）、プロジェクトの外、途中の返答、止めたあとの書き直しの返答（止め続けないため）。
+// リンクのないパスの確かめで見ないもの：コードブロックの中、空白を含む逆引用符（コマンドなど）、/ を含まない名前、
+// 終わりの / を除くと / がないフォルダー（docs/ など）、プロジェクトの外のパス（文字で書いたもの）。
+// どちらの確かめも、途中の返答と、止めたあとの書き直しの返答（止め続けないため）は見ない。
 
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -50,8 +51,16 @@ export const findUnlinkedPaths = (text, exists) => {
 
 /** 見ないリンク：URL・メール・ページの中の見出し */
 const isWebLink = (url) => /^(?:https?:|mailto:|#)/i.test(url);
-/** 絶対パス（C:/・C:\・/c/・/・~・\\・file: など、ほかの書き方のリンク） */
-const isAbsolute = (url) => /^(?:[a-z]:[\\/]|[/\\~]|[a-z][a-z0-9+.-]+:)/i.test(url);
+/**
+ * 絶対パス（C:/・C:\・/c/・/・~・\\・file: など、ほかの書き方のリンク）。
+ * 「README.md:10」のような根の直下のファイルの行の指定は、: のあとが数字なので含めない（レビュー1回目の指摘1）
+ */
+const isAbsolute = (url) => /^(?:[a-z]:[\\/]|[/\\~]|[a-z][a-z0-9+.-]+:(?!\d))/i.test(url);
+/** .. をたどると、プロジェクトの根より外に出るか（中に留まる .. は、あるかだけを見る。レビュー1回目の指摘3） */
+const leavesProject = (p) => {
+  const n = path.posix.normalize(p);
+  return n === ".." || n.startsWith("../");
+};
 
 /**
  * プロジェクトの根から開けないリンクの一覧（SC3-84。重なりは1つに）。
@@ -59,13 +68,14 @@ const isAbsolute = (url) => /^(?:[a-z]:[\\/]|[/\\~]|[a-z][a-z0-9+.-]+:)/i.test(u
  */
 export const findBrokenLinks = (text, exists) => {
   if (typeof text !== "string") return [];
-  const plain = text.replace(/^[ \t>]*(```+|~~~+)[\s\S]*?^[ \t>]*\1/gm, "");
+  // コードブロックと、逆引用符の中（リンクの書き方の例を書いた文）は見ない（レビュー1回目の指摘2）
+  const plain = text.replace(/^[ \t>]*(```+|~~~+)[\s\S]*?^[ \t>]*\1/gm, "").replace(/(`+)[^`\n]*?\1/g, "");
   const found = new Map();
   for (const m of plain.matchAll(/\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g)) {
     const url = m[1];
     if (isWebLink(url)) continue;
     const p = normalize(decode(url));
-    const broken = isAbsolute(url) || p.split("/").includes("..") || !exists(p);
+    const broken = isAbsolute(url) || leavesProject(p) || !exists(path.posix.normalize(p));
     if (broken && !found.has(p)) found.set(p, url.replace(/#.*$/, ""));
   }
   return [...found.values()];
