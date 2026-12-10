@@ -5,7 +5,9 @@
 //       設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：言葉の一覧で見分ける・すべての道具を止める）。
 // 区切り：返答を終えると記録に stop_hook_summary が残り、次の回では数えない（answer-in-final と同じ数え方）。
 // 裏の処理は、返答を終えても通知で続きを始められるので、止めても作業は止まらない。
-// 抜け道：一覧にない言い方は止まらない（見つけたら ASK_WORDS に足す。plain-terms.json と同じ運用）。
+// 見ないもの：サブエージェントの道具（input に agent_id がある。返答を終えて答える相手ではないため。レビュー1回目）、
+//             貼り付け・コードブロック・URL の中（ログの「?」などで止めないため。レビュー1回目）。
+// 抜け道：一覧にない言い方は止まらない（見つけたら ASK_PATTERNS に足す。plain-terms.json と同じ運用）。
 
 import { readFileSync } from "node:fs";
 
@@ -13,14 +15,32 @@ import { queuedMessagesOfThisTurn } from "./answer-in-final.mjs";
 
 const BLOCK = 2;
 
-// 答えを求める言葉（12/9・12/10 に作業を続けて待たせた実際のメッセージから）
-const ASK_WORDS = ["表", "一覧", "見せて", "教えて", "説明", "どこまで", "残り", "状況", "正しい", "未実施", "なぜ"];
+// 答えを求める頼み方（承認した言葉：表・一覧・見せて・教えて・説明・どこまで・残り・状況・正しい・？）。
+// 言葉だけで見ると「残りも進めて」「一覧を更新して」のような作業の依頼まで止めるので、頼み方の形で見る（レビュー1回目）
+const ASK_PATTERNS = [
+  /表で|表に(し|まと|出)|一覧表|表を(見せ|出|作)/,
+  /一覧(で|に(し|まと)|化|を(見せ|出|教))/,
+  /見せて/,
+  /教えて/,
+  /説明(して|を(して|お願い|ください))/,
+  /どこまで/,
+  /残り(は|を(見せ|教え|出))/,
+  /状況(は|を(見せ|教え))/,
+  /正しい[か?]/,
+];
 
-/** 答え（表示・一覧・説明）を求めるメッセージか。言葉を含むか、どれかの行が ？ か ? で終わる */
+/** 貼り付け・コードブロック・URL を除いた、オーナー自身の文 */
+const ownWords = (text) =>
+  text
+    .replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content>/g, "\n")
+    .replace(/```[\s\S]*?```/g, "\n")
+    .replace(/https?:\/\/\S+/g, " ");
+
+/** 答え（表示・一覧・説明）を求めるメッセージか。頼み方の形を含むか、どれかの行が ？ か ? で終わる */
 export const asksForAnswer = (text) => {
   if (typeof text !== "string") return false;
-  const t = text.normalize("NFKC");
-  return ASK_WORDS.some((w) => t.includes(w)) || t.split(/\r?\n/).some((line) => /\?\s*$/.test(line));
+  const t = ownWords(text.normalize("NFKC"));
+  return ASK_PATTERNS.some((p) => p.test(t)) || t.split(/\r?\n/).some((line) => /\?\s*$/.test(line));
 };
 
 /** この回に届いた、答えを求めるメッセージの一覧 */
@@ -35,13 +55,15 @@ const readStdin = async () => {
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (typeof input.transcript_path !== "string") return;
+  // サブエージェントの道具は止めない（オーナーに答えるのは本体の会話のため）
+  if (input.agent_id !== undefined) return;
   const asks = findAnswerRequests(readFileSync(input.transcript_path, "utf8"));
   if (asks.length === 0) return;
   const short = (q) => `- ${q.replace(/\s+/g, " ").slice(0, 80)}`;
   process.stderr.write(
     `止めました（SC3-83）：作業の途中に、答えを求めるオーナーのメッセージが届いています：\n${asks.map(short).join("\n")}\n` +
       "道具を呼ばずに、この回の返答を終えて答えてください（合間の文はオーナーの画面で折りたたまれて見えないことがある）。" +
-      "裏の処理は、終わると通知で続きを始められます。答えは「## 途中のメッセージへの答え」に書きます。\n",
+      "裏の処理は、終わると通知で続きを始められます。答えは「## 途中のメッセージへの答え」に、直す行だけを書きます。\n",
   );
   process.exit(BLOCK);
 };

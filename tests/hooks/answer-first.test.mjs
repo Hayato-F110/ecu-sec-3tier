@@ -2,10 +2,10 @@
 // 設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：Q1 は言葉の一覧で見分ける、Q2 はすべての道具を止める）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { asksForAnswer, findAnswerRequests } from "../../.claude/hooks/answer-first.mjs";
@@ -21,6 +21,7 @@ const assistant = JSON.stringify({ type: "assistant", message: { content: [{ typ
 
 const hook = fileURLToPath(new URL("../../.claude/hooks/answer-first.mjs", import.meta.url));
 const dir = mkdtempSync(path.join(os.tmpdir(), "answer-first-"));
+after(() => rmSync(dir, { recursive: true, force: true })); // 一時の記録を残さない（指摘8）
 const runHook = (lines, toolName = "Bash") => {
   const file = path.join(dir, `t-${Math.random().toString(36).slice(2)}.jsonl`);
   writeFileSync(file, lines.join("\n"));
@@ -41,6 +42,7 @@ describe("answer-first：答えを求めるメッセージか", () => {
     "今どこまで進んだ？",
     "残りの作業を見せて",
     "なぜ落ちたか説明して",
+    "これで合ってる？", // 全角の？だけで終わる（言葉の一覧にない。レビュー1回目の指摘7）
   ]) {
     test(`答えを求める：${text.replace(/\n/g, " ")}`, () => assert.equal(asksForAnswer(text), true));
   }
@@ -50,6 +52,17 @@ describe("answer-first：答えを求めるメッセージか", () => {
     "スプリント7の各作業項目の開始日と期限を更新して。",
     "スプリント7を開始した。",
     "効率を上げるところは3つあります\nOK",
+    // 言葉を含むが、答えではなく作業を頼んでいる（レビュー1回目の指摘1）
+    "残りの課題も進めて",
+    "一覧を更新して",
+    "表の列を足して",
+    "説明は不要、続けて",
+    "代表と発表の資料を直して",
+    "?の記号を消して", // ? が行の途中（指摘7）
+    // 貼り付け・コード・URL の中の ? や言葉（指摘4）
+    "このログで CI を直して\n<pasted_content>\nGET /api/items?\n状況は failed\n</pasted_content>",
+    "この URL を開いて https://example.com/a?b=1\n直して",
+    "このコマンドで直して\n```\ngrep -n 'x?'\n```",
   ]) {
     test(`作業の依頼・返事は止めない：${text.replace(/\n/g, " ")}`, () => assert.equal(asksForAnswer(text), false));
   }
@@ -79,6 +92,18 @@ describe("answer-first：Hook として動かす", () => {
   });
   test("作業の依頼のあとは止めない", () => {
     assert.equal(runHook([stopSummary, queued("開始日と期限を更新して。")]).status, 0);
+  });
+  test("サブエージェントの道具（agent_id がある）は止めない（指摘3）", () => {
+    const file = path.join(dir, "sub.jsonl");
+    writeFileSync(file, [stopSummary, queued("終了日を教えて。")].join("\n"));
+    const r = spawnSync(process.execPath, [hook], {
+      input: JSON.stringify({ tool_name: "Read", agent_id: "a1", transcript_path: file }),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0);
+  });
+  test("止める文に「直す行だけ」を書く（設計案の 3）", () => {
+    assert.match(runHook([stopSummary, queued("一覧で見せて")]).stderr, /直す行だけ/);
   });
   test("記録が読めないときは止めない（応答を止め続けないため）", () => {
     const r = spawnSync(process.execPath, [hook], {
