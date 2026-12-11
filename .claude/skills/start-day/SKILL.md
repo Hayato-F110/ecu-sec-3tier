@@ -10,7 +10,7 @@ argument-hint: "[確認だけ]"
 1. `date` で今日の日付と時刻を確かめる（記憶や推測で書かない）
 2. 読む：`docs/handoff.md`（最初に）、`CLAUDE.md`、最新の `docs/devlog/YYYY-MM-DD.md`、`docs/schedule.md`（Day ごとの「やること」と「その日の完了条件」）
 3. `git status`・`git branch -a`・`gh pr list` で、作業中のブランチと未マージの PR を確かめる。`.claude/agent-reports/` に 48 時間の中のサブエージェントの報告があれば一覧にし、引き継ぎに「受け取れていない」とある報告がないか確かめる
-4. Jira で、今のスプリントの課題の状態を確かめる（`searchJiraIssuesUsingJql`、`project = <キー> AND sprint in openSprints()`。キーは `.claude/hooks/project.json`）。引き継ぎと違う点があれば知らせる。スプリントの日付は Jira から読む（引き継ぎの日付は古いことがある）。**完了していない課題は、説明（`description`）とリンク（`issuelinks`）も全部読む**（`fields` に `summary`・`status`・`duedate`・`description`・`issuelinks` を指定する。続きのページがあれば最後まで読む）。「一緒に進める課題」「先に終える課題」「始める前に見直すこと」を、7 の作業の順番に使う（状態だけでは、一緒に進める課題や順番の条件が見えないため）
+4. Jira で、今のスプリントの課題の状態を確かめる（`searchJiraIssuesUsingJql`、`project = <キー> AND sprint in openSprints()`。キーは `.claude/hooks/project.json`）。**0件なら、未開始のスプリントも調べる**（`sprint in futureSprints()`。スプリントの欄は `customfield_10020` を指定し、応答の `customFields` の中にある。2026-12-10 に、開始前のスプリント7を「ない」と言い切ったため）。未開始なら、開始をオーナーに頼む（Claude からは開始できない）。引き継ぎと違う点があれば知らせる。スプリントの日付は Jira から読む（引き継ぎの日付は古いことがある）。**完了していない課題は、説明（`description`）とリンク（`issuelinks`）も全部読む**（`fields` に `summary`・`status`・`duedate`・`description`・`issuelinks` を指定する。続きのページがあれば最後まで読む）。「一緒に進める課題」「先に終える課題」「始める前に見直すこと」を、7 の作業の順番に使う（状態だけでは、一緒に進める課題や順番の条件が見えないため）
 5. **AWS を使う日（Day 12〜17）なら**、作業の前に `/aws-session 開始` の手順をオーナーと行う
 6. **Claude Code の新機能**：`.claude/skills/whats-new/SKILL.md` を読み、その手順で調べる（`/whats-new` は Claude からは呼べない設定なので、ファイルを読んで行う。2026-11-30 にオーナーが、毎日の始めに含めると決めた）。公式の変更履歴が読めないときは「確かめられなかった」と書いて、次へ進む。devlog に書いたメモは、whats-new の手順5のとおり、すぐに文書だけの PR でコミットしてマージする（`/end-day` まで残さない。2026-12-02 にオーナーが決めた）
 7. 次を簡潔に示す
