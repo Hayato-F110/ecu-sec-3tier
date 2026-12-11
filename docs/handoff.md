@@ -15,7 +15,7 @@
 | SC3-22 | `feature/SC3-22-repository`（`.claude/worktrees/SC3-22`）。eee98b7 が先頭、push は 3dc1651 まで | eee98b7 で全部のテスト：PostgreSQL 1590・DynamoDB 1540 すべて通過（`tmp/sc3-22-all-eee98b7-*.txt`） | push（`git push origin feature/SC3-22-repository:refs/heads/feature/SC3-22-repository`）→ `/code-review` 2回目 → PR（テストの記録）→ SC3-23 と合わせて `/aws-session` |
 | SC3-83 | `feature/SC3-83-answer-first`（`.claude/worktrees/SC3-83`。28188e8 まで push 済み） | レビュー2回で終了。Hook のテスト 305 件通過 | origin/main を取り込む（`hooks.xml` の件数がぶつかる。全体のテストで数え直す）→ PR（最後のレビューのあとに直したので「直しの証拠の表」。マージはオーナー）。直しを戻すと落ちるテストは `tests/hooks/answer-first.test.mjs` の「no-idle-stop：答えを求める…」「読むだけの道具は通す（2回目の指摘4）」・サブエージェントのテスト |
 | SC3-75 | `feature/SC3-75-drive-path`（`.claude/worktrees/SC3-75`。95b4ddf push 済み） | 作りとテスト 7 件 | 全体のテスト・`hooks.xml` の件数・`docs/claude-setup.md`・`docs/test-plans/SC3-75.md`・`/code-review`（2回まで）・PR |
-| SC3-81 | まだ作っていない | 進行中。設計案は承認済み（案 A：`...HEAD` は呼んだ場所の今のブランチで数える。記録の `gitBranch` は呼んだ場所とずれるので使わない） | テストから |
+| SC3-81 | `feature/SC3-81-review-head`（`.claude/worktrees/SC3-81`） | 12/11 にオーナーが案 C を承認（作りは変えず、テスト B18・B19・B21・B22 を足し、原因を `docs/test-plans/SC3-81.md` に書く）。案 A は採らない。レビュー2回で終了 | PR（最後のレビューのあとにテストを直したので「直しの証拠の表」。マージはオーナー）→ 完了の表 |
 | SC3-23 | まだ作っていない | 進行中。Q1＝A（決めた印のヘッダーを API で確かめる）、Q2＝**共通の部品（module）にまとめる**（12/10 オーナー） | 設計案（`tmp/plan-SC3-23.md`）を module の形に直してから作る |
 
 ## 次にやること（12/11）
