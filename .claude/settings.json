@@ -4,6 +4,17 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/answer-first.mjs"],
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Read|Edit|Write|MultiEdit|Grep|Glob|Bash|PowerShell",
         "hooks": [
           {

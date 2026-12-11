@@ -12,6 +12,8 @@
 // 弱い点：この Hook が止めたあとの返答は stop_hook_active が真になり、japanese-reply・plain-terms・
 //         wait-needs-next・link-paths が調べない（それらは止めたあとの再実行を通す作り）。SC3-46 で受け入れた残るリスク（表の Hook の節）。
 
+import { readFileSync } from "node:fs";
+
 const BLOCK = 2;
 
 const ENDED = new Set(["completed", "failed", "killed", "stopped", "cancelled"]);
@@ -74,10 +76,25 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+/**
+ * この回に、答えを求めるオーナーのメッセージが届いているか（answer-first が作業の道具を止め、返答を終えて答えさせる回）。
+ * そのときは返答を終えるのを止めない（2つの Hook が逆を言わないように。SC3-83 のレビュー2回目の指摘1）。読めなければ false
+ */
+const answeringOwner = async (transcriptPath) => {
+  if (typeof transcriptPath !== "string") return false;
+  try {
+    const { findAnswerRequests } = await import("./answer-first.mjs");
+    return findAnswerRequests(readFileSync(transcriptPath, "utf8")).length > 0;
+  } catch {
+    return false;
+  }
+};
+
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   const reason = idleStopReason(input);
   if (reason === null) return;
+  if (await answeringOwner(input.transcript_path)) return;
   process.stderr.write(
     `止めました：${reason}（CLAUDE.md「承認を待たずに進める」「応答を遅くしない」）。` +
       "返答を終えずに、次の課題を今すぐ進めてください（オーナーの承認が要る作業は始めない）。" +
