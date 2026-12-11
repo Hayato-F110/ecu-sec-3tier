@@ -857,6 +857,83 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(run(`origin/main...${X}`), false);
       assert.equal(run("origin/main...feature/SC3-98-y"), true);
     });
+    test("B18 前の会話で作業場所で ...HEAD と呼んだレビューと直しの証拠の表があれば通す（SC3-81。12/7 の SC3-27 の形）", () => {
+      // 記録のブランチ名（gitBranch）は呼んだ場所とずれることがある（12/10 に分かった）ので、main にしておく
+      const past = reviewArgs(WT, "high origin/main...HEAD", "p").map((e) => ({ ...e, gitBranch: "main", timestamp: "2026-11-22T12:00:00Z" }));
+      const fix = { ...bash(WT, 'git commit -m "fix"', "f"), timestamp: "2026-11-22T13:00:00Z" };
+      const run = (pastList, extra = {}) =>
+        reviewDecision({
+          ...base,
+          cwd: WT,
+          placeDir: WT,
+          branch: X,
+          repoRoot: MAIN,
+          entries: [fix],
+          branchStart,
+          lastCommit: "2026-11-22T13:00:00Z",
+          pastEntries: [pastList],
+          prBody: TABLE,
+          ...extra,
+        }).block;
+      assert.equal(run(past), false);
+      // 表がなければ止める（最後のレビューのあとに直したため）
+      assert.equal(run(past, { prBody: "" }), true);
+    });
+    test("B19 別のブランチの場所で ...HEAD と呼んだレビューでは通さない（SC3-81）", () => {
+      const OTHER = "C:/w/repo/.claude/worktrees/SC3-98";
+      const past = reviewArgs(OTHER, "high origin/main...HEAD", "p").map((e) => ({ ...e, gitBranch: X, timestamp: "2026-11-22T12:00:00Z" }));
+      const fix = { ...bash(WT, 'git commit -m "fix"', "f"), timestamp: "2026-11-22T13:00:00Z" };
+      const block = reviewDecision({
+        ...base,
+        cwd: WT,
+        placeDir: WT,
+        branch: X,
+        repoRoot: MAIN,
+        entries: [fix],
+        branchStart,
+        lastCommit: "2026-11-22T13:00:00Z",
+        pastEntries: [past],
+        prBody: TABLE,
+      }).block;
+      assert.equal(block, true);
+      // 元の場所（main）で ...HEAD と呼んだレビューも数えない
+      const atMain = reviewArgs(MAIN, "origin/main...HEAD", "q").map((e) => ({ ...e, gitBranch: X, timestamp: "2026-11-22T12:00:00Z" }));
+      assert.equal(
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries: [fix], branchStart, lastCommit: "2026-11-22T13:00:00Z", pastEntries: [atMain], prBody: TABLE }).block,
+        true,
+      );
+    });
+    test("B20 前の会話で ...HEAD と呼んだあとに、その場所でブランチを切り替えていれば数えない（SC3-81）", () => {
+      const past = [
+        ...reviewArgs(WT, "origin/main...HEAD", "p").map((e) => ({ ...e, gitBranch: X, timestamp: "2026-11-22T12:00:00Z" })),
+        { ...bash(WT, "git switch feature/SC3-98-y", "s"), timestamp: "2026-11-22T12:30:00Z" },
+      ];
+      const fix = { ...bash(WT, 'git commit -m "fix"', "f"), timestamp: "2026-11-22T13:00:00Z" };
+      assert.equal(
+        reviewDecision({ ...base, cwd: WT, placeDir: WT, branch: X, repoRoot: MAIN, entries: [fix], branchStart, lastCommit: "2026-11-22T13:00:00Z", pastEntries: [past], prBody: TABLE }).block,
+        true,
+      );
+    });
+    test("B21 古いコミットを取り出す（--detach）と、その前の ...HEAD のレビューは数えない。ブランチ名つきなら数える（SC3-81 の本当の原因。12/8）", () => {
+      const at = (t) => (e) => ({ ...e, timestamp: t });
+      const detach = at("2026-11-22T12:30:00Z")(bash(WT, "git checkout -q --detach 866ba2a && git log --oneline -1", "d"));
+      const fix = at("2026-11-22T13:00:00Z")(bash(WT, 'git commit -m "fix"', "f"));
+      const run = (args) =>
+        reviewDecision({
+          ...base,
+          cwd: WT,
+          placeDir: WT,
+          branch: X,
+          repoRoot: MAIN,
+          entries: [fix],
+          branchStart,
+          lastCommit: "2026-11-22T13:00:00Z",
+          pastEntries: [[...reviewArgs(WT, args, "p").map(at("2026-11-22T12:00:00Z")), detach]],
+          prBody: TABLE,
+        }).block;
+      assert.equal(run("high origin/main...HEAD"), true);
+      assert.equal(run(`high origin/main...${X}`), false);
+    });
     test("B8 PR のブランチが分からなければ、引数つきのレビューで通さない", () => {
       assert.equal(decide([bash(WT, 'git commit -m "x"'), ...reviewArgs(MAIN, `origin/main...${X}`)], { branch: null }), true);
     });
