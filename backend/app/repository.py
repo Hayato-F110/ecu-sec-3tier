@@ -40,6 +40,12 @@ class Conflict(Exception):
     API が DB の種類ごとの例外を知らなくて済むようにする"""
 
 
+class Overlapped(Conflict):
+    """一意の決まりではなく、同時の操作と重なって断られた（DynamoDB の版の条件）。
+    重複（「メールアドレスは使われています」など）と言わず、やり直しを求める。
+    PostgreSQL は行のロックで待つので、これは出さない"""
+
+
 class TooLarge(Exception):
     """1回に書く中身が、保存先の上限を超えた（DynamoDB の1項目は 400KB まで）。API は 422 にする。
     出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html"""

@@ -39,7 +39,7 @@ from app.models import (
     MeasureItem,
     User,
 )
-from app.repository import Conflict, EntryValues, TooLarge
+from app.repository import Conflict, EntryValues, Overlapped, TooLarge
 
 _ser = TypeSerializer()
 _de = TypeDeserializer()
@@ -122,6 +122,28 @@ def user_key(user_id: int) -> tuple[str, str]:
 
 def uniq_key(kind: str, value: str) -> tuple[str, str]:
     return f"UNIQ#{kind}#{value.lower()}", "UNIQ"
+
+
+def _canceled(exc: ClientError, ops: list[dict]) -> Exception:
+    """取引の取り消し（TransactionCanceledException）を、API が扱う例外に置き換える。
+    取り消しの理由（CancellationReasons）は、書き込みと同じ並びで返る。出典：
+    https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html
+    - 項目が 400KB を超えた（ValidationError）→ TooLarge（API が 422 にする）
+    - ほかの検証の誤り（型の誤りなど）→ そのまま（こちらの作りの誤り。やり直しても通らない）
+    - 一意の印（UNIQ#）の条件で断られた → Conflict（重複）
+    - それ以外（版の条件・ほかの取引と重なった・読み書きの枠を超えた）→ Overlapped（やり直し）
+    """
+    reasons = exc.response.get("CancellationReasons") or []
+    for reason in reasons:
+        if reason.get("Code") == "ValidationError":
+            if "size" in (reason.get("Message") or ""):
+                return TooLarge("1項目の上限を超えた")
+            return exc
+    for reason, op in zip(reasons, ops, strict=False):
+        pk = op.get("Put", {}).get("Item", {}).get("PK", {}).get("S", "")
+        if reason.get("Code") == "ConditionalCheckFailed" and pk.startswith("UNIQ#"):
+            return Conflict("一意の決まりに反した書き込み")
+    return Overlapped("同時の操作と重なった書き込み")
 
 
 def ecu_key(company_id: int, ecu_id: int) -> tuple[str, str]:
@@ -387,12 +409,13 @@ class DynamoRepository:
                 if error["Code"] == "ValidationException" and "size" in error.get("Message", ""):
                     raise TooLarge("1項目の上限を超えた") from exc
                 if error["Code"] == "TransactionCanceledException":
-                    raise Conflict(
-                        "条件つきの書き込みが断られた（同時の操作・一意の決まり）"
-                    ) from exc
+                    raise _canceled(exc, ops) from exc
                 raise
-        # 書いた項目だけ、書いた中身と版を「読んだ時」にする（同じ要求の中で続けて書くとき）
-        for key, _ in changes:
+        # 書いた項目だけ、書いた中身と版を「読んだ時」にする（同じ要求の中で続けて書くとき）。
+        # 確かめただけ（ConditionCheck）の項目は書いていないので、版を上げない
+        for key, op in changes:
+            if "Put" not in op:
+                continue
             loaded = self._loaded[key]
             loaded.fields = to_fields(loaded.row)
             loaded.extra_saved = _copy_extra(loaded.extra)
@@ -567,9 +590,11 @@ class DynamoRepository:
     # ---- 対策項目（全社共通のマスタ。会社のデータではない） ----
 
     def all_measure_items(self) -> list[MeasureItem]:
+        # 最新を読む。登録した直後の項目が抜けると、全部の項目の入力がない版を承認できてしまう
         items = self._query(
             KeyConditionExpression="PK = :pk",
             ExpressionAttributeValues=serialize({":pk": "ITEMS"}),
+            ConsistentRead=True,
         )
         rows = [self._remember(MeasureItem, i, {}) for i in items]
         return sorted(rows, key=lambda m: (m.sort_order, m.id))

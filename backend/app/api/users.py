@@ -27,7 +27,7 @@ from app.deps import (
     recheck_user,
 )
 from app.models import Company, User
-from app.repository import CONFLICT_ERRORS, Repository
+from app.repository import CONFLICT_ERRORS, Overlapped, Repository
 from app.schemas import (
     CompanyOut,
     PasswordChangedOut,
@@ -128,6 +128,12 @@ def create_user(body: UserCreateIn, admin: AdminUser, repo: Repo, request: Reque
         log(repo, request, admin, "user_created", f"user:{user.id}")
         # DynamoDB では、メールアドレスの重複は確定のとき（一意の印の条件）に分かる（SC3-22）
         repo.commit()
+    except Overlapped as exc:
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        repo.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
+        ) from exc
     except CONFLICT_ERRORS as exc:
         # メールアドレスの重複（大文字・小文字を区別しない索引）。自社でも他社でも同じ応答
         repo.rollback()

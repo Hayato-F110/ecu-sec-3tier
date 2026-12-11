@@ -13,6 +13,7 @@
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +35,11 @@ def main() -> int:
     if out.exists():
         print(f"{out} はもうあります（同じコミット）。そのまま使えます")
         return 0
-    out.mkdir(parents=True)
+    # 途中は別の名前のフォルダに作り、最後まで入ったときだけ本来の名前に変える
+    # （途中で失敗したフォルダを、次に流したときに「使える」と言わないため。
+    # 失敗したフォルダは消さずに残る。消すときはオーナーの確認が要る）
+    work = BUILD / f"{commit}.building-{uuid.uuid4().hex[:8]}"
+    work.mkdir(parents=True)
 
     # 依存の一覧（開発用の道具とこのプロジェクト自身は除く）
     requirements = BUILD / f"{commit}-requirements.txt"
@@ -47,11 +52,12 @@ def main() -> int:
     )  # fmt: skip
     # Lambda と同じ形で入れる（manylinux：多くの Linux で動く形。Lambda は Amazon Linux 2023）
     run(
-        "uv", "pip", "install", "--target", str(out),
+        "uv", "pip", "install", "--target", str(work),
         "--python-platform", "x86_64-manylinux_2_28", "--python-version", "3.14",
         "--only-binary", ":all:", "-r", str(requirements),
     )  # fmt: skip
-    shutil.copytree(BACKEND / "app", out / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(BACKEND / "app", work / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    work.rename(out)
     print(out)
     return 0
 

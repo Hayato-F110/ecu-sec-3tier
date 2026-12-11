@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from app.api.users import lock_company_and_recheck, log, unprocessable
 from app.deps import Repo, SysAdminUser
 from app.models import Company, Ecu, MeasureItem, User
-from app.repository import CONFLICT_ERRORS, Repository
+from app.repository import CONFLICT_ERRORS, Overlapped, Repository
 from app.schemas import (
     CompanyCreateIn,
     CompanyOut,
@@ -70,6 +70,12 @@ def save[Row: (Company, Ecu, MeasureItem)](
         row = add(repo)
         log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
         repo.commit()
+    except Overlapped as exc:
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        repo.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
+        ) from exc
     except CONFLICT_ERRORS as exc:
         repo.rollback()
         raise HTTPException(
