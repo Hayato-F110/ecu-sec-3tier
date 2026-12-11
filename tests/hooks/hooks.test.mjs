@@ -903,32 +903,34 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         true,
       );
     });
-    // 12/8 の形：前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す
+    // 12/8 の形：前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す。
+    // 12/8 は、取り出し・直し・PR が同じ会話（今の会話＝entries）にあった（記録 adcbe560 で確かめた）。where で置き場所を変える
     const at = (t) => (e) => ({ ...e, timestamp: t });
-    const detachRun = (args, extra = {}) =>
-      reviewDecision({
+    const detachRun = (args, { where = "current", ...extra } = {}) => {
+      const detach = at("2026-11-22T12:30:00Z")(bash(WT, "git checkout -q --detach 866ba2a && git log --oneline -1", "d"));
+      const fix = at("2026-11-22T13:00:00Z")(bash(WT, 'git commit -m "fix"', "f"));
+      const review = reviewArgs(WT, args, "p").map(at("2026-11-22T12:00:00Z"));
+      return reviewDecision({
         ...base,
         cwd: WT,
         placeDir: WT,
         branch: X,
         repoRoot: MAIN,
-        entries: [at("2026-11-22T13:00:00Z")(bash(WT, 'git commit -m "fix"', "f"))],
+        entries: where === "current" ? [detach, fix] : [fix],
         branchStart,
         lastCommit: "2026-11-22T13:00:00Z",
-        pastEntries: [
-          [
-            ...reviewArgs(WT, args, "p").map(at("2026-11-22T12:00:00Z")),
-            at("2026-11-22T12:30:00Z")(bash(WT, "git checkout -q --detach 866ba2a && git log --oneline -1", "d")),
-          ],
-        ],
+        pastEntries: [where === "current" ? review : [...review, detach]],
         prBody: TABLE,
         ...extra,
       }).block;
+    };
     test("B21 古いコミットを取り出す（--detach）と、その前の ...HEAD のレビューは数えない。ブランチ名つきなら数える（SC3-81 の本当の原因。12/8）", () => {
-      assert.equal(detachRun("high origin/main...HEAD"), true);
-      assert.equal(detachRun(`high origin/main...${X}`), false);
+      for (const where of ["current", "past"]) {
+        assert.equal(detachRun("high origin/main...HEAD", { where }), true, where);
+        assert.equal(detachRun(`high origin/main...${X}`, { where }), false, where);
+      }
     });
-    test("B22 取り出したまま --head なしで PR を出す（PR のブランチが分からない）と、ブランチ名つきのレビューでも通さない（SC3-81 のレビュー1回目の1・2）", () => {
+    test("B22 取り出したまま --head なしで PR を出す（PR のブランチが分からない）と、ブランチ名つきのレビューでも通さない（B8 の決まりを 12/8 の形で確かめる）", () => {
       assert.equal(detachRun("high origin/main...HEAD", { branch: null }), true);
       assert.equal(detachRun(`high origin/main...${X}`, { branch: null }), true);
     });
