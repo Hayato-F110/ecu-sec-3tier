@@ -225,18 +225,28 @@ jobs:
             echo "- infra $tree、$tf、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
-        run: terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+        run: | # 従来型と、画面と API の入口の部品（SC3-23。部品だけでもテストを流すので、lock file を持つ）
+          terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/modules/web_front init -backend=false -input=false -lockfile=readonly
       - name: 書き方と設定の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: |
           terraform -chdir=infra/classic fmt -check -recursive
           terraform -chdir=infra/classic validate
+          terraform -chdir=infra/modules/web_front fmt -check -recursive
+          terraform -chdir=infra/modules/web_front validate
       - name: Terraform のテスト（偽のプロバイダ。AWS につながない）
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
           terraform -chdir=infra/classic test -no-color
           -junit-xml="$GITHUB_WORKSPACE/test-results/terraform.xml"
           > test-results/terraform.txt 2>&1
+      - name: 画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          terraform -chdir=infra/modules/web_front test -no-color
+          -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-web-front.xml"
+          > test-results/terraform-web-front.txt 2>&1
       - name: 書いてはいけない書き方の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
@@ -246,7 +256,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests infra.xml=119
+        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=34 --min-tests terraform-web-front.xml=13 --min-tests infra.xml=124
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'

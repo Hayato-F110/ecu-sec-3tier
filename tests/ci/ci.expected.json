@@ -242,17 +242,22 @@
         },
         {
           "name": "部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）",
-          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly"
+          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly\nterraform -chdir=infra/modules/web_front init -backend=false -input=false -lockfile=readonly\n"
         },
         {
           "name": "書き方と設定の検査",
           "if": "${{ !cancelled() }}",
-          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\n"
+          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\nterraform -chdir=infra/modules/web_front fmt -check -recursive\nterraform -chdir=infra/modules/web_front validate\n"
         },
         {
           "name": "Terraform のテスト（偽のプロバイダ。AWS につながない）",
           "if": "${{ !cancelled() }}",
           "run": "terraform -chdir=infra/classic test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform.xml\" > test-results/terraform.txt 2>&1"
+        },
+        {
+          "name": "画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）",
+          "if": "${{ !cancelled() }}",
+          "run": "terraform -chdir=infra/modules/web_front test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-web-front.xml\" > test-results/terraform-web-front.txt 2>&1"
         },
         {
           "name": "書いてはいけない書き方の検査",
@@ -263,7 +268,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests infra.xml=119"
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=34 --min-tests terraform-web-front.xml=13 --min-tests infra.xml=124"
         },
         {
           "uses": "actions/upload-artifact",
