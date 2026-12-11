@@ -785,6 +785,11 @@ describe("プロバイダの lock file（SC3-19 PR 2）", () => {
     assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
     assert.deepEqual(lockProblems(text), []);
   });
+  it("infra/serverless の lock file に、各プロバイダの h1 が Linux と Windows の分ある（SC3-22。CI の Linux で init が通らなかった）", () => {
+    const text = readFileSync(join(ROOT, "serverless", ".terraform.lock.hcl"), "utf8");
+    assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
+    assert.deepEqual(lockProblems(text), []);
+  });
   it("h1 が1つだけのプロバイダを見つける", () => {
     const text = `provider "registry.terraform.io/hashicorp/aws" {
   version = "6.74.0"

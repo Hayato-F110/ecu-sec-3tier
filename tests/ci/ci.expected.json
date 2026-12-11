@@ -328,7 +328,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests terraform-serverless.xml=5 --min-tests infra.xml=130"
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests terraform-serverless.xml=5 --min-tests infra.xml=131"
         },
         {
           "uses": "actions/upload-artifact",
