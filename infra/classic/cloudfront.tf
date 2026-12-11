@@ -1,5 +1,5 @@
 # 画面を S3 ＋ CloudFront で配る（SC3-20。docs/test-plans/SC3-20.md の D1〜D9）。
-# SC3-23 で中身を共通の部品（infra/modules/web_front）に移した。サーバーレス（infra/serverless/web.tf）も同じ部品を使う。
+# SC3-23 で中身を共通の部品（infra/modules/web_front）に移した。サーバーレスも同じ部品を使う予定（SC3-23 の2つ目の PR）。
 #
 # オーナーのブラウザ ──HTTPS──▶ CloudFront ─┬─ /api/*  ──HTTP＋秘密のヘッダー──▶ ALB ──▶ EC2
 #                                            └─ それ以外 ──OAC（署名つき）──▶ S3（非公開）
@@ -9,7 +9,8 @@
 module "web_front" {
   source = "../modules/web_front"
 
-  name_prefix        = "ecu-sec" # SC3-20 の名前のまま（変えると作り直しになる）
+  name_prefix        = "ecu-sec"               # SC3-20 の名前のまま（変えると作り直しになる）
+  comment            = "ecu-sec-3tier classic" # SC3-20 の説明の文のまま（変えると書き換えと配り直しになる）
   allowed_cidr       = var.allowed_cidr
   api_domain         = aws_lb.main.dns_name
   api_protocol       = "http-only"         # ALB に証明書がない（D7）

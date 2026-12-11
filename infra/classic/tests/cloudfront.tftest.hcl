@@ -149,6 +149,10 @@ run "web_front_wiring" {
     error_message = "従来型の API の行き先は ALB（HTTP）で、Host も渡す（AllViewer）"
   }
   assert {
+    condition     = module.web_front.owner_ip == "203.0.113.10"
+    error_message = "受け付けの関数に埋める IP は、従来型の allowed_cidr（レビュー1回目の1。決め打ちの IP を渡さない）"
+  }
+  assert {
     condition     = module.web_front.bucket == "ecu-sec-web-123456789012"
     error_message = "画面のバケットの名前は SC3-20 のまま（ecu-sec の前置き）"
   }

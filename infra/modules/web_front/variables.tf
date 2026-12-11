@@ -10,6 +10,11 @@ variable "name_prefix" {
   }
 }
 
+variable "comment" {
+  description = "ディストリビューションの説明の文。従来型は SC3-20 の ecu-sec-3tier classic のまま（変えると apply で書き換えと配り直しが起きる）"
+  type        = string
+}
+
 variable "allowed_cidr" {
   description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ。CloudFront の関数（functions/*.js）がこの IP と完全に一致するかを見る"
   type        = string

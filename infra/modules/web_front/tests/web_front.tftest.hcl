@@ -38,6 +38,7 @@ override_resource {
 # 既定は従来型の入力（テストの中だけの値。IP は文書用の範囲 203.0.113.0/24。RFC 5737）
 variables {
   name_prefix        = "ecu-sec"
+  comment            = "ecu-sec-3tier classic"
   allowed_cidr       = "203.0.113.10/32"
   api_domain         = "ecu-sec-classic-123456789.ap-northeast-1.elb.amazonaws.com"
   api_protocol       = "http-only"
@@ -269,9 +270,13 @@ run "names_classic" {
       aws_cloudfront_function.api_viewer.name == "ecu-sec-api-viewer" &&
       aws_cloudfront_function.web_viewer.name == "ecu-sec-web-viewer" &&
       aws_cloudfront_response_headers_policy.security.name == "ecu-sec-security-headers" &&
-      aws_cloudfront_distribution.main.comment == "ecu-sec web front"
+      aws_cloudfront_distribution.main.comment == "ecu-sec-3tier classic"
     )
-    error_message = "従来型の名前は SC3-20 のまま（変えると作り直しになる）"
+    error_message = "従来型の名前と説明の文は SC3-20 のまま（変えると作り直し・書き換えになる）"
+  }
+  assert {
+    condition     = output.owner_ip == "203.0.113.10"
+    error_message = "出力 owner_ip は allowed_cidr の IP（呼ぶ側のつなぎの確かめに使う）"
   }
 }
 
@@ -281,6 +286,7 @@ run "serverless_inputs" {
 
   variables {
     name_prefix        = "ecu-sec-sls"
+    comment            = "ecu-sec-3tier serverless"
     api_domain         = "abc123def4.execute-api.ap-northeast-1.amazonaws.com"
     api_protocol       = "https-only"
     api_request_policy = "Managed-AllViewerExceptHostHeader"

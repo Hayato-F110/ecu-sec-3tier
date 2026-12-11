@@ -39,6 +39,12 @@ updates:
     commit-message:
       prefix: "SC3-TBD"
 
+  - package-ecosystem: "terraform" # 画面と API の入口の部品（SC3-23）。従来型と同じ版にそろえる（tests/infra の lock file の検査）
+    directory: "/infra/modules/web_front"
+    schedule: *weekly
+    commit-message:
+      prefix: "SC3-TBD"
+
   - package-ecosystem: "github-actions" # .github/workflows の uses: で使うアクション
     directory: "/"
     schedule: *weekly

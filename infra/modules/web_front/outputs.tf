@@ -27,9 +27,19 @@ output "api_origin" {
   # 秘密の値を含まないため、印を外す（ヘッダーの値は出力 origin_secret だけで、sensitive のまま渡す）
   value = nonsensitive(one([
     for o in aws_cloudfront_distribution.main.origin : {
-      domain_name    = o.domain_name
-      protocol       = one(o.custom_origin_config).origin_protocol_policy
-      request_policy = data.aws_cloudfront_origin_request_policy.api.name
+      domain_name = o.domain_name
+      protocol    = one(o.custom_origin_config).origin_protocol_policy
+      # /api/* に実際に付けた設定が、名前で引いた設定と同じときだけ名前を出す（違う設定を付けたら呼ぶ側のテストで落ちる）
+      request_policy = (
+        one([for b in aws_cloudfront_distribution.main.ordered_cache_behavior : b.origin_request_policy_id if b.path_pattern == "/api/*"]) == data.aws_cloudfront_origin_request_policy.api.id
+        ? data.aws_cloudfront_origin_request_policy.api.name
+        : "（名前で引いた設定と違う）"
+      )
     } if o.origin_id == "api"
   ]))
+}
+
+output "owner_ip" {
+  description = "受け付けの関数に埋めたオーナーの IP（呼ぶ側のテストで、allowed_cidr が渡っているかを確かめる）"
+  value       = local.owner_ip
 }

@@ -125,7 +125,7 @@ resource "random_password" "origin_secret" {
 resource "aws_cloudfront_distribution" "main" {
   enabled         = true
   is_ipv6_enabled = false # オーナーが IPv6 で来ると、関数が IPv4 と比べて 403 になるため
-  comment         = "${var.name_prefix} web front"
+  comment         = var.comment
   price_class     = "PriceClass_200" # 日本の拠点を含む（料金は使った分だけで、無料枠の中）
 
   # 画面：S3（非公開）を OAC で読む

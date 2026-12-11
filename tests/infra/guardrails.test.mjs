@@ -717,6 +717,15 @@ describe("プロバイダの lock file（SC3-19 PR 2）", () => {
     assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
     assert.deepEqual(lockProblems(text), []);
   });
+  it("部品と従来型の lock file は、プロバイダの版が同じ（SC3-23 のレビュー1回目の4。部品のテストと実際に配る版をそろえる）", () => {
+    const versions = (dir) =>
+      Object.fromEntries(
+        [...readFileSync(join(ROOT, dir, ".terraform.lock.hcl"), "utf8").matchAll(/provider\s+"([^"]+)"\s*\{\s*version\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]),
+      );
+    const classic = versions("classic");
+    assert.ok(Object.keys(classic).length > 0, "従来型の lock file から版を読めない");
+    assert.deepEqual(versions(join("modules", "web_front")), classic);
+  });
   it("h1 が1つだけのプロバイダを見つける", () => {
     const text = `provider "registry.terraform.io/hashicorp/aws" {
   version = "6.74.0"
