@@ -514,7 +514,7 @@
   condition {
     http_header {
       http_header_name = "X-Origin-Verify"
-      values           = [random_password.origin_secret.result]
+      values           = [module.web_front.origin_secret] # 値は部品（infra/modules/web_front/main.tf の random_password.origin_secret）で作る。SC3-23 で移した
     }
   }
   ```
