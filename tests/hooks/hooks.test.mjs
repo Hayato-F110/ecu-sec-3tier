@@ -1180,6 +1180,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PostToolUse Bash|PowerShell main-checkout-stale.mjs",
       "PostToolUse Edit|Write|MultiEdit format-and-lint.mjs",
       "PostToolUse SubagentHandback save-agent-report.mjs",
+      "PreToolUse * answer-first.mjs",
       "PreToolUse * japanese-reply.mjs",
       "PreToolUse Bash|PowerShell guard-commit.mjs",
       "PreToolUse Bash|PowerShell guard-delete.mjs",
