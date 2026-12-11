@@ -50,6 +50,63 @@ describe("guard-inline-backslash：Windows のプログラムに /c/ の場所�
   test("5：Windows のプログラムでないコマンドの引用符の中の文は通す", () => {
     for (const c of ['git commit -m "/c/ の話を直す"', "echo '/c/x'"]) assert.equal(findDrivePathRisk(c), null, c);
   });
+  test("6：場所つきで呼ぶプログラム・版つきの python・足した道具も見る（レビュー1回目の指摘1・6）", () => {
+    for (const c of [
+      '"C:/Users/x/AppData/Local/Microsoft/WinGet/Links/terraform.exe" -chdir=/c/x/infra/classic plan',
+      "/c/Program\\ Files/nodejs/node.exe /c/x/a.mjs",
+      "python3.12 /c/x/a.py",
+      "pip install -r /c/x/req.txt",
+      "alembic -c /c/x/alembic.ini upgrade head",
+      "pnpm test /c/x",
+      "vitest run /c/x/a.test.ts",
+    ])
+      assert.notEqual(findDrivePathRisk(c), null, c);
+  });
+  test("7：引用符で囲んだ場所・= や : のあとの場所も止める（指摘2）", () => {
+    for (const c of [
+      'uv run pytest --junitxml="/c/Users/x/tmp/a.xml"',
+      "uv run pytest --junitxml='/c/Users/x/tmp/a.xml'",
+      "uv run pytest --cov-report=xml:/c/x/cov.xml",
+      'node "/c/Users/x/a b.mjs"',
+    ])
+      assert.notEqual(findDrivePathRisk(c), null, c);
+  });
+  test("8：引用符の中の文・ヒアドキュメントの中身は、別のコマンドとして読まない（指摘3・4）", () => {
+    for (const c of [
+      'gh pr create --title "SC3-75 Git Bash の /c/ の場所を止める" --body-file tmp/b.md',
+      'git commit -m "直す | node /c/x/a.mjs の例"',
+      "git commit -m 'a; uv run pytest --junitxml=/c/x.xml'",
+      "cat > tmp/a.md <<'EOF'\nnode /c/x/a.mjs\nEOF",
+      'cat > tmp/a.md <<EOF\nuv run pytest --junitxml=/c/x.xml\nEOF\necho ok',
+    ])
+      assert.equal(findDrivePathRisk(c), null, c);
+    // ヒアドキュメントのあとのコマンドは見る
+    assert.notEqual(findDrivePathRisk("cat > tmp/a.md <<'EOF'\nabc\nEOF\nnode /c/x/a.mjs"), null);
+  });
+  test("9：前に付ける命令・かっこ・制御の語のあとのプログラムも見る（指摘5）", () => {
+    for (const c of [
+      "(uv run pytest --junitxml=/c/x/a.xml)",
+      "{ node /c/x/a.mjs; }",
+      "timeout 300 uv run pytest --junitxml=/c/x/a.xml",
+      "time node /c/x/a.mjs",
+      "env X=1 node /c/x/a.mjs",
+      "nohup node /c/x/a.mjs",
+      "exec node /c/x/a.mjs",
+      "for f in a; do node /c/x/$f.mjs; done",
+      "if true; then python /c/x.py; fi",
+      "! node /c/x/a.mjs",
+    ])
+      assert.notEqual(findDrivePathRisk(c), null, c);
+  });
+  test("10：つなぎ先のファイル（> や <）は Git Bash が開くので通す（指摘7）", () => {
+    for (const c of [
+      "node tools/a.mjs > /c/Users/x/tmp/out.txt",
+      "node tools/a.mjs >> /c/x/out.txt 2> /c/x/err.txt",
+      "node tools/a.mjs 2>/c/x/err.txt",
+      "python a.py < /c/x/in.txt",
+    ])
+      assert.equal(findDrivePathRisk(c), null, c);
+  });
   test("文がない入力では止めない", () => {
     for (const c of [undefined, null, "", 3]) assert.equal(findDrivePathRisk(c), null);
   });

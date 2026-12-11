@@ -40,19 +40,112 @@ export const findInlineBackslashRisk = (command) => {
 // とき（スクリプトの中・MSYS_NO_PATHCONV・ほかの文字とくっついた引数）に「今のドライブの直下の c フォルダ」と読まれ、
 // プロジェクトの外にフォルダを作る（2026-12-02 に C:\c を作った）。C:/… の書き方と相対の場所は通す。
 // Git Bash の中だけで使うコマンド（cd・ls・cat など）は見ない
-const WINDOWS_PROGRAMS = new Set(["uv", "uvx", "python", "python3", "py", "node", "npm", "npx", "pytest", "terraform", "docker", "gh", "ruff"]);
-const DRIVE_PATH = /(?:^|=)\/[A-Za-z]\//;
+const WINDOWS_PROGRAMS = new Set([
+  "uv", "uvx", "py", "node", "npm", "npx", "pnpm", "pytest", "terraform", "docker", "gh", "ruff", "pip", "pip3", "alembic", "vitest",
+]); // prettier-ignore
+// 版つきの python（python3.12 など）も。上の findInlineBackslashRisk と同じ見分け方
+const isWindowsProgram = (name) => WINDOWS_PROGRAMS.has(name) || /^python[0-9.]*$/.test(name);
+// 前に付けて別のプログラムを動かす命令・制御の語（これらを飛ばして、本当のプログラムを見る）
+const PREFIX_WORDS = new Set(["time", "env", "nohup", "exec", "xargs", "command", "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until"]);
+// 語の頭か、= や「2文字以上の名前:」のすぐあとの /c/（--junitxml=/c/…・--cov-report=xml:/c/…）。
+// C:/x/… の「C:」のあと（ドライブ名は1文字）は見ない
+const DRIVE_PATH = /(?:^|=|[A-Za-z0-9_-]{2,}:)\/[A-Za-z]\//;
+
+/** ヒアドキュメントの中身（<<EOF の次の行から EOF の行まで）を除く。中身はコマンドではなく文 */
+const dropHeredocs = (command) => {
+  const out = [];
+  let end = null;
+  for (const line of command.split("\n")) {
+    if (end !== null) {
+      if (line.trim() === end) end = null;
+      continue;
+    }
+    out.push(line);
+    const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
+    if (m) end = m[2];
+  }
+  return out.join("\n");
+};
+
+/**
+ * Bash のコマンドを、コマンドごとの語の並びに分ける。引用符の中の区切り（; | & 改行）は区切りにしない。
+ * 引用符は外して語の中身にする（--junitxml="/c/…" は --junitxml=/c/… の1語）。
+ * つなぎ先のファイル（> < のあと）は Git Bash が開くので、語に入れない
+ */
+const splitCommands = (command) => {
+  const commands = [];
+  let words = [];
+  let word = "";
+  let inWord = false;
+  let quote = null;
+  let redirect = false;
+  const endWord = () => {
+    if (inWord && !redirect) words.push(word);
+    if (inWord) redirect = false;
+    word = "";
+    inWord = false;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < command.length) word += command[(i += 1)];
+      else word += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inWord = true;
+    } else if (ch === "\\" && i + 1 < command.length) {
+      word += command[(i += 1)];
+      inWord = true;
+    } else if (ch === ">" || ch === "<") {
+      // 2> や &> の数字・& は、つなぎ先の印の一部
+      if (inWord && /^(\d*|&)$/.test(word)) {
+        word = "";
+        inWord = false;
+      } else endWord();
+      while (command[i + 1] === ">" || command[i + 1] === "&") i += 1;
+      redirect = true;
+    } else if (ch === "&" && command[i + 1] === ">") {
+      endWord();
+      word = "&";
+      inWord = true;
+    } else if (/[;|&\n()]/.test(ch)) {
+      endCommand();
+    } else if (/\s/.test(ch)) {
+      endWord();
+    } else {
+      word += ch;
+      inWord = true;
+    }
+  }
+  endCommand();
+  return commands;
+};
 
 /** Windows のプログラムに /c/… の場所を渡すなら、その引数。そうでなければ null */
 export const findDrivePathRisk = (command) => {
   if (typeof command !== "string") return null;
-  for (const part of command.split(/&&|\|\||[;|\n]/)) {
-    // 前の環境変数の指定（X=1）を飛ばして、最初の語を見る
-    const words = part.trim().split(/\s+/).filter((w) => w !== "");
-    while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-    const program = (words[0] ?? "").replace(/\.exe$/i, "").toLowerCase();
-    if (!WINDOWS_PROGRAMS.has(program)) continue;
-    const arg = words.slice(1).find((w) => DRIVE_PATH.test(w.replace(/^["']/, "")));
+  for (const words of splitCommands(dropHeredocs(command))) {
+    // 前の環境変数の指定（X=1）・前に付ける命令（time・env・timeout 300 など）を飛ばす
+    while (words.length > 0) {
+      const head = words[0];
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || PREFIX_WORDS.has(head)) words.shift();
+      else if (head === "timeout") {
+        words.shift();
+        while (words.length > 0 && /^(-|\d)/.test(words[0])) words.shift();
+      } else break;
+    }
+    // 場所つきで呼んでも（"C:/…/terraform.exe"）、最後の名前で見る
+    const program = (words[0] ?? "").split(/[\\/]/).pop().replace(/\.exe$/i, "").toLowerCase();
+    if (!isWindowsProgram(program)) continue;
+    const arg = words.slice(1).find((w) => DRIVE_PATH.test(w));
     if (arg !== undefined) return arg;
   }
   return null;
