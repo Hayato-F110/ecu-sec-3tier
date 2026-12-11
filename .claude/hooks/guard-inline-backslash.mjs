@@ -46,12 +46,29 @@ const WINDOWS_PROGRAMS = new Set([
 // 版つきの python（python3.12 など）も。上の findInlineBackslashRisk と同じ見分け方
 const isWindowsProgram = (name) => WINDOWS_PROGRAMS.has(name) || /^python[0-9.]*$/.test(name);
 // 前に付けて別のプログラムを動かす命令・制御の語（これらを飛ばして、本当のプログラムを見る）
-const PREFIX_WORDS = new Set(["time", "env", "nohup", "exec", "xargs", "command", "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until"]);
+const PREFIX_WORDS = new Set(["time", "env", "nohup", "exec", "xargs", "command", "winpty", "!", "{", "}", "then", "do", "else", "elif", "if", "while", "until"]);
 // 語の頭か、= や「2文字以上の名前:」のすぐあとの /c/（--junitxml=/c/…・--cov-report=xml:/c/…）。
 // C:/x/… の「C:」のあと（ドライブ名は1文字）は見ない
 const DRIVE_PATH = /(?:^|=|[A-Za-z0-9_-]{2,}:)\/[A-Za-z]\//;
 
-/** ヒアドキュメントの中身（<<EOF の次の行から EOF の行まで）を除く。中身はコマンドではなく文 */
+/** 行の index の位置が、引用符の中か */
+const insideQuotes = (line, index) => {
+  let quote = null;
+  for (let i = 0; i < index; i += 1) {
+    const ch = line[i];
+    if (quote === null && ch === "\\") i += 1;
+    else if (quote === '"' && ch === "\\") i += 1;
+    else if (quote === null && (ch === "'" || ch === '"')) quote = ch;
+    else if (ch === quote) quote = null;
+  }
+  return quote !== null;
+};
+
+/**
+ * ヒアドキュメントの中身（<<EOF の次の行から EOF の行まで）を除く。中身はコマンドではなく文。
+ * <<<（文字列を渡す書き方）と、引用符の中の << は見ない。終わりの行がなければ何も除かない
+ * （隠したままにすると、あとのコマンドを見逃すため）
+ */
 const dropHeredocs = (command) => {
   const out = [];
   let end = null;
@@ -61,10 +78,14 @@ const dropHeredocs = (command) => {
       continue;
     }
     out.push(line);
-    const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
-    if (m) end = m[2];
+    for (const m of line.matchAll(/(?<!<)<<(?!<)-?\s*\\?(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g)) {
+      if (!insideQuotes(line, m.index)) {
+        end = m[2];
+        break;
+      }
+    }
   }
-  return out.join("\n");
+  return end === null ? out.join("\n") : command;
 };
 
 /**
@@ -94,16 +115,23 @@ const splitCommands = (command) => {
     const ch = command[i];
     if (quote !== null) {
       if (ch === quote) quote = null;
-      else if (ch === "\\" && quote === '"' && i + 1 < command.length) word += command[(i += 1)];
-      else word += ch;
+      else if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        i += 1;
+        if (command[i] !== "\n") word += command[i]; // \ と改行の組は bash が消す
+      } else word += ch;
       continue;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
       inWord = true;
+    } else if (ch === "\\" && command[i + 1] === "\n") {
+      i += 1; // 行の終わりの \：次の行へ続ける（語は区切らない）
     } else if (ch === "\\" && i + 1 < command.length) {
       word += command[(i += 1)];
       inWord = true;
+    } else if (ch === "#" && !inWord) {
+      // 語の頭の # から行の終わりまでは書き込み（中の引用符は数えない）
+      while (i + 1 < command.length && command[i + 1] !== "\n") i += 1;
     } else if (ch === ">" || ch === "<") {
       // 2> や &> の数字・& は、つなぎ先の印の一部
       if (inWord && /^(\d*|&)$/.test(word)) {
@@ -136,10 +164,18 @@ export const findDrivePathRisk = (command) => {
     // 前の環境変数の指定（X=1）・前に付ける命令（time・env・timeout 300 など）を飛ばす
     while (words.length > 0) {
       const head = words[0];
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || PREFIX_WORDS.has(head)) words.shift();
-      else if (head === "timeout") {
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head)) words.shift();
+      else if (PREFIX_WORDS.has(head)) {
+        // 前の命令の選択肢（env -i・time -p・xargs -n1）も飛ばす
         words.shift();
-        while (words.length > 0 && /^(-|\d)/.test(words[0])) words.shift();
+        while (words.length > 0 && words[0].startsWith("-")) words.shift();
+      } else if (head === "timeout") {
+        // timeout [-s 合図] [-k 時間] 時間 プログラム …
+        words.shift();
+        while (words.length > 0 && /^(-|\d)/.test(words[0])) {
+          const option = words.shift();
+          if (/^(-s|-k|--signal|--kill-after)$/.test(option)) words.shift();
+        }
       } else break;
     }
     // 場所つきで呼んでも（"C:/…/terraform.exe"）、最後の名前で見る

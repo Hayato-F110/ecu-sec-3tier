@@ -107,6 +107,36 @@ describe("guard-inline-backslash：Windows のプログラムに /c/ の場所�
     ])
       assert.equal(findDrivePathRisk(c), null, c);
   });
+  test("11：行の終わりの \\ でつないだコマンド・# の書き込み・前の命令の選択肢も見る（レビュー2回目の指摘1・3・4）", () => {
+    for (const c of [
+      "cd backend && \\\n  uv run pytest --junitxml=/c/Users/x/a.xml",
+      "MSYS_NO_PATHCONV=1 \\\n uv run pytest --junitxml=/c/x.xml",
+      "node \\\n/c/x/a.mjs",
+      "# don't write /c/ here\nnode /c/x/a.mjs",
+      'echo ok # "quoted\nnode /c/x/a.mjs',
+      "env -i node /c/x/a.mjs",
+      "time -p node /c/x/a.mjs",
+      "xargs -n1 node /c/x/a.mjs",
+      "timeout -s KILL 300 uv run pytest --junitxml=/c/x.xml",
+      "winpty node /c/x/a.mjs",
+    ])
+      assert.notEqual(findDrivePathRisk(c), null, c);
+    // # が語の途中なら書き込みの印ではない（URL の #）
+    assert.notEqual(findDrivePathRisk("node a#b /c/x/a.mjs"), null);
+  });
+  test("12：<<< や引用符の中の << はヒアドキュメントではない。終わりの行がなければ隠さない（指摘2・7）", () => {
+    for (const c of [
+      'python a.py <<< "data"\nnode /c/x/a.mjs',
+      // あとに同じ名前の行があっても、ヒアドキュメントと読まない
+      'python a.py <<< "data"\nnode /c/x/a.mjs\ndata',
+      'git commit -m "note <<EOF"\nuv run pytest --junitxml=/c/x.xml',
+      'git commit -m "note <<EOF"\nuv run pytest --junitxml=/c/x.xml\nEOF',
+      "cat <<EOF\nabc\nnode /c/x/a.mjs",
+    ])
+      assert.notEqual(findDrivePathRisk(c), null, c);
+    // \EOF の形のヒアドキュメントの中身は読まない
+    assert.equal(findDrivePathRisk("cat > tmp/a.md <<\\EOF\nnode /c/x/a.mjs\nEOF"), null);
+  });
   test("文がない入力では止めない", () => {
     for (const c of [undefined, null, "", 3]) assert.equal(findDrivePathRisk(c), null);
   });
