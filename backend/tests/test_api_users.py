@@ -664,6 +664,25 @@ def test_duplicate_email_is_same_409(api: Api, existing: str) -> None:
     assert snapshot(api.session) == before
 
 
+def test_overlap_is_not_reported_as_duplicate_email(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # DynamoDB で同じ会社への同時の登録が断られたとき（一意の印ではなく版の条件）、
+    # 「メールアドレスは使われています」と言わない（SC3-22 のレビュー2回目の指摘3）
+    from app.api import users
+    from app.repository import Overlapped
+
+    def overlapped(*_args: object, **_kwargs: object) -> None:
+        raise Overlapped("同じ会社への同時の操作")
+
+    monkeypatch.setattr(users, "log", overlapped)
+    before = snapshot(api.session)
+    res = api.post(USERS, NEW, A_ADMIN)
+    assert res.status_code == 409
+    assert res.json() == {"detail": "ほかの操作と重なりました。やり直してください"}
+    assert snapshot(api.session) == before
+
+
 @pytest.mark.parametrize(
     "email",
     [

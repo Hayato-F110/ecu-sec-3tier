@@ -339,6 +339,26 @@ def test_duplicates_are_409(api: Api, path: str, field: str, first: str, second:
     assert snapshot(api.session) == before
 
 
+@pytest.mark.parametrize("path", [COMPANIES, ECUS, ITEMS])
+def test_overlap_is_not_reported_as_duplicate(
+    api: Api, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # DynamoDB で同じ会社への同時の登録が断られたとき（版の条件）、「同じものがすでに登録
+    # されています」と言わない（SC3-22 のレビュー2回目の指摘3）
+    from app.api import master
+    from app.repository import Overlapped
+
+    def overlapped(*_args: object, **_kwargs: object) -> None:
+        raise Overlapped("同じ会社への同時の操作")
+
+    monkeypatch.setattr(master, "log", overlapped)
+    before = snapshot(api.session)
+    res = post(api, path, body_of(api, path))
+    assert res.status_code == 409
+    assert res.json() == {"detail": "ほかの操作と重なりました。やり直してください"}
+    assert snapshot(api.session) == before
+
+
 def test_existing_values_are_duplicates_too(api: Api) -> None:
     company = company_named_like(api.session, SUPPLIER, "a")
     code = api.session.scalars(select(MeasureItem.code)).first()

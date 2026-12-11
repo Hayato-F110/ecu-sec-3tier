@@ -174,3 +174,132 @@ def test_監査ログは別の表に_番号の大きい順に読める(repo):
     client, names = repo.client, repo.names
     items = client.scan(TableName=names.main)["Items"]
     assert not any(i["PK"]["S"].startswith("AUDIT") for i in items)
+
+
+# ---- レビュー2回目の指摘（2026-12-11） ----
+
+
+class RecordingClient:
+    """本物の DynamoDB Local の client に中継し、呼んだ引数を記録する。
+    取引（transact_write_items）だけ、決めた例外に差し替えられる"""
+
+    def __init__(self, real, transact_error=None):
+        self.real = real
+        self.transact_error = transact_error
+        self.queries: list[dict] = []
+
+    def query(self, **kwargs):
+        self.queries.append(kwargs)
+        return self.real.query(**kwargs)
+
+    def transact_write_items(self, **kwargs):
+        if self.transact_error is not None:
+            raise self.transact_error
+        return self.real.transact_write_items(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+def canceled(*codes: tuple[str, str]):
+    """AWS の取引の取り消し（TransactionCanceledException）。理由は書き込みと同じ並び。
+    出典：https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html"""
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {
+            "Error": {"Code": "TransactionCanceledException", "Message": "Transaction cancelled"},
+            "CancellationReasons": [
+                {"Code": code, **({"Message": message} if message else {})}
+                for code, message in codes
+            ],
+        },
+        "TransactWriteItems",
+    )
+
+
+def test_取引の中で項目が大きすぎると断られたら大きすぎるとして断る(repo):
+    # AWS は 400KB を超える項目を、取引の取り消しの理由 ValidationError で返す
+    # （DynamoDB Local は ValidationException で返す。両方とも 422 にする。指摘1）
+    from app.repository import TooLarge
+
+    repo.add_company(name="架空サプライヤA", type="supplier")
+    repo.client = RecordingClient(
+        repo.client,
+        canceled(
+            ("None", ""),
+            ("ValidationError", "Item size to update has exceeded the maximum allowed size"),
+        ),
+    )
+    with pytest.raises(TooLarge):
+        repo.commit()
+
+
+def test_取引の中のほかの検証の誤りは大きすぎるとも重なりとも言わない(repo):
+    # 型の誤りなどは、こちらの作りの誤り。409（やり直して）と言わず、そのまま出す（500）
+    from botocore.exceptions import ClientError
+
+    from app.repository import TooLarge
+
+    repo.add_company(name="架空サプライヤA", type="supplier")
+    repo.client = RecordingClient(
+        repo.client, canceled(("ValidationError", "Type mismatch for attribute to update"))
+    )
+    with pytest.raises(ClientError) as info:
+        repo.commit()
+    assert not isinstance(info.value, (Conflict, TooLarge))
+
+
+def test_一意の印と重なったときは重複として断る(repo):
+    from app.repository import Overlapped
+
+    add_company_and_user(repo)
+    company = repo.find_company(1)
+    with pytest.raises(Conflict) as info:
+        repo.add_user(
+            company_id=company.id, email="a-editor@example.com", password_hash="!", role="editor"
+        )
+        repo.commit()
+    assert not isinstance(info.value, Overlapped)
+
+
+def test_同じ会社への同時の登録は重複ではなく重なりとして断る(repo):
+    # 会社の「ロック」は版の条件で行うので、別々のメールアドレスでも、あとの方が断られる。
+    # そのとき「メールアドレスは使われています」と言わない（指摘3）
+    from app.repository import Overlapped
+
+    company, _ = add_company_and_user(repo)
+    first = DynamoRepository(repo.client, repo.names)
+    second = DynamoRepository(repo.client, repo.names)
+    first.lock_companies({company.id})
+    second.lock_companies({company.id})
+    first.add_user(company_id=company.id, email="one@example.com", password_hash="!", role="editor")
+    second.add_user(
+        company_id=company.id, email="two@example.com", password_hash="!", role="editor"
+    )
+    first.commit()
+    with pytest.raises(Overlapped):
+        second.commit()
+
+
+def test_対策項目の一覧は最新を読む(repo):
+    # 登録した直後の項目が抜けると、全部の項目の入力がない版を承認できてしまう（指摘2）
+    recording = RecordingClient(repo.client)
+    repo.client = recording
+    repo.all_measure_items()
+    items = [q for q in recording.queries if "ITEMS" in str(q.get("ExpressionAttributeValues"))]
+    assert items, "対策項目を読んでいない"
+    assert all(q.get("ConsistentRead") is True for q in items)
+
+
+def test_確かめただけの利用者は版を上げず_続けて変えられる(repo):
+    # 書かずに確かめた（ConditionCheck）項目の版を、手元だけ上げない（指摘6）
+    _, user = add_company_and_user(repo)
+    mine = DynamoRepository(repo.client, repo.names)
+    me = mine.user_by_id(user.id)
+    mine.reload_user(me, lock=True)
+    mine.add_audit_log(user_id=user.id, action="draft_saved", target="ecu:1", ip=None)
+    mine.commit()
+    me.role = "approver"
+    mine.commit()
+    assert DynamoRepository(repo.client, repo.names).user_by_id(user.id).role == "approver"
