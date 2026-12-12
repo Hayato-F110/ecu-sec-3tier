@@ -3,7 +3,7 @@
 サプライヤが ECU のセキュリティ対策状況を入力・承認し、メーカー（OEM）が承認済みの内容を一括で確認する業務システム。
 同じ3層のアプリ（画面・処理・保存）を、**ローカル → AWS 従来型 → AWS サーバーレス** の3通りで動かし、構成の違いを説明できるようになることを目指す個人の練習プロジェクト。
 
-> 状態：2026-11-22 に開始（Day 1／18）。1日5時間 × 17日＋予備1日（約85時間の見積もり）。AWS の請求は 0円に保つ
+> 状態：2026-11-22 に開始。ローカルと AWS 従来型は動作を確かめ済み、サーバーレスの確かめが残り（スプリント7、2026-12-12 まで）。AWS は無料プランのクレジットの範囲で使い、確かめたら毎回 `terraform destroy` で消す
 
 データはすべて架空（ダミー）。実在の会社・ECU・対策の情報は含まない。
 
@@ -43,14 +43,15 @@
 
 ## 進み具合
 
-| スプリント | Day | ゴール | 状態 |
-| --- | --- | --- | --- |
-| 1 | 1〜3 | 準備が終わり、API で対策状況を保存できる | 進行中（Day 1） |
-| 2 | 4〜6 | ローカルで3層が動き、ログインできる | |
-| 3 | 7〜9 | 会社ごとのデータ分離、承認フロー、メーカーの修正依頼・コメントが動く | |
-| 4 | 10〜12 | 管理機能と CI が完成。AWS 上に RDS ができる | |
-| 5 | 13〜15 | AWS 従来型が完成し、DynamoDB のキー設計ができる | |
-| 6 | 16〜18 | サーバーレス版の完成と比較表 | |
+| スプリント | 期間 | Day | ゴール | 結果 |
+| --- | --- | --- | --- | --- |
+| [1](docs/retro/sprint-1.md) | 11/22〜11/24 | 1〜3 | 準備が終わり、API で対策状況を保存できる | 達成 |
+| [2](docs/retro/sprint-2.md) | 11/25〜11/26 | 4〜6 | ローカルで3層が動き、ログインできる | 達成 |
+| [3](docs/retro/sprint-3.md) | 11/26〜11/30 | 7〜9 | 会社ごとのデータ分離、承認フロー、メーカーの修正依頼・コメントが動く | 達成 |
+| [4](docs/retro/sprint-4.md) | 11/30〜12/03 | 10〜12 | 管理機能と CI が完成。AWS 上に RDS ができる | 達成 |
+| [5](docs/retro/sprint-5.md) | 12/04〜12/06 | 13〜15 | AWS 従来型が完成し、DynamoDB のキー設計ができる | 一部（従来型の通しの確かめは 12/07 に完了） |
+| [6](docs/retro/sprint-6.md) | 12/07〜12/09 | 16〜18 | サーバーレス版の完成と比較表 | 一部（残りはスプリント7へ） |
+| 7 | 12/10〜12/12 | 16〜18 | サーバーレス版の完成と比較表（2回目）、プロジェクトの完了 | 進行中 |
 
 Day ごとの作業と完了条件は [docs/schedule.md](docs/schedule.md)、毎日の記録は [docs/devlog/](docs/devlog/)。
 
@@ -68,16 +69,35 @@ Day ごとの作業と完了条件は [docs/schedule.md](docs/schedule.md)、毎
 Docker Desktop が必要。
 
 ```powershell
-# 環境変数のファイルを作り、パスワードを長い乱数に変える（Git の対象外）
+# 環境変数のファイルを作る（Git の対象外）
 Copy-Item env.example .env
+```
 
-# 起動（Day 1 の時点では DB だけ。API は Day 3、画面は Day 4 に足す）
-docker compose up -d
-docker compose ps
+`.env` を開いて、次の値を入れる（作り方は `env.example` の説明）。
+
+| 名前 | 入れる値 |
+| --- | --- |
+| `POSTGRES_PASSWORD`・`POSTGRES_APP_PASSWORD` | それぞれ別の長い乱数 |
+| `JWT_SECRET_KEY` | 32バイト以上の乱数（ログインの証明書にあたるトークンの署名の鍵。空のままでは起動しない） |
+| `SEED_USER_PASSWORD` | ダミーの利用者のパスワード（全員共通。空なら全員ログインできない） |
+
+```powershell
+# 画面・API・DB の3層を1コマンドで起動する（表の作成とダミーデータも自動で入る）
+docker compose up -d --build
 
 # 止める（データは残る。-v を付けるとデータも消える）
 docker compose down
 ```
+
+<http://127.0.0.1:8080> を開き、次のメールアドレスでログインする（パスワードは `SEED_USER_PASSWORD` の値）。
+
+| メールアドレス | 役割 |
+| --- | --- |
+| `a-editor@example.com` | サプライヤ A の入力者 |
+| `a-approver@example.com` | サプライヤ A の承認者 |
+| `oem-reviewer@example.com` | メーカーの確認者 |
+
+テストと検査のコマンドは [CLAUDE.md](CLAUDE.md) の「検査のコマンド」。
 
 ## 使用技術
 
@@ -132,6 +152,10 @@ AWS は無料プランのクレジットの範囲で使い、請求を 0円に�
 | [docs/spec.md](docs/spec.md) | 仕様（役割と権限、画面、テーブル、承認フロー） |
 | [docs/schedule.md](docs/schedule.md) | 日割りとスプリント |
 | [docs/design-decisions.md](docs/design-decisions.md) | 設計判断と、採らなかった場合に起きること |
+| [docs/dynamodb-design.md](docs/dynamodb-design.md) | DynamoDB のキーの設計 |
+| [docs/test-plans/](docs/test-plans/) | 課題ごとのテストの一覧 |
+| [docs/assurance/](docs/assurance/README.md) | 品質保証の論証（主張と証拠のつながり） |
+| [docs/retro/](docs/retro/) | スプリントごとのふりかえり |
 | [docs/claude-setup.md](docs/claude-setup.md) | Claude Code の設定（Hook・スキル・サブエージェント・権限） |
 | [docs/devlog/](docs/devlog/) | 毎日の記録 |
 | [docs/handoff.md](docs/handoff.md) | 次の作業への引き継ぎ |
