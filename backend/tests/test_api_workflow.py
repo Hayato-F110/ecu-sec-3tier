@@ -465,6 +465,7 @@ def test_self_review_is_403_even_when_incomplete(api: Api) -> None:
 
 
 @pytest.mark.parametrize("action", ["submit", "approve", "reject"])
+@pytest.mark.postgres_only(reason="PostgreSQL の session の commit を差し替える")
 def test_commit_conflict_is_409_and_changes_nothing(
     api: Api, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:

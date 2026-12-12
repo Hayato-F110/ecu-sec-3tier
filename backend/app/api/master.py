@@ -10,15 +10,14 @@
 """
 
 import unicodedata
+from collections.abc import Callable
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.api.users import lock_company_and_recheck, log, unprocessable
-from app.deps import Db, SysAdminUser
+from app.deps import Repo, SysAdminUser
 from app.models import Company, Ecu, MeasureItem, User
+from app.repository import CONFLICT_ERRORS, Overlapped, Repository
 from app.schemas import (
     CompanyCreateIn,
     CompanyOut,
@@ -61,46 +60,50 @@ def clean(value: str, label: str, limit: int, *, lines: bool = False) -> str:
     return value
 
 
-def save(
-    db: Session, request: Request, admin: User, row: Company | Ecu | MeasureItem, kind: str
-) -> None:
-    """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない"""
-    db.add(row)
+def save[Row: (Company, Ecu, MeasureItem)](
+    repo: Repository, request: Request, admin: User, add: Callable[[Repository], Row], kind: str
+) -> Row:
+    """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない。
+    PostgreSQL は登録したとき（flush）、DynamoDB は確定のとき（一意の印の条件つきの書き込み）に
+    重複が分かるので、確定も同じ try の中で行う（SC3-22）"""
     try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
+        row = add(repo)
+        log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
+        repo.commit()
+    except Overlapped as exc:
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        repo.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
+        ) from exc
+    except CONFLICT_ERRORS as exc:
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="同じものがすでに登録されています"
         ) from exc
-    log(db, request, admin, f"{kind}_created", f"{kind}:{row.id}")
-    db.commit()
+    return row
 
 
 @router.get("/companies", response_model=list[CompanyOut])
-def list_companies(_admin: SysAdminUser, db: Db) -> list[CompanyOut]:
-    rows = db.scalars(select(Company).order_by(Company.id))
-    return [CompanyOut(id=c.id, name=c.name, type=c.type) for c in rows]
+def list_companies(_admin: SysAdminUser, repo: Repo) -> list[CompanyOut]:
+    return [CompanyOut(id=c.id, name=c.name, type=c.type) for c in repo.all_companies()]
 
 
 @router.post("/companies", response_model=CompanyOut)
 def create_company(
-    body: CompanyCreateIn, admin: SysAdminUser, db: Db, request: Request
+    body: CompanyCreateIn, admin: SysAdminUser, repo: Repo, request: Request
 ) -> CompanyOut:
-    lock_company_and_recheck(db, admin, admin.company_id)
-    company = Company(name=clean(body.name, "会社の名前", 100), type="supplier")
-    save(db, request, admin, company, "company")
+    lock_company_and_recheck(repo, admin, admin.company_id)
+    name = clean(body.name, "会社の名前", 100)
+    company = save(
+        repo, request, admin, lambda r: r.add_company(name=name, type="supplier"), "company"
+    )
     return CompanyOut(id=company.id, name=company.name, type=company.type)
 
 
 @router.get("/ecus-master", response_model=list[EcuMasterOut])
-def list_ecus(_admin: SysAdminUser, db: Db) -> list[EcuMasterOut]:
-    rows = db.execute(
-        select(Ecu, Company)
-        .join(Company, Company.id == Ecu.supplier_id)
-        .order_by(Company.id, Ecu.part_no, Ecu.id)
-    )
-    return [ecu_out(ecu, company) for ecu, company in rows]
+def list_ecus(_admin: SysAdminUser, repo: Repo) -> list[EcuMasterOut]:
+    return [ecu_out(ecu, company) for ecu, company in repo.all_ecus_with_supplier()]
 
 
 def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
@@ -115,26 +118,27 @@ def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
 
 
 @router.post("/ecus-master", response_model=EcuMasterOut)
-def create_ecu(body: EcuCreateIn, admin: SysAdminUser, db: Db, request: Request) -> EcuMasterOut:
-    company = lock_company_and_recheck(db, admin, body.supplier_id)
+def create_ecu(
+    body: EcuCreateIn, admin: SysAdminUser, repo: Repo, request: Request
+) -> EcuMasterOut:
+    company = lock_company_and_recheck(repo, admin, body.supplier_id)
     if company is None:
         raise unprocessable("会社がありません")
     if company.type != "supplier":
         raise unprocessable("ECU を登録できるのは、サプライヤの会社だけです")
-    ecu = Ecu(
-        supplier_id=company.id,
-        name=clean(body.name, "ECU の名前", 100),
-        part_no=clean(body.part_no, "品番", 50),
-        vehicle_model=clean(body.vehicle_model, "車種", 100),
-    )
-    save(db, request, admin, ecu, "ecu")
+    fields = {
+        "supplier_id": company.id,
+        "name": clean(body.name, "ECU の名前", 100),
+        "part_no": clean(body.part_no, "品番", 50),
+        "vehicle_model": clean(body.vehicle_model, "車種", 100),
+    }
+    ecu = save(repo, request, admin, lambda r: r.add_ecu(**fields), "ecu")
     return ecu_out(ecu, company)
 
 
 @router.get("/measure-items", response_model=list[MeasureItemOut])
-def list_items(_admin: SysAdminUser, db: Db) -> list[MeasureItemOut]:
-    rows = db.scalars(select(MeasureItem).order_by(MeasureItem.sort_order, MeasureItem.id))
-    return [item_out(i) for i in rows]
+def list_items(_admin: SysAdminUser, repo: Repo) -> list[MeasureItemOut]:
+    return [item_out(i) for i in repo.all_measure_items()]
 
 
 def item_out(item: MeasureItem) -> MeasureItemOut:
@@ -149,14 +153,19 @@ def item_out(item: MeasureItem) -> MeasureItemOut:
 
 @router.post("/measure-items", response_model=MeasureItemOut)
 def create_item(
-    body: MeasureItemCreateIn, admin: SysAdminUser, db: Db, request: Request
+    body: MeasureItemCreateIn, admin: SysAdminUser, repo: Repo, request: Request
 ) -> MeasureItemOut:
-    lock_company_and_recheck(db, admin, admin.company_id)
-    item = MeasureItem(
-        code=clean(body.code, "番号", 30),
-        title=clean(body.title, "名前", 100),
-        description=clean(body.description, "説明", 4000, lines=True),
-        sort_order=body.sort_order,
+    lock_company_and_recheck(repo, admin, admin.company_id)
+    code = clean(body.code, "番号", 30)
+    title = clean(body.title, "名前", 100)
+    description = clean(body.description, "説明", 4000, lines=True)
+    item = save(
+        repo,
+        request,
+        admin,
+        lambda r: r.add_measure_item(
+            code=code, title=title, description=description, sort_order=body.sort_order
+        ),
+        "measure_item",
     )
-    save(db, request, admin, item, "measure_item")
     return item_out(item)

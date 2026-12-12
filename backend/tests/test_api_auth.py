@@ -159,6 +159,7 @@ def committed_logs(api: Api) -> list[AuditLog]:
     )
 
 
+@pytest.mark.postgres_only(reason="確定した監査ログを PostgreSQL の別の接続で読む")
 def test_login_success_and_failure_are_logged_without_secrets(with_passwords: Api) -> None:
     api = with_passwords
     editor = api.user("a-editor@example.com")

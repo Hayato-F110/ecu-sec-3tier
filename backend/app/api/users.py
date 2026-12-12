@@ -13,9 +13,6 @@
 import re
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app import password_policy, security
 from app.api.ecus import client_ip
@@ -23,13 +20,14 @@ from app.deps import (
     OEM_ROLES,
     SUPPLIER_ROLES,
     AdminUser,
-    Db,
     ManagedUser,
     MemberUser,
+    Repo,
     current_user_error,
     recheck_user,
 )
-from app.models import AuditLog, Company, User
+from app.models import Company, User
+from app.repository import CONFLICT_ERRORS, Overlapped, Repository
 from app.schemas import (
     CompanyOut,
     PasswordChangedOut,
@@ -66,24 +64,19 @@ def out_of(user: User, company: Company, me: User) -> UserOut:
     )
 
 
-def log(db: Session, request: Request, actor: User, action: str, target: str) -> None:
-    db.add(AuditLog(user_id=actor.id, action=action, target=target, ip=client_ip(request)))
+def log(repo: Repository, request: Request, actor: User, action: str, target: str) -> None:
+    repo.add_audit_log(user_id=actor.id, action=action, target=target, ip=client_ip(request))
 
 
-def lock_company_and_recheck(db: Session, admin: User, company_id: int) -> Company | None:
+def lock_company_and_recheck(repo: Repository, admin: User, company_id: int) -> Company | None:
     """会社の行（呼んだ人の会社と対象の会社）を番号の順にロックし、呼んだ人がまだ有効な管理者かを
     確かめ直す。確かめないと、2人の管理者が同時に互いを無効にして、管理者が0人になる。
 
     FOR NO KEY UPDATE：会社を参照するだけの書き込み（ECU の登録など）は待たせない。
     """
-    companies = db.scalars(
-        select(Company)
-        .where(Company.id.in_({admin.company_id, company_id}))
-        .order_by(Company.id)
-        .with_for_update(key_share=True)
-    ).all()
+    companies = repo.lock_companies({admin.company_id, company_id})
     # 無効化・役割変更は会社の行を先にロックするので、ここで利用者の行を押さえなくてよい
-    recheck_user(db, admin, lock=False)
+    recheck_user(repo, admin, lock=False)
     return next((c for c in companies if c.id == company_id), None)
 
 
@@ -94,22 +87,19 @@ def check_role(role: str, company: Company) -> None:
 
 
 @router.get("/users", response_model=UsersView)
-def list_users(admin: AdminUser, db: Db) -> UsersView:
-    users = select(User, Company).join(Company, Company.id == User.company_id)
-    companies = select(Company).order_by(Company.id)
+def list_users(admin: AdminUser, repo: Repo) -> UsersView:
     # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
-    if admin.role != "sys_admin":
-        users = users.where(User.company_id == admin.company_id)
-        companies = companies.where(Company.id == admin.company_id)
-    rows = db.execute(users.order_by(User.company_id, User.id)).tuples()
+    scope = None if admin.role == "sys_admin" else admin.company_id
     return UsersView(
-        users=[out_of(u, c, admin) for u, c in rows],
-        companies=[CompanyOut(id=c.id, name=c.name, type=c.type) for c in db.scalars(companies)],
+        users=[out_of(u, c, admin) for u, c in repo.users_with_company(company_id=scope)],
+        companies=[
+            CompanyOut(id=c.id, name=c.name, type=c.type) for c in repo.companies(company_id=scope)
+        ],
     )
 
 
 @router.post("/users", response_model=UserOut)
-def create_user(body: UserCreateIn, admin: AdminUser, db: Db, request: Request) -> UserOut:
+def create_user(body: UserCreateIn, admin: AdminUser, repo: Repo, request: Request) -> UserOut:
     if admin.role == "sys_admin":
         if body.company_id is None:
             raise unprocessable("会社を選んでください")
@@ -118,7 +108,7 @@ def create_user(body: UserCreateIn, admin: AdminUser, db: Db, request: Request) 
         if "company_id" in body.model_fields_set:
             raise unprocessable("会社は選べません（自社の利用者になります）")
         company_id = admin.company_id
-    company = lock_company_and_recheck(db, admin, company_id)
+    company = lock_company_and_recheck(repo, admin, company_id)
     if company is None:
         raise unprocessable("会社がありません")
     check_role(body.role, company)
@@ -128,69 +118,73 @@ def create_user(body: UserCreateIn, admin: AdminUser, db: Db, request: Request) 
     if problem:
         raise unprocessable(problem)
 
-    user = User(
-        company_id=company.id,
-        email=body.email,
-        password_hash=security.hash_password(body.password),
-        role=body.role,
-        is_active=True,
-    )
-    db.add(user)
     try:
-        db.flush()
-    except IntegrityError as exc:
+        user = repo.add_user(
+            company_id=company.id,
+            email=body.email,
+            password_hash=security.hash_password(body.password),
+            role=body.role,
+        )
+        log(repo, request, admin, "user_created", f"user:{user.id}")
+        # DynamoDB では、メールアドレスの重複は確定のとき（一意の印の条件）に分かる（SC3-22）
+        repo.commit()
+    except Overlapped as exc:
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        repo.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
+        ) from exc
+    except CONFLICT_ERRORS as exc:
         # メールアドレスの重複（大文字・小文字を区別しない索引）。自社でも他社でも同じ応答
-        db.rollback()
+        repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="このメールアドレスは使われています"
         ) from exc
-    log(db, request, admin, "user_created", f"user:{user.id}")
-    db.commit()
     return out_of(user, company, admin)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
 def patch_user(
-    target: ManagedUser, body: UserPatchIn, admin: AdminUser, db: Db, request: Request
+    target: ManagedUser, body: UserPatchIn, admin: AdminUser, repo: Repo, request: Request
 ) -> UserOut:
     """役割と、有効・無効だけを変える。"""
-    company = lock_company_and_recheck(db, admin, target.company_id)
+    company = lock_company_and_recheck(repo, admin, target.company_id)
     if company is None:  # 外部キーがあるので起きない
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     if body.role is not None:
         check_role(body.role, company)
     if target.id == admin.id:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="自分自身は変更できません")
-    db.refresh(target)
+    repo.reload_user(target, lock=False)
     if body.role is not None and body.role != target.role:
         change = f"user:{target.id}:{target.role}->{body.role}"
-        log(db, request, admin, "user_role_changed", change)
+        log(repo, request, admin, "user_role_changed", change)
         target.role = body.role
     if body.is_active is not None and body.is_active != target.is_active:
         action = "user_activated" if body.is_active else "user_deactivated"
-        log(db, request, admin, action, f"user:{target.id}")
+        log(repo, request, admin, action, f"user:{target.id}")
         target.is_active = body.is_active
-    db.commit()
+    repo.commit()
     return out_of(target, company, admin)
 
 
 @router.put("/me/password", response_model=PasswordChangedOut)
 def change_password(
-    body: PasswordChangeIn, user: MemberUser, db: Db, request: Request
+    body: PasswordChangeIn, user: MemberUser, repo: Repo, request: Request
 ) -> PasswordChangedOut:
     """自分のパスワードを変える。今のパスワードの誤りは 422（403 だと画面が「権限がない」と読み、
     401 だとログアウトになる）。失敗の回数の制限はまだない（SC3-36）"""
     # 同時の変更を1つずつにする（古いパスワードで2回通らないように）
-    db.refresh(user, with_for_update={"key_share": True})
+    repo.lock_user_for_update(user)
     if not user.is_active:  # 待つ間に無効になった
         raise current_user_error()
     # 長すぎる値も「違う」として記録を残す（本文の検査で断ると、記録を残さずに試せる）
     too_long = len(body.current_password) > password_policy.MAX_INPUT_CHARS
     if too_long or not security.verify_password(body.current_password, user.password_hash):
-        log(db, request, user, "password_change_failed", f"user:{user.id}")
-        db.commit()
+        log(repo, request, user, "password_change_failed", f"user:{user.id}")
+        repo.commit()
         raise unprocessable("今のパスワードが違います")
-    company = db.get_one(Company, user.company_id)
+    company = repo.company(user.company_id)
     problem = password_policy.problem_with(body.new_password, user.email, company.name)
     if problem:
         raise unprocessable(problem)
@@ -198,6 +192,6 @@ def change_password(
     if security.verify_password(body.new_password, user.password_hash):
         raise unprocessable("今と違うパスワードにしてください")
     user.password_hash = security.hash_password(body.new_password)
-    log(db, request, user, "password_changed", f"user:{user.id}")
-    db.commit()
+    log(repo, request, user, "password_changed", f"user:{user.id}")
+    repo.commit()
     return PasswordChangedOut(changed=True)

@@ -347,6 +347,7 @@ def test_change_request_comment_time_is_review_time(api: Api) -> None:
 
 
 @pytest.mark.parametrize("step", ["flush", "commit"])
+@pytest.mark.postgres_only(reason="PostgreSQL の session の flush・commit を差し替える")
 def test_db_constraint_error_is_409_and_changes_nothing(
     api: Api, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:

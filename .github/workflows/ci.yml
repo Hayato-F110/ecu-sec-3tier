@@ -62,7 +62,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=353 --min-tests compose.xml=47
+        run: python3 tools/ci/report.py test-results --min-tests hooks.xml=353 --min-tests compose.xml=49
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
@@ -98,8 +98,8 @@ jobs:
             echo "::add-mask::$value"
             echo "$name=$value" >> "$GITHUB_ENV"
           done
-      - name: DB を起動する（手元と同じ docker-compose.yml の db だけ）
-        run: docker compose up -d --wait db
+      - name: DB と DynamoDB Local を起動する（手元と同じ docker-compose.yml の db・dynamodb だけ）
+        run: docker compose --profile dynamodb up -d --wait db dynamodb
       - name: 部品を入れる（uv.lock のとおり）
         working-directory: backend
         run: uv sync --locked
@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=96 --min-tests docs.xml=25 --min-tests api.xml=1556
+          python3 tools/ci/report.py test-results --min-tests ci.xml=98 --min-tests docs.xml=25 --min-tests api.xml=1603
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -148,6 +148,60 @@ jobs:
           path: test-results/
           if-no-files-found: error
           retention-days: 90
+
+  api-dynamodb: # 同じ API のテストを、保存先を DynamoDB Local にして流す（SC3-22 の S2）
+    runs-on: ubuntu-24.04
+    # API の仕事と同時に流す。手元で 26 分かかった（12/9）ので、API の仕事（30 分）とは別の上限にする
+    timeout-minutes: 45
+    env:
+      POSTGRES_DB: ecu_sec
+      POSTGRES_USER: ecu_sec_ci
+      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（SC3-27。compose が必ず要る）
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          python-version: "3.14"
+          enable-cache: false # 前の実行の保存物を使わない
+          require-checksums: true # 取ってきた uv が、知っているハッシュと合わなければ失敗にする
+      - name: この実行だけのパスワードと鍵を作る
+        run: |
+          mkdir -p test-results
+          for name in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: DB と DynamoDB Local を起動する（テストのデータは PostgreSQL に入れてから DynamoDB へ写す）
+        run: docker compose --profile dynamodb up -d --wait db dynamodb
+      - name: 部品を入れる（uv.lock のとおり）
+        working-directory: backend
+        run: uv sync --locked
+      - name: API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）
+        working-directory: backend
+        run: >-
+          uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml
+          > ../test-results/api-dynamodb.txt 2>&1
+      - name: 結果のまとめ（他社のデータは 404 のテストの件数も見る）
+        id: report
+        if: always()
+        run: >-
+          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1553
+          --require test_other_company_data_is_404_on_every_route_with_ids=11
+          --require test_other_company_looks_the_same_as_missing=11
+          --require test_permission_table=120
+          --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
+        if: always() && steps.report.outputs.scanned == 'true'
+        with:
+          name: results-api-dynamodb
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 90 # 公開リポジトリの上限
 
   web: # 画面（React）
     runs-on: ubuntu-24.04
@@ -198,7 +252,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  infra: # Terraform（infra/classic）の検査。AWS にはつながず、鍵も使わない（SC3-71）
+  infra: # Terraform（infra/classic・infra/serverless）の検査。AWS にはつながず、鍵も使わない（SC3-71・SC3-22）
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -225,14 +279,17 @@ jobs:
             echo "- infra $tree、$tf、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
-        run: | # 従来型と、画面と API の入口の部品（SC3-23。部品だけでもテストを流すので、lock file を持つ）
+        run: | # 従来型・サーバーレスと、画面と API の入口の部品（SC3-23。部品だけでもテストを流すので、lock file を持つ）
           terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/modules/web_front init -backend=false -input=false -lockfile=readonly
       - name: 書き方と設定の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: |
           terraform -chdir=infra/classic fmt -check -recursive
           terraform -chdir=infra/classic validate
+          terraform -chdir=infra/serverless fmt -check -recursive
+          terraform -chdir=infra/serverless validate
           terraform -chdir=infra/modules/web_front fmt -check -recursive
           terraform -chdir=infra/modules/web_front validate
       - name: Terraform のテスト（偽のプロバイダ。AWS につながない）
@@ -241,6 +298,12 @@ jobs:
           terraform -chdir=infra/classic test -no-color
           -junit-xml="$GITHUB_WORKSPACE/test-results/terraform.xml"
           > test-results/terraform.txt 2>&1
+      - name: Terraform のテスト（サーバーレス。偽のプロバイダ）
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          terraform -chdir=infra/serverless test -no-color
+          -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-serverless.xml"
+          > test-results/terraform-serverless.txt 2>&1
       - name: 画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
@@ -256,7 +319,10 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
-        run: python3 tools/ci/report.py test-results --min-tests terraform.xml=34 --min-tests terraform-web-front.xml=13 --min-tests infra.xml=125
+        run: >-
+          python3 tools/ci/report.py test-results --min-tests terraform.xml=34
+          --min-tests terraform-web-front.xml=13 --min-tests terraform-serverless.xml=5
+          --min-tests infra.xml=137
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
@@ -267,7 +333,7 @@ jobs:
           retention-days: 90
 
   ci-ok: # 全部の job が成功したときだけ緑（飛ばされた・取り消された job も赤）
-    needs: [hooks, api, web, infra]
+    needs: [hooks, api, api-dynamodb, web, infra]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -275,4 +341,4 @@ jobs:
       - name: 全部の job の結果を見る
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: echo "$RESULTS" | jq -e 'length == 4 and all(.[]; .result == "success")'
+        run: echo "$RESULTS" | jq -e 'length == 5 and all(.[]; .result == "success")'

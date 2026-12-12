@@ -164,3 +164,32 @@ describe("設定が読めないときの扱い", () => {
     assert.throws(() => readConfig({ env: { CI: "true" }, read }));
   });
 });
+
+describe("DynamoDB Local（SC3-22 の L2。テストのときだけ動かす）", () => {
+  const withProfile = () =>
+    readConfig({ read: () => composeConfig({ ...process.env, COMPOSE_PROFILES: "dynamodb" }) });
+
+  // profiles の付いたサービスは、その profile を選んだときだけ起動する
+  // （出典：https://docs.docker.com/compose/how-tos/profiles/ 。compose config は profile を選ばなくても出す）
+  it("既定の起動（docker compose up -d）には入らない（3層の起動は変えない）", (t) => {
+    const { config, skip } = readConfig();
+    if (skip) return t.skip(skip);
+    assert.deepEqual(config.services.dynamodb.profiles, ["dynamodb"]);
+    for (const name of ["db", "api", "web"]) assert.equal(config.services[name].profiles, undefined);
+  });
+
+  it("profile を選ぶと、版を固定した DynamoDB Local が、保存せず使用状況を送らずに動く", (t) => {
+    const { config, skip } = withProfile();
+    if (skip) return t.skip(skip);
+    const ddb = config.services.dynamodb;
+    assert.ok(ddb, "dynamodb のサービスがない");
+    assert.match(ddb.image, /^amazon\/dynamodb-local:\d+\.\d+\.\d+$/);
+    const command = [ddb.command].flat().join(" ");
+    assert.match(command, /-inMemory/);
+    assert.match(command, /-disableTelemetry/);
+    assert.deepEqual(
+      ddb.ports.map((p) => p.host_ip),
+      ["127.0.0.1"],
+    );
+  });
+});

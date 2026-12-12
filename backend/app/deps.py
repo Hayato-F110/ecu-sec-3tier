@@ -17,11 +17,12 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import Company, Ecu, User
+from app.dynamo_repository import DynamoRepository
+from app.models import Ecu, User
+from app.repository import Repository, SqlRepository
 from app.security import user_id_from_token
 
 SUPPLIER_ROLES = ("supplier_admin", "editor", "approver")
@@ -33,12 +34,31 @@ def get_settings_dep(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_db(request: Request) -> Iterator[Session]:
-    with request.app.state.session_factory() as session:
+def get_db(request: Request) -> Iterator[Session | None]:
+    factory = request.app.state.session_factory
+    if factory is None:
+        # DynamoDB のとき（DB_BACKEND=dynamodb）。PostgreSQL の接続を作らない
+        yield None
+        return
+    with factory() as session:
         yield session
 
 
-Db = Annotated[Session, Depends(get_db)]
+Db = Annotated[Session | None, Depends(get_db)]
+
+
+def get_repo(request: Request, db: Db) -> Repository:
+    """読み書きの層（SC3-22 の L1）。設定の DB_BACKEND で選ぶ。
+
+    PostgreSQL では、同じ要求の中は Db と同じ接続を使う。DynamoDB では要求ごとに1つ作る
+    （読んだ項目の覚えを、要求をまたいで持ち越さない）"""
+    if db is None:
+        client, names = request.app.state.dynamo
+        return DynamoRepository(client, names)
+    return SqlRepository(db)
+
+
+Repo = Annotated[Repository, Depends(get_repo)]
 
 
 # auto_error=False：ヘッダーがないときも FastAPI の既定の応答にせず、下で同じ 401 を返す
@@ -55,7 +75,7 @@ def current_user_error() -> HTTPException:
 
 
 def current_user(
-    db: Db,
+    repo: Repo,
     settings: Annotated[Settings, Depends(get_settings_dep)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
@@ -69,34 +89,34 @@ def current_user(
     user_id = user_id_from_token(credentials.credentials, settings)
     if user_id is None:
         raise unauthorized
-    user = db.get(User, user_id)
+    user = repo.user_by_id(user_id)
     if user is None or not user.is_active:
         raise unauthorized
     return user
 
 
-def recheck_user(db: Session, user: User, *, lock: bool = True) -> None:
+def recheck_user(repo: Repository, user: User, *, lock: bool = True) -> None:
     """行のロックを待つ間に、呼んだ人が無効・別の役割になっていないかを確かめ直す。
 
     lock（FOR SHARE）：この操作が確定するまで、その人の無効化・役割変更を待たせる。
     確かめた直後に無効になった人の操作が、無効化のあとに確定しないように。
     """
     role = user.role
-    db.refresh(user, with_for_update={"read": True} if lock else None)
+    repo.reload_user(user, lock=lock)
     if not user.is_active:
         raise current_user_error()
     if user.role != role:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
 
 
-def supplier_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
+def supplier_user(user: Annotated[User, Depends(current_user)], repo: Repo) -> User:
     """サプライヤ用の API。サプライヤの会社の、サプライヤの役割の利用者だけ。
 
     役割に加えて会社の種類も確かめる（SC3-34。役割と会社の種類が合うことは DB の制約で守っていない。
     メーカーの会社に「入力者」ができても、サプライヤ用の API を通さない）。
     それ以外の利用者は ECU を探す前に 403（ECU の有無を明かさない）。
     """
-    company = db.get(Company, user.company_id)
+    company = repo.find_company(user.company_id)
     if user.role not in SUPPLIER_ROLES or company is None or company.type != "supplier":
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
     return user
@@ -107,7 +127,7 @@ SupplierUser = Annotated[User, Depends(supplier_user)]
 OEM_ROLES = ("sys_admin", "reviewer")
 
 
-def oem_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
+def oem_user(user: Annotated[User, Depends(current_user)], repo: Repo) -> User:
     """メーカー用の API。メーカーの会社のシステム管理者・確認者だけ。
 
     役割に加えて会社の種類も確かめる（役割と会社の種類が合うことは DB の制約で守っていない。
@@ -116,7 +136,7 @@ def oem_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
     メーカー用の API（確認）でも同じで、他社の ECU でも存在しない番号でも同じ 403 になり、
     存在は漏れない。
     """
-    company = db.get(Company, user.company_id)
+    company = repo.find_company(user.company_id)
     if user.role not in OEM_ROLES or company is None or company.type != "oem":
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="この操作はできません")
     return user
@@ -136,9 +156,9 @@ def sys_admin_user(user: OemUser) -> User:
 SysAdminUser = Annotated[User, Depends(sys_admin_user)]
 
 
-def member_user(user: Annotated[User, Depends(current_user)], db: Db) -> User:
+def member_user(user: Annotated[User, Depends(current_user)], repo: Repo) -> User:
     """サプライヤとメーカーの両方が呼ぶ API（コメント）。役割と会社の種類が合う利用者だけ。"""
-    company = db.get(Company, user.company_id)
+    company = repo.find_company(user.company_id)
     kind = company.type if company is not None else None
     if (user.role in SUPPLIER_ROLES and kind == "supplier") or (
         user.role in OEM_ROLES and kind == "oem"
@@ -162,14 +182,12 @@ AdminUser = Annotated[User, Depends(admin_user)]
 UserId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
 
 
-def managed_user(user_id: UserId, admin: AdminUser, db: Db) -> User:
+def managed_user(user_id: UserId, admin: AdminUser, repo: Repo) -> User:
     """サプライヤ管理者は自社の利用者だけ、システム管理者は全社の利用者。
     他社の利用者も、存在しない番号も、同じ 404（守りの決まり2・7）"""
-    query = select(User).where(User.id == user_id)
     # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
-    if admin.role != "sys_admin":
-        query = query.where(User.company_id == admin.company_id)
-    found = db.scalars(query).one_or_none()
+    scope = None if admin.role == "sys_admin" else admin.company_id
+    found = repo.user_in_scope(user_id, company_id=scope)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return found
@@ -178,14 +196,12 @@ def managed_user(user_id: UserId, admin: AdminUser, db: Db) -> User:
 ManagedUser = Annotated[User, Depends(managed_user)]
 
 
-def visible_ecu(ecu_id: EcuId, user: MemberUser, db: Db) -> Ecu:
+def visible_ecu(ecu_id: EcuId, user: MemberUser, repo: Repo) -> Ecu:
     """サプライヤは自社の ECU だけ、メーカーは全社の ECU。
     他社の ECU も、存在しない番号も、同じ 404（守りの決まり2・7）"""
-    query = select(Ecu).where(Ecu.id == ecu_id)
     # 全社を見せるのは、メーカーの役割だと分かったときだけ（分からなければ自社に絞る）
-    if user.role not in OEM_ROLES:
-        query = query.where(Ecu.supplier_id == user.company_id)
-    ecu = db.scalars(query).one_or_none()
+    scope = None if user.role in OEM_ROLES else user.company_id
+    ecu = repo.ecu_in_scope(ecu_id, company_id=scope)
     if ecu is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return ecu
@@ -202,11 +218,9 @@ def commenter_of_ecu(ecu: VisibleEcu, user: MemberUser) -> tuple[Ecu, User]:
     return ecu, user
 
 
-def own_ecu(ecu_id: EcuId, user: SupplierUser, db: Db) -> Ecu:
+def own_ecu(ecu_id: EcuId, user: SupplierUser, repo: Repo) -> Ecu:
     """ログインした人の会社の ECU だけを返す。他社の ECU も、存在しない番号も、同じ 404。"""
-    ecu = db.scalars(
-        select(Ecu).where(Ecu.id == ecu_id, Ecu.supplier_id == user.company_id)
-    ).one_or_none()
+    ecu = repo.ecu_in_scope(ecu_id, company_id=user.company_id)
     if ecu is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return ecu
@@ -215,10 +229,10 @@ def own_ecu(ecu_id: EcuId, user: SupplierUser, db: Db) -> Ecu:
 OwnEcu = Annotated[Ecu, Depends(own_ecu)]
 
 
-def any_ecu(ecu_id: EcuId, user: OemUser, db: Db) -> Ecu:
+def any_ecu(ecu_id: EcuId, user: OemUser, repo: Repo) -> Ecu:
     """メーカーには全社の ECU が見える（隠す相手がない）。存在しない番号だけが 404。
     サプライヤは oem_user で ECU を探す前に 403（他社の ECU でも、ない番号でも同じ応答）"""
-    ecu = db.get(Ecu, ecu_id)
+    ecu = repo.ecu_in_scope(ecu_id, company_id=None)
     if ecu is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return ecu
