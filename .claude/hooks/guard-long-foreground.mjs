@@ -79,6 +79,42 @@ export const findCheckPipe = (command) => {
   return "検査（tools/check・pytest・npm run check）をパイプ（|）につないでいる";
 };
 
+// SC3-67：sleep をくり返す待ち（Bash の for・while・until 〜 done、PowerShell の for・foreach・while・do・ForEach-Object の { }）。
+// 2026-12-01 と 12-12 に、短い sleep のくり返しで前で待ち、オーナーのメッセージに答えるのが遅れた。
+// 文字列の中は文章と区別できないので見ない。限界：bash -c "…" の中・スクリプトのファイルの中のくり返し、
+// sleep を使わずに同じ確かめを何度も呼ぶことは見つけられない
+const STRINGS = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+const LOOP_TOKENS = /(?<=^|[;&|({\n]|\b(?:do|then|else)\s)\s*(?:(for|while|until)\b|(done)\b|(?:\S*\/)?(sleep|start-sleep)\s)|([{}])/gi;
+const PS_LOOP = /(?:^|[;{}|\n(])\s*(?:(?:for|foreach|while|do)|(?:foreach-object|%)(?:\s+-\w+)?)\s*$/i;
+
+/** { の前が PowerShell のくり返しか。（…）の条件は、かっこの対応を数えて飛ばす */
+const opensLoop = (before) => {
+  let end = before.trimEnd().length;
+  if (before[end - 1] === ")") {
+    let depth = 0;
+    do {
+      end -= 1;
+      if (before[end] === ")") depth += 1;
+      else if (before[end] === "(") depth -= 1;
+    } while (depth > 0 && end > 0);
+  }
+  return PS_LOOP.test(before.slice(0, end));
+};
+
+const hasSleepLoop = (command) => {
+  const code = command.replace(STRINGS, "''");
+  let shellDepth = 0; // Bash の for・while・until の深さ（done で戻る）
+  const braces = []; // PowerShell の { } ごとに、くり返しの中か
+  for (const m of code.matchAll(LOOP_TOKENS)) {
+    if (m[1]) shellDepth += 1;
+    else if (m[2]) shellDepth = Math.max(0, shellDepth - 1);
+    else if (m[4] === "{") braces.push(opensLoop(code.slice(0, m.index)));
+    else if (m[4] === "}") braces.pop();
+    else if (braces.includes(true) || (shellDepth > 0 && /\bdone\b/.test(code.slice(m.index)))) return true;
+  }
+  return false;
+};
+
 /** 止める理由（文字列）か、止めないなら null */
 export const findLongForeground = (command, background) => {
   if (background === true || typeof command !== "string") return null;
@@ -86,6 +122,7 @@ export const findLongForeground = (command, background) => {
   for (const [pattern, label] of LONG_COMMANDS) {
     if (pattern.test(code)) return label;
   }
+  if (hasSleepLoop(code)) return "sleep をくり返す待ち";
   return null;
 };
 
@@ -112,6 +149,7 @@ const main = async () => {
   process.stderr.write(
     `止めました：${reason} は長い処理です。run_in_background: true で裏で動かし、記録はファイルに残してください。` +
       "待つ間に、オーナーへ「何を・いつまでに」と「待つ間に進める課題」を1行で伝え、その課題を進めます（CLAUDE.md「応答を遅くしない」）。" +
+      "裏の処理の終わりは通知で分かるので、待つためのくり返しは要りません。" +
       "コミットの前の確かめは、静的解析と関係するテストだけでよい（その場合も裏で動かす）。\n",
   );
   process.exit(BLOCK);
