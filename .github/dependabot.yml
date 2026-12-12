@@ -5,7 +5,7 @@ version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
     directory: "/backend"
-    schedule: &weekly
+    schedule: # 5つとも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
       interval: "weekly" # 週に1回だけ見る（PR が増えすぎないように）
       day: "monday"
       time: "09:00"
@@ -19,7 +19,11 @@ updates:
 
   - package-ecosystem: "npm" # frontend の package.json と package-lock.json
     directory: "/frontend"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     groups:
       npm-minor-patch:
         patterns: ["*"]
@@ -29,7 +33,11 @@ updates:
 
   - package-ecosystem: "docker" # Dockerfile と docker compose のイメージ
     directory: "/"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     commit-message:
       prefix: "SC3-TBD"
 
@@ -41,7 +49,11 @@ updates:
     directories:
       - "/infra/classic"
       - "/infra/modules/web_front"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     groups:
       terraform-providers:
         patterns: ["*"] # すべてのプロバイダ
@@ -51,6 +63,10 @@ updates:
 
   - package-ecosystem: "github-actions" # .github/workflows の uses: で使うアクション
     directory: "/"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     commit-message:
       prefix: "SC3-TBD"
