@@ -619,13 +619,15 @@
 #### 5. Lambda は VPC に入れず、鍵は環境変数に置かずに SSM から読む（SC3-22 の L8）
 
 - **判断**：Lambda は VPC（AWS の中の閉じたネットワーク）に入れない。DynamoDB・SSM・ログには AWS の公開の入口で届く。JWT の鍵は SSM に暗号化して置き、Lambda の環境変数には「置き場所の名前」だけを渡して、起動のときに1回読む
-- **実際のコード**：`backend/app/lambda_handler.py:21-29`、`infra/serverless/lambda.tf`（`JWT_SECRET_KEY_PARAMETER`）
+- **実際のコード**：`backend/app/lambda_handler.py:25-34`（SC3-23 で、CloudFront を通った印も同じ読み方で足した）、`infra/serverless/lambda.tf`（`JWT_SECRET_KEY_PARAMETER`）
 
   ```python
-  name = os.environ.get(KEY_PARAMETER_ENV)
-  if name:
-      ssm = ssm or boto3.client("ssm")
-      res = ssm.get_parameter(Name=name, WithDecryption=True)
+  for env, field in FROM_SSM.items():
+      name = os.environ.get(env)
+      if name:
+          ssm = ssm or boto3.client("ssm")
+          res = ssm.get_parameter(Name=name, WithDecryption=True)
+          values[field] = res["Parameter"]["Value"]
   ```
 
 - **採らなかったら何が起きるか**：VPC に入れると、DynamoDB・SSM に届くために NAT Gateway（時間で課金。費用ゼロのガードレールで禁止）か、有料の入口が要る。鍵を環境変数に値で置くと、Lambda の画面や Terraform の状態のファイルに見え、見た人がだれのトークン（ログインの印）でも作れる

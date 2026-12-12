@@ -41,10 +41,10 @@ updates:
     commit-message:
       prefix: "SC3-TBD"
 
-  # Terraform のプロバイダ：従来型と、画面と API の入口の部品（SC3-23）。2つの lock file は同じ版にそろえる（tests/infra の検査）ので、
-  # 1つの依存の更新を、2つのフォルダで1つの PR にする（group-by: dependency-name。フォルダごとに別の PR だと、どちらも検査で赤になる）。
+  # Terraform のプロバイダ：従来型・サーバーレスと、画面と API の入口の部品（SC3-23）。3つの lock file は同じ版にそろえる（tests/infra の検査）ので、
+  # 1つの依存の更新を、3つのフォルダで1つの PR にする（group-by: dependency-name。フォルダごとに別の PR だと、どれも検査で赤になる）。
   # 確かめられなかったこと：資料は group-by を使える仕組みを並べておらず、terraform で効くかは書いていない。別々の PR が来たら、
-  # 片方の PR に、もう片方のフォルダの lock file の更新（terraform providers lock）を足してからマージする
+  # 1つの PR に、残りの2つのフォルダの lock file の更新（terraform providers lock）を足してからマージする
   - package-ecosystem: "terraform"
     directories:
       - "/infra/classic"

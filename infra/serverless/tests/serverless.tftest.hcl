@@ -265,4 +265,27 @@ run "origin_verify_version" {
     condition     = aws_ssm_parameter.origin_verify.value_wo_version == 2
     error_message = "origin_verify_version の値を、書き込みだけの値の番号に使う"
   }
+  # SSM の値だけ変えても、動いている Lambda は起動のときに読んだ古い値のまま（全部 403 になる）。
+  # 環境変数が変わると入れ物が作り直され、SSM を読み直す（レビュー1回目の1）
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables.ORIGIN_VERIFY_VERSION == "2"
+    error_message = "印の番号を上げたら、Lambda の設定も変わる（動いている入れ物に読み直させる）"
+  }
+}
+
+# JWT の鍵も同じ：番号を上げたら、SSM の値と Lambda の設定の両方が変わる（レビュー1回目の1）
+run "jwt_secret_version" {
+  command = apply
+
+  variables {
+    jwt_secret_version = 3
+  }
+
+  assert {
+    condition = (
+      aws_ssm_parameter.jwt_secret.value_wo_version == 3 &&
+      aws_lambda_function.api.environment[0].variables.JWT_SECRET_KEY_VERSION == "3"
+    )
+    error_message = "JWT の鍵の番号を上げたら、Lambda も新しい鍵を読み直す（古い鍵のトークンを通し続けない）"
+  }
 }

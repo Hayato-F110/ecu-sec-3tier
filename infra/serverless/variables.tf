@@ -17,13 +17,13 @@ variable "lambda_build_dir" {
 }
 
 variable "jwt_secret_version" {
-  description = "JWT の鍵を作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる）"
+  description = "JWT の鍵を作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる。Lambda の環境変数にも入れ、新しい鍵を読み直させる）"
   type        = number
   default     = 1
 }
 
 variable "origin_verify_version" {
-  description = "CloudFront を通った印の値を作り直したら1つ上げる（上げないと SSM だけ古い値のままで、全部の要求が 403 になる）"
+  description = "CloudFront を通った印の値を作り直したら1つ上げる（上げないと SSM と Lambda が古い値のままで、全部の要求が 403 になる）"
   type        = number
   default     = 1
 }

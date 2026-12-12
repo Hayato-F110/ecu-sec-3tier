@@ -103,7 +103,10 @@ resource "aws_lambda_function" "api" {
       DYNAMODB_TABLE_AUDIT     = aws_dynamodb_table.audit.name
       JWT_SECRET_KEY_PARAMETER = aws_ssm_parameter.jwt_secret.name    # 値ではなく名前
       ORIGIN_VERIFY_PARAMETER  = aws_ssm_parameter.origin_verify.name # CloudFront を通った印の場所（SC3-23）
-      API_DOCS_ENABLED         = "false"                              # API の説明の画面を出さない（SC3-37）
+      # 番号を上げると Lambda の設定が変わり、動いている入れ物が作り直されて、SSM から新しい値を読み直す
+      JWT_SECRET_KEY_VERSION = aws_ssm_parameter.jwt_secret.value_wo_version
+      ORIGIN_VERIFY_VERSION  = aws_ssm_parameter.origin_verify.value_wo_version
+      API_DOCS_ENABLED       = "false" # API の説明の画面を出さない（SC3-37）
     }
   }
 

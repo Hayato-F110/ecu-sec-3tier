@@ -245,7 +245,7 @@ export const problems = (files) => {
       if (/^\s*(insecure_)?value\s*=/m.test(b))
         found.push(`${path}: SSM に value・insecure_value（記録に残る）`);
     }
-    // 例外は ALB への秘密のヘッダー（SC3-20 の D3）の1つだけ：CloudFront の custom_header と ALB の規則の
+    // 例外は CloudFront が付ける秘密のヘッダー（SC3-20 の D3。サーバーレスは API が確かめる。SC3-23）の1つだけ：CloudFront の custom_header と ALB の規則の
     // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
     // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
     // 名前は "…" の中を全部読む（Terraform の名前には - も使える。レビュー2回目）
