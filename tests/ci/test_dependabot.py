@@ -34,3 +34,16 @@ def test_dependabot_はどの依存も同じ予定で週1回見る() -> None:
         "github-actions",
     }
     assert [u["package-ecosystem"] for u in updates if u["schedule"] != WEEKLY] == []
+
+
+def test_dependabot_は_lock_file_のある全部の_Terraform_のフォルダを1つの_PR_で上げる() -> None:
+    """1つでも漏れると、部品と構成でプロバイダの版がずれる（tests/infra の版の検査で赤になる）"""
+    updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
+    [terraform] = [u for u in updates if u["package-ecosystem"] == "terraform"]
+    infra = ROOT / "infra"
+    with_lock = {
+        "/" + path.parent.relative_to(ROOT).as_posix()
+        for pattern in ("*/.terraform.lock.hcl", "modules/*/.terraform.lock.hcl")
+        for path in infra.glob(pattern)
+    }
+    assert set(terraform["directories"]) == with_lock

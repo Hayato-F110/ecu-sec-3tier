@@ -23,6 +23,7 @@ mock_provider "aws" {
   mock_resource "aws_apigatewayv2_api" {
     defaults = {
       execution_arn = "arn:aws:execute-api:ap-northeast-1:123456789012:abcdef1234"
+      api_endpoint  = "https://abcdef1234.execute-api.ap-northeast-1.amazonaws.com"
     }
   }
   mock_resource "aws_ssm_parameter" {
@@ -31,11 +32,36 @@ mock_provider "aws" {
     }
   }
 }
+# 画面の入口の部品（SC3-23）が作る資源
+override_resource {
+  target = module.web_front.aws_cloudfront_distribution.main
+  values = {
+    arn         = "arn:aws:cloudfront::123456789012:distribution/EDFDVBD6EXAMPLE"
+    domain_name = "d111111abcdef8.cloudfront.net"
+  }
+}
+override_resource {
+  target = module.web_front.aws_cloudfront_function.api_viewer
+  values = { arn = "arn:aws:cloudfront::123456789012:function/ecu-sec-sls-api-viewer" }
+}
+override_resource {
+  target = module.web_front.aws_cloudfront_function.web_viewer
+  values = { arn = "arn:aws:cloudfront::123456789012:function/ecu-sec-sls-web-viewer" }
+}
+override_data {
+  target = module.web_front.data.aws_caller_identity.current
+  values = { account_id = "123456789012" }
+}
+override_resource {
+  target = aws_ssm_parameter.origin_verify
+  values = { arn = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/ecu-sec/serverless/api/origin-verify" }
+}
 mock_provider "random" {}
 mock_provider "archive" {}
 
 variables {
   lambda_build_dir = "build/test"
+  allowed_cidr     = "203.0.113.10/32" # 文書用の IP の範囲（RFC 5737）
 }
 
 # Lambda：版・VPC に入れない・大きさ・鍵は名前だけを渡す
@@ -171,5 +197,99 @@ run "jwt_key_in_ssm" {
   assert {
     condition     = aws_ssm_parameter.jwt_secret.type == "SecureString" && aws_ssm_parameter.jwt_secret.tier == "Standard"
     error_message = "JWT の鍵は SecureString・標準（無料）。Secrets Manager は使わない"
+  }
+}
+
+# T1 部品へのつなぎ（SC3-23）：API の行き先は API Gateway（HTTPS）、Host は渡さない、IP はオーナーの PC だけ
+run "web_front_wiring" {
+  command = apply
+
+  assert {
+    condition = module.web_front.api_origin == {
+      domain_name    = "abcdef1234.execute-api.ap-northeast-1.amazonaws.com"
+      protocol       = "https-only"
+      request_policy = "Managed-AllViewerExceptHostHeader"
+    }
+    error_message = "API の行き先は API Gateway（HTTPS）で、Host を渡さない（渡すと API Gateway が断る）"
+  }
+  assert {
+    condition     = module.web_front.owner_ip == "203.0.113.10"
+    error_message = "受け付けの関数に埋める IP は allowed_cidr（決め打ちの IP を渡さない）"
+  }
+  assert {
+    condition     = module.web_front.bucket == "ecu-sec-sls-web-123456789012"
+    error_message = "画面のバケットの名前は、従来型（ecu-sec-web-…）とぶつからない前置きにする"
+  }
+  assert {
+    condition     = output.web_url == "https://d111111abcdef8.cloudfront.net" && output.web_bucket == module.web_front.bucket
+    error_message = "画面の住所とバケットの名前を出す"
+  }
+}
+
+# T2 CloudFront を通った印（SC3-23）：値は SSM に暗号化して置き、Lambda には名前だけを渡す。読めるのは2つの値だけ
+run "origin_verify_secret" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_ssm_parameter.origin_verify.type == "SecureString" && aws_ssm_parameter.origin_verify.tier == "Standard" &&
+      aws_ssm_parameter.origin_verify.name == "/ecu-sec/serverless/api/origin-verify"
+    )
+    error_message = "印の値は SSM の標準（無料）に暗号化して置く"
+  }
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables.ORIGIN_VERIFY_PARAMETER == aws_ssm_parameter.origin_verify.name
+    error_message = "Lambda に印の場所（名前）を渡す。ないと Lambda は起動しない"
+  }
+  assert {
+    condition     = !contains(keys(aws_lambda_function.api.environment[0].variables), "ORIGIN_VERIFY_SECRET")
+    error_message = "印の値を環境変数に置かない（Lambda の画面に見える）"
+  }
+  assert {
+    condition = flatten([
+      for s in jsondecode(aws_iam_role_policy.api.policy).Statement : s.Resource if contains(s.Action, "ssm:GetParameter")
+    ]) == [aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.origin_verify.arn]
+    error_message = "Lambda が SSM で読めるのは、JWT の鍵と印の2つだけ"
+  }
+}
+
+# T2b 印も、番号を上げれば SSM の値を送り直せる（番号が固定だと、値を作り直したときに SSM だけ古いままになる）
+run "origin_verify_version" {
+  command = apply
+
+  variables {
+    origin_verify_version = 2
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.origin_verify.value_wo_version == 2
+    error_message = "origin_verify_version の値を、書き込みだけの値の番号に使う"
+  }
+  assert {
+    condition     = module.web_front.origin_secret_version == 2
+    error_message = "同じ番号で、CloudFront が付ける値も作り直す（片方だけ変わると全部 403 になる。レビュー2回目の2）"
+  }
+  # SSM の値だけ変えても、動いている Lambda は起動のときに読んだ古い値のまま（全部 403 になる）。
+  # 環境変数が変わると入れ物が作り直され、SSM を読み直す（レビュー1回目の1）
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables.ORIGIN_VERIFY_VERSION == "2"
+    error_message = "印の番号を上げたら、Lambda の設定も変わる（動いている入れ物に読み直させる）"
+  }
+}
+
+# JWT の鍵も同じ：番号を上げたら、SSM の値と Lambda の設定の両方が変わる（レビュー1回目の1）
+run "jwt_secret_version" {
+  command = apply
+
+  variables {
+    jwt_secret_version = 3
+  }
+
+  assert {
+    condition = (
+      aws_ssm_parameter.jwt_secret.value_wo_version == 3 &&
+      aws_lambda_function.api.environment[0].variables.JWT_SECRET_KEY_VERSION == "3"
+    )
+    error_message = "JWT の鍵の番号を上げたら、Lambda も新しい鍵を読み直す（古い鍵のトークンを通し続けない）"
   }
 }

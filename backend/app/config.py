@@ -141,6 +141,18 @@ class Settings(AppDbSettings):
     # 手元は出す（2026-11-25 に決めた）。
     # AWS では false にして、API の形を外に見せない（2026-12-04 にオーナーが決めた）
     api_docs_enabled: bool = True
+    # CloudFront を通った印（X-Origin-Verify）の値（SC3-23）。AWS サーバーレスだけで使い、
+    # Lambda の入口（lambda_handler.py）が SSM から読む。なければ確かめない
+    # （手元は PC の中だけ、AWS 従来型は ALB が確かめる）
+    origin_verify_secret: SecretStr | None = None
+
+    @field_validator("origin_verify_secret")
+    @classmethod
+    def origin_secret_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        # 空の値を「設定なし」にしない（確かめないまま動いてしまうため。起動に失敗させる）
+        if value is not None and len(value.get_secret_value().encode("utf-8")) < MIN_KEY_BYTES:
+            raise ValueError(f"ORIGIN_VERIFY_SECRET は {MIN_KEY_BYTES} バイト以上にしてください")
+        return value
 
     @field_validator("jwt_secret_key")
     @classmethod

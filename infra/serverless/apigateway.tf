@@ -1,6 +1,5 @@
 # 入口（SC3-22 の L6・L7）。API Gateway の HTTP API（REST API より安く、Lambda への受け渡しが簡単）。
-# 今日（Day 16）は API Gateway の URL を直に使い、作業の間だけ置いて destroy する。
-# IP の絞り込みは Day 17（SC3-23）で、CloudFront の関数で行う。
+# IP の絞り込みは CloudFront の関数で行い、ここを直に呼んだ要求は API が 403 にする（SC3-23。web.tf）。
 
 resource "aws_apigatewayv2_api" "api" {
   name          = "ecu-sec-api"

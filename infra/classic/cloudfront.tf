@@ -1,5 +1,5 @@
 # 画面を S3 ＋ CloudFront で配る（SC3-20。docs/test-plans/SC3-20.md の D1〜D9）。
-# SC3-23 で中身を共通の部品（infra/modules/web_front）に移した。サーバーレスも同じ部品を使う予定（SC3-23 の2つ目の PR）。
+# SC3-23 で中身を共通の部品（infra/modules/web_front）に移した。サーバーレス（infra/serverless/web.tf）も同じ部品を使う。
 #
 # オーナーのブラウザ ──HTTPS──▶ CloudFront ─┬─ /api/*  ──HTTP＋秘密のヘッダー──▶ ALB ──▶ EC2
 #                                            └─ それ以外 ──OAC（署名つき）──▶ S3（非公開）

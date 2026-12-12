@@ -64,12 +64,12 @@ resource "aws_iam_role_policy" "api" {
         Resource = [aws_dynamodb_table.audit.arn]
       },
       {
-        # JWT の鍵を1つだけ読む。復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、
+        # JWT の鍵と、CloudFront を通った印（SC3-23）の2つだけを読む。復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、
         # 同じアカウントの全員に復号を許している（従来型の infra/classic/iam.tf と同じ）
-        Sid      = "ReadJwtKey"
+        Sid      = "ReadSecrets"
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
-        Resource = [aws_ssm_parameter.jwt_secret.arn]
+        Resource = [aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.origin_verify.arn]
       },
       {
         # ログを書く。置き場所の作成（CreateLogGroup）は許さない（上で Terraform が作る）。
@@ -101,8 +101,12 @@ resource "aws_lambda_function" "api" {
       DB_BACKEND               = "dynamodb"
       DYNAMODB_TABLE_MAIN      = aws_dynamodb_table.main.name
       DYNAMODB_TABLE_AUDIT     = aws_dynamodb_table.audit.name
-      JWT_SECRET_KEY_PARAMETER = aws_ssm_parameter.jwt_secret.name # 値ではなく名前
-      API_DOCS_ENABLED         = "false"                           # API の説明の画面を出さない（SC3-37）
+      JWT_SECRET_KEY_PARAMETER = aws_ssm_parameter.jwt_secret.name    # 値ではなく名前
+      ORIGIN_VERIFY_PARAMETER  = aws_ssm_parameter.origin_verify.name # CloudFront を通った印の場所（SC3-23）
+      # 番号を上げると Lambda の設定が変わり、動いている入れ物が作り直されて、SSM から新しい値を読み直す
+      JWT_SECRET_KEY_VERSION = aws_ssm_parameter.jwt_secret.value_wo_version
+      ORIGIN_VERIFY_VERSION  = aws_ssm_parameter.origin_verify.value_wo_version
+      API_DOCS_ENABLED       = "false" # API の説明の画面を出さない（SC3-37）
     }
   }
 

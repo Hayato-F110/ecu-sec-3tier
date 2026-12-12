@@ -17,7 +17,18 @@ variable "lambda_build_dir" {
 }
 
 variable "jwt_secret_version" {
-  description = "JWT の鍵を作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる）"
+  description = "JWT の鍵を作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる。Lambda の環境変数にも入れ、新しい鍵を読み直させる）"
   type        = number
   default     = 1
+}
+
+variable "origin_verify_version" {
+  description = "CloudFront を通った印の値を作り直したいときに1つ上げる。CloudFront が付ける値・SSM の値・Lambda の設定が一緒に変わる（乱数だけを -replace で作り直さない：SSM と Lambda が古いままで全部 403 になる）"
+  type        = number
+  default     = 1
+}
+
+variable "allowed_cidr" {
+  description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ（形は部品の variables.tf で確かめる）。plan のときに渡し、ファイルに書かない"
+  type        = string
 }

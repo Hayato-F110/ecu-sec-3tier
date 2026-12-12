@@ -14,6 +14,7 @@ from app.cache_control import NoStoreMiddleware
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.dynamo_tables import TableNames, make_client
+from app.origin_verify import OriginVerifyMiddleware
 from app.repository import Conflict, TooLarge
 
 
@@ -60,6 +61,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(Conflict, conflict_error)
     # 保存先の1項目の上限を超える入力（DynamoDB は 400KB）は 422（500 にしない）
     app.add_exception_handler(TooLarge, too_large_error)
+    # CloudFront を通った印のない要求を断る（SC3-23。AWS サーバーレスだけ）
+    if settings.origin_verify_secret is not None:
+        app.add_middleware(OriginVerifyMiddleware, secret=settings.origin_verify_secret)
     # API の応答を中継・ブラウザに保存させない（SC3-33）
     app.add_middleware(NoStoreMiddleware)
     return app
