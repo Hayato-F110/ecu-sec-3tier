@@ -265,6 +265,10 @@ run "origin_verify_version" {
     condition     = aws_ssm_parameter.origin_verify.value_wo_version == 2
     error_message = "origin_verify_version の値を、書き込みだけの値の番号に使う"
   }
+  assert {
+    condition     = module.web_front.origin_secret_version == 2
+    error_message = "同じ番号で、CloudFront が付ける値も作り直す（片方だけ変わると全部 403 になる。レビュー2回目の2）"
+  }
   # SSM の値だけ変えても、動いている Lambda は起動のときに読んだ古い値のまま（全部 403 になる）。
   # 環境変数が変わると入れ物が作り直され、SSM を読み直す（レビュー1回目の1）
   assert {

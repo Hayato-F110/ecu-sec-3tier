@@ -44,3 +44,8 @@ output "owner_ip" {
   description = "受け付けの関数に埋めたオーナーの IP（呼ぶ側のテストで、allowed_cidr が渡っているかを確かめる）"
   value       = local.owner_ip
 }
+
+output "origin_secret_version" {
+  description = "秘密のヘッダーの値の番号（値を作り直す印に、実際に使っている番号）"
+  value       = tonumber(random_password.origin_secret.keepers.version)
+}

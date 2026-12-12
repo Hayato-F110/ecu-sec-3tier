@@ -216,6 +216,20 @@ run "origin_secret" {
   }
 }
 
+# M4b 番号を上げると、秘密のヘッダーの値が作り直される（番号が同じなら作り直されない）
+run "origin_secret_version" {
+  command = apply
+
+  variables {
+    origin_secret_version = 2
+  }
+
+  assert {
+    condition     = random_password.origin_secret.keepers == tomap({ version = "2" }) && output.origin_secret_version == 2
+    error_message = "origin_secret_version の値で、乱数を作り直す（keepers）。出力にも同じ番号を出す"
+  }
+}
+
 # M5 守りのヘッダー：nginx.conf と同じ3つを、元の値を上書きして付ける（T6 から移した）
 run "security_headers" {
   command = apply

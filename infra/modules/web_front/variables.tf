@@ -54,3 +54,9 @@ variable "api_request_policy" {
     error_message = "Managed-AllViewer か Managed-AllViewerExceptHostHeader のどちらか（Authorization を渡さない設定ではログインできない）"
   }
 }
+
+variable "origin_secret_version" {
+  description = "秘密のヘッダー（X-Origin-Verify）の値の番号。上げると値を作り直す"
+  type        = number
+  default     = 1
+}

@@ -143,6 +143,9 @@ def test_lambda_does_not_start_without_secret(lambda_env: pytest.MonkeyPatch) ->
             lambda_handler.handler(event("/api/health"), None)
 
 
-def test_403_is_not_stored(guarded: TestClient) -> None:
-    """V6：403 も、途中の中継やブラウザに保存させない"""
-    assert guarded.get("/api/health").headers["cache-control"] == "no-store"
+@pytest.mark.parametrize("path", ["/api/health", "/docs", "/"])
+def test_403_is_not_stored(guarded: TestClient, path: str) -> None:
+    """V6：403 も、途中の中継やブラウザに保存させない（/api/ の外の道も）"""
+    res = guarded.get(path)
+    assert res.status_code == 403
+    assert res.headers.get_list("cache-control") == ["no-store"]

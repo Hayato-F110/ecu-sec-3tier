@@ -38,6 +38,10 @@ class OriginVerifyMiddleware:
         if len(values) == 1 and hmac.compare_digest(values[0], self._expected):
             await self.app(scope, receive, send)
             return
-        # 何が足りないかは書かない
-        response = JSONResponse(status_code=403, content={"detail": "アクセスできません"})
+        # 何が足りないかは書かない。保存もさせない（保存させない部品は /api/ の外の道には付けない）
+        response = JSONResponse(
+            status_code=403,
+            content={"detail": "アクセスできません"},
+            headers={"Cache-Control": "no-store"},
+        )
         await response(scope, receive, send)

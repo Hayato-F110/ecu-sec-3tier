@@ -23,7 +23,7 @@ variable "jwt_secret_version" {
 }
 
 variable "origin_verify_version" {
-  description = "CloudFront を通った印の値を作り直したら1つ上げる（上げないと SSM と Lambda が古い値のままで、全部の要求が 403 になる）"
+  description = "CloudFront を通った印の値を作り直したいときに1つ上げる。CloudFront が付ける値・SSM の値・Lambda の設定が一緒に変わる（乱数だけを -replace で作り直さない：SSM と Lambda が古いままで全部 403 になる）"
   type        = number
   default     = 1
 }

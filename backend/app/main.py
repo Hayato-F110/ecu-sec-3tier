@@ -61,8 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(Conflict, conflict_error)
     # 保存先の1項目の上限を超える入力（DynamoDB は 400KB）は 422（500 にしない）
     app.add_exception_handler(TooLarge, too_large_error)
-    # CloudFront を通った印のない要求を断る（SC3-23。AWS サーバーレスだけ）。
-    # あとに足した部品ほど外側で動くので、保存させない部品より先に足す（403 にも no-store が付く）
+    # CloudFront を通った印のない要求を断る（SC3-23。AWS サーバーレスだけ）
     if settings.origin_verify_secret is not None:
         app.add_middleware(OriginVerifyMiddleware, secret=settings.origin_verify_secret)
     # API の応答を中継・ブラウザに保存させない（SC3-33）

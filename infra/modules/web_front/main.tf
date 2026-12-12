@@ -117,7 +117,8 @@ data "aws_cloudfront_origin_request_policy" "api" {
 # state に残る random_password で作る（state は Hook と .gitignore で守る秘密のファイル。表示には出さない：result は sensitive）
 resource "random_password" "origin_secret" {
   length  = 48
-  special = false # 英数字だけ（ヘッダーの値に使えない文字を避ける）
+  special = false                                   # 英数字だけ（ヘッダーの値に使えない文字を避ける）
+  keepers = { version = var.origin_secret_version } # 番号が変わったときだけ、値を作り直す
 }
 
 # ---- ディストリビューション ----

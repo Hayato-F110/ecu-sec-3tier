@@ -7,10 +7,11 @@
 module "web_front" {
   source = "../modules/web_front"
 
-  name_prefix        = "ecu-sec-sls" # 従来型（ecu-sec）と同じアカウントでぶつからない名前
-  comment            = "ecu-sec-3tier serverless"
-  allowed_cidr       = var.allowed_cidr
-  api_domain         = trimprefix(aws_apigatewayv2_api.api.api_endpoint, "https://") # 名前だけを渡す
-  api_protocol       = "https-only"                                                  # API Gateway は HTTPS だけを受け付ける
-  api_request_policy = "Managed-AllViewerExceptHostHeader"                           # Host を渡すと API Gateway が断る
+  name_prefix           = "ecu-sec-sls" # 従来型（ecu-sec）と同じアカウントでぶつからない名前
+  comment               = "ecu-sec-3tier serverless"
+  allowed_cidr          = var.allowed_cidr
+  api_domain            = trimprefix(aws_apigatewayv2_api.api.api_endpoint, "https://") # 名前だけを渡す
+  api_protocol          = "https-only"                                                  # API Gateway は HTTPS だけを受け付ける
+  origin_secret_version = var.origin_verify_version                                     # 1つの番号で、CloudFront・SSM・Lambda の3つを一緒に変える
+  api_request_policy    = "Managed-AllViewerExceptHostHeader"                           # Host を渡すと API Gateway が断る
 }

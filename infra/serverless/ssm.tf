@@ -22,7 +22,7 @@ resource "aws_ssm_parameter" "jwt_secret" {
 # （従来型の ALB のヘッダーと同じ。tests/infra/guardrails.test.mjs の例外）。SSM の側には書き込みだけの値で渡す
 resource "aws_ssm_parameter" "origin_verify" {
   name             = "/ecu-sec/serverless/api/origin-verify"
-  description      = "X-Origin-Verify value that CloudFront adds (write-only from Terraform)"
+  description      = "X-Origin-Verify value that CloudFront adds (also kept in Terraform state)"
   type             = "SecureString"
   tier             = "Standard"
   value_wo         = module.web_front.origin_secret
