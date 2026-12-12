@@ -5,7 +5,7 @@ version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
     directory: "/backend"
-    schedule: &weekly
+    schedule: # 5つとも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
       interval: "weekly" # 週に1回だけ見る（PR が増えすぎないように）
       day: "monday"
       time: "09:00"
@@ -19,7 +19,11 @@ updates:
 
   - package-ecosystem: "npm" # frontend の package.json と package-lock.json
     directory: "/frontend"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     groups:
       npm-minor-patch:
         patterns: ["*"]
@@ -29,18 +33,40 @@ updates:
 
   - package-ecosystem: "docker" # Dockerfile と docker compose のイメージ
     directory: "/"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     commit-message:
       prefix: "SC3-TBD"
 
-  - package-ecosystem: "terraform" # Terraform のプロバイダ（infra/classic）
-    directory: "/infra/classic"
-    schedule: *weekly
+  # Terraform のプロバイダ：従来型と、画面と API の入口の部品（SC3-23）。2つの lock file は同じ版にそろえる（tests/infra の検査）ので、
+  # 1つの依存の更新を、2つのフォルダで1つの PR にする（group-by: dependency-name。フォルダごとに別の PR だと、どちらも検査で赤になる）。
+  # 確かめられなかったこと：資料は group-by を使える仕組みを並べておらず、terraform で効くかは書いていない。別々の PR が来たら、
+  # 片方の PR に、もう片方のフォルダの lock file の更新（terraform providers lock）を足してからマージする
+  - package-ecosystem: "terraform"
+    directories:
+      - "/infra/classic"
+      - "/infra/modules/web_front"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    groups:
+      terraform-providers:
+        patterns: ["*"] # すべてのプロバイダ
+        group-by: dependency-name # 同じ依存の更新を、全部のフォルダで1つの PR にする
     commit-message:
       prefix: "SC3-TBD"
 
   - package-ecosystem: "github-actions" # .github/workflows の uses: で使うアクション
     directory: "/"
-    schedule: *weekly
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
     commit-message:
       prefix: "SC3-TBD"

@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=96 --min-tests docs.xml=25 --min-tests api.xml=1603
+          python3 tools/ci/report.py test-results --min-tests ci.xml=98 --min-tests docs.xml=25 --min-tests api.xml=1603
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -279,9 +279,10 @@ jobs:
             echo "- infra $tree、$tf、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
-        run: |
+        run: | # 従来型・サーバーレスと、画面と API の入口の部品（SC3-23。部品だけでもテストを流すので、lock file を持つ）
           terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/modules/web_front init -backend=false -input=false -lockfile=readonly
       - name: 書き方と設定の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: |
@@ -289,6 +290,8 @@ jobs:
           terraform -chdir=infra/classic validate
           terraform -chdir=infra/serverless fmt -check -recursive
           terraform -chdir=infra/serverless validate
+          terraform -chdir=infra/modules/web_front fmt -check -recursive
+          terraform -chdir=infra/modules/web_front validate
       - name: Terraform のテスト（偽のプロバイダ。AWS につながない）
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
@@ -301,6 +304,12 @@ jobs:
           terraform -chdir=infra/serverless test -no-color
           -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-serverless.xml"
           > test-results/terraform-serverless.txt 2>&1
+      - name: 画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）
+        if: ${{ !cancelled() }} # ほかの検査が落ちても流す
+        run: >-
+          terraform -chdir=infra/modules/web_front test -no-color
+          -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-web-front.xml"
+          > test-results/terraform-web-front.txt 2>&1
       - name: 書いてはいけない書き方の検査
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
@@ -311,8 +320,9 @@ jobs:
         id: report
         if: always() # 検査が落ちても、件数と漏れの確かめをする
         run: >-
-          python3 tools/ci/report.py test-results --min-tests terraform.xml=38
-          --min-tests terraform-serverless.xml=5 --min-tests infra.xml=131
+          python3 tools/ci/report.py test-results --min-tests terraform.xml=34
+          --min-tests terraform-web-front.xml=13 --min-tests terraform-serverless.xml=5
+          --min-tests infra.xml=137
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'

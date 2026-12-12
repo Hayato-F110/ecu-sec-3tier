@@ -54,7 +54,7 @@ resource "aws_lb_listener" "http" {
   }
 }
 
-# CloudFront が付ける秘密のヘッダー（cloudfront.tf）がある要求だけを EC2 に送る。
+# CloudFront が付ける秘密のヘッダー（部品 infra/modules/web_front の出力）がある要求だけを EC2 に送る。
 # SG の一覧はほかの人の CloudFront も含むので、この規則で「自分の CloudFront から」に絞る
 # 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html
 resource "aws_lb_listener_rule" "from_cloudfront" {
@@ -69,7 +69,7 @@ resource "aws_lb_listener_rule" "from_cloudfront" {
   condition {
     http_header {
       http_header_name = "X-Origin-Verify"
-      values           = [random_password.origin_secret.result]
+      values           = [module.web_front.origin_secret]
     }
   }
 }
