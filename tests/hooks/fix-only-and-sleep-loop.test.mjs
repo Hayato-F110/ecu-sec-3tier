@@ -89,6 +89,28 @@ describe("返答を止める Hook は、直す行だけを書かせる（SC3-67�
       assert.equal(second.status, 0, second.stderr);
     });
   }
+  describe("ほかの Hook に止められて直す行だけを書いた回の no-idle-stop（レビュー1回目の1）", () => {
+    const call = (entries, last) =>
+      run("no-idle-stop.mjs", {
+        hook_event_name: "Stop",
+        stop_hook_active: true,
+        transcript_path: transcript([owner, ...entries, says(last)]),
+        last_assistant_message: last,
+        ...idle,
+      });
+    const closing = "`docs/spec.md` を直しました。\n\n進められる作業：なし（1日の終わり）";
+    const fix = "[spec.md](docs/spec.md)";
+    test("止められた返答に「なし」の行があれば通す", () => {
+      assert.equal(call([says(closing), stopped], fix).status, 0);
+    });
+    test("止められた返答にもなければ止める", () => {
+      assert.equal(call([says("`docs/spec.md` を直しました。"), stopped], fix).status, 2);
+    });
+    test("そのあとに道具を使ったら、前の返答の「なし」は使わない", () => {
+      const tool = { type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: {} }] } };
+      assert.equal(call([says(closing), stopped, tool], fix).status, 2);
+    });
+  });
   test("Stop につないだ Hook を全部見ている", () => {
     const settings = JSON.parse(
       spawnSync(process.execPath, ["-p", "require('fs').readFileSync('.claude/settings.json','utf8')"], { cwd: ROOT, encoding: "utf8" }).stdout,
@@ -111,6 +133,18 @@ describe("guard-long-foreground：sleep をくり返す待ち（SC3-67）", () =
     ["PowerShell", "do { Start-Sleep -Milliseconds 500 } until (Test-Path x)"],
     ["PowerShell", "1..10 | ForEach-Object { Start-Sleep 1 }"],
     ["PowerShell", "1..10 | % { start-sleep 1 }"],
+    // レビュー1回目の2〜4
+    ["Bash", "while sleep 5; do gh pr checks 1 && break; done"],
+    ["Bash", "until sleep 5; do true; done"],
+    ["Bash", "while true; do case $(cat s.txt) in ok) break;; *) sleep 10;; esac; done"],
+    ["Bash", "for i in 1 2; do if sleep 5; then true; fi; done"],
+    ["Bash", "# don't stop\nuntil [ -f x ]; do sleep 2; done; echo 'ok'"],
+    ["Bash", "for i in 1 2; do for j in 1 2; do true; done; sleep 5; done"],
+    ["PowerShell", 'Set-Location "C:\\work\\"; while (-not (Test-Path x)) { Start-Sleep 2 }; Write-Output "ok"'],
+    ["PowerShell", "<# don't #> while ($true) { Start-Sleep 5 }; 'ok'"],
+    ["PowerShell", "$r = foreach ($i in 1..60) { gh pr checks 1; Start-Sleep 5 }"],
+    ["PowerShell", ":wait while ($true) { Start-Sleep 5 }"],
+    ["PowerShell", "1..60 | ForEach-Object -ThrottleLimit 1 -Parallel { Start-Sleep 5 }"],
   ];
   for (const [tool, command] of LOOPS) {
     test(`${tool}：前では止め、裏では通す：${command.split("\n")[0].slice(0, 50)}`, () => {
@@ -132,8 +166,11 @@ describe("guard-long-foreground：sleep をくり返す待ち（SC3-67）", () =
       'git commit -m "for の中の sleep をやめる"',
       "git commit -F - <<'EOF'\nwhile true; do sleep 1; done\nEOF",
       "grep -rn sleep .claude",
+      "for f in a b; do cat $f; done # sleep 5 は要らない",
     ]) {
       assert.equal(findLongForeground(command, false), null, command);
+      assert.equal(findLongForeground(command, false, "PowerShell"), null, command);
     }
+    assert.equal(findLongForeground('Write-Output "while (1) { `"; Start-Sleep 5 }"', false, "PowerShell"), null);
   });
 });

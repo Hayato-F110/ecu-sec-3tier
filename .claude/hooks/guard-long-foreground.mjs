@@ -83,9 +83,15 @@ export const findCheckPipe = (command) => {
 // 2026-12-01 と 12-12 に、短い sleep のくり返しで前で待ち、オーナーのメッセージに答えるのが遅れた。
 // 文字列の中は文章と区別できないので見ない。限界：bash -c "…" の中・スクリプトのファイルの中のくり返し、
 // sleep を使わずに同じ確かめを何度も呼ぶことは見つけられない
-const STRINGS = /"(?:\\.|[^"\\])*"|'[^']*'/g;
-const LOOP_TOKENS = /(?<=^|[;&|({\n]|\b(?:do|then|else)\s)\s*(?:(for|while|until)\b|(done)\b|(?:\S*\/)?(sleep|start-sleep)\s)|([{}])/gi;
-const PS_LOOP = /(?:^|[;{}|\n(])\s*(?:(?:for|foreach|while|do)|(?:foreach-object|%)(?:\s+-\w+)?)\s*$/i;
+// 文字列とコメントを取り除く形。引用の中の引用符の書き方が、Bash（\"）と PowerShell（`"・""・''）で違う（レビュー1回目の3）
+const STRINGS = {
+  Bash: /"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<![^\s;])#[^\n]*/g,
+  PowerShell: /<#[\s\S]*?#>|"(?:`[\s\S]|""|[^"`])*"|'(?:''|[^'])*'|(?<![^\s;])#[^\n]*/g,
+};
+const LOOP_TOKENS = /(?<=^|[;&|(){\n]|\b(?:do|then|else|if|while|until)\s)\s*(?:(for|while|until)\b|(done)\b|(?:\S*\/)?(sleep|start-sleep)\s)|([{}])/gi;
+// 前に代入（$r =）・札（:wait）があるものと、ForEach-Object の値つきの指定（-ThrottleLimit 1）も見る（レビュー1回目の4）
+const PS_LOOP =
+  /(?:^|[;{}|\n(=]|:\w+\s)\s*(?:(?:for|foreach|while|do)|(?:foreach-object|%)(?:\s+-\w+(?:\s+[^\s;|{}-][^\s;|{}]*)?)*)\s*$/i;
 
 /** { の前が PowerShell のくり返しか。（…）の条件は、かっこの対応を数えて飛ばす */
 const opensLoop = (before) => {
@@ -101,8 +107,8 @@ const opensLoop = (before) => {
   return PS_LOOP.test(before.slice(0, end));
 };
 
-const hasSleepLoop = (command) => {
-  const code = command.replace(STRINGS, "''");
+const hasSleepLoop = (command, tool) => {
+  const code = command.replace(STRINGS[tool] ?? STRINGS.Bash, (s) => (/^["']/.test(s) ? "''" : ""));
   let shellDepth = 0; // Bash の for・while・until の深さ（done で戻る）
   const braces = []; // PowerShell の { } ごとに、くり返しの中か
   for (const m of code.matchAll(LOOP_TOKENS)) {
@@ -116,13 +122,13 @@ const hasSleepLoop = (command) => {
 };
 
 /** 止める理由（文字列）か、止めないなら null */
-export const findLongForeground = (command, background) => {
+export const findLongForeground = (command, background, tool = "Bash") => {
   if (background === true || typeof command !== "string") return null;
   const code = normalize(command);
   for (const [pattern, label] of LONG_COMMANDS) {
     if (pattern.test(code)) return label;
   }
-  if (hasSleepLoop(code)) return "sleep をくり返す待ち";
+  if (hasSleepLoop(code, tool)) return "sleep をくり返す待ち";
   return null;
 };
 
@@ -144,7 +150,7 @@ const main = async () => {
     );
     process.exit(BLOCK);
   }
-  const reason = findLongForeground(input.tool_input?.command, input.tool_input?.run_in_background);
+  const reason = findLongForeground(input.tool_input?.command, input.tool_input?.run_in_background, input.tool_name);
   if (reason === null) return;
   process.stderr.write(
     `止めました：${reason} は長い処理です。run_in_background: true で裏で動かし、記録はファイルに残してください。` +
