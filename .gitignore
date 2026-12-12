@@ -33,6 +33,8 @@ credentials.json
 *.tfvars.json
 *.tfplan
 crash.log
+# Lambda に送るファイル（infra/serverless/build.py が作る。依存の部品が入る）
+infra/serverless/build/
 crash.*.log
 override.tf
 override.tf.json

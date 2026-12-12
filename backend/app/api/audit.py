@@ -12,10 +12,8 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from sqlalchemy import select
 
-from app.deps import Db, SysAdminUser
-from app.models import AuditLog, Company, User
+from app.deps import Repo, SysAdminUser
 from app.schemas import AuditLogActor, AuditLogOut, AuditLogPage
 
 router = APIRouter(prefix="/api", tags=["audit"])
@@ -27,19 +25,11 @@ BIGINT_MAX = 2**63 - 1
 @router.get("/audit-logs", response_model=AuditLogPage)
 def list_audit_logs(
     _admin: SysAdminUser,
-    db: Db,
+    repo: Repo,
     before_id: Annotated[int | None, Query(gt=0, le=BIGINT_MAX)] = None,
 ) -> AuditLogPage:
-    query = (
-        select(AuditLog, User, Company)
-        .outerjoin(User, User.id == AuditLog.user_id)
-        .outerjoin(Company, Company.id == User.company_id)
-        .order_by(AuditLog.id.desc())
-        .limit(PAGE + 1)  # 1件多く読んで、続きがあるかを決める
-    )
-    if before_id is not None:
-        query = query.where(AuditLog.id < before_id)
-    rows = db.execute(query).all()
+    # 1件多く読んで、続きがあるかを決める
+    rows = repo.audit_logs_before(before_id=before_id, limit=PAGE + 1)
     page = rows[:PAGE]
     items = [
         AuditLogOut(

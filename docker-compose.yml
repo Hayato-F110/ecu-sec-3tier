@@ -83,6 +83,22 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  dynamodb:
+    # DynamoDB Local（SC3-22 の L2。API のテストを DynamoDB 用でも流すため）。
+    # profiles を付けたので、docker compose up -d（3層の起動）では動かない。
+    # 起動は docker compose --profile dynamodb up -d dynamodb
+    # 版は固定する（3.3.2 は依存の脆弱性を直した版）。
+    # 出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocalHistory.html
+    image: amazon/dynamodb-local:3.3.2
+    profiles: ["dynamodb"]
+    # -inMemory：データを書き残さない（テスト用。止めると消える）
+    # -disableTelemetry：使用状況を送らない
+    # 起動の指定の出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html
+    command: "-jar DynamoDBLocal.jar -inMemory -disableTelemetry"
+    ports:
+      # 手元の PC からだけ。API の 8000 番とぶつからないよう、PC の側は 8001 番
+      - "127.0.0.1:8001:8000"
+
   web:
     # 画面（表示の層）。frontend/Dockerfile で画面をビルドし、nginx で配る。
     # nginx が /api/ を API へ中継するので、画面と API は同じオリジンになる（frontend/nginx.conf）

@@ -9,13 +9,11 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
 
 from app import security
 from app.api.ecus import client_ip
 from app.config import Settings
-from app.deps import Db, get_settings_dep
-from app.models import AuditLog, User
+from app.deps import Repo, get_settings_dep
 from app.schemas import LoginIn, TokenOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -27,21 +25,19 @@ FAILED = "メールアドレスかパスワードが違います"
 def login(
     body: LoginIn,
     request: Request,
-    db: Db,
+    repo: Repo,
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> TokenOut:
-    # メールアドレスは大文字・小文字を区別しない（users の一意の索引も lower(email)）
-    user = db.scalars(
-        select(User).where(func.lower(User.email) == func.lower(body.email))
-    ).one_or_none()
+    # メールアドレスは大文字・小文字を区別しない
+    user = repo.user_by_email(body.email)
     ok = security.verify_password(body.password, user.password_hash if user else None)
     ok = ok and user is not None and user.is_active
 
     action = "login_succeeded" if ok else "login_failed"
     user_id = user.id if user else None
     target = f"user:{user_id}" if user_id else "user:unknown"
-    db.add(AuditLog(user_id=user_id, action=action, target=target, ip=client_ip(request)))
-    db.commit()
+    repo.add_audit_log(user_id=user_id, action=action, target=target, ip=client_ip(request))
+    repo.commit()
 
     if not ok or user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=FAILED)

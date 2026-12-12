@@ -182,6 +182,18 @@ const ALLOWED_RULES = {
   },
 };
 const SSM_CORE = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore";
+// サーバーレスの Lambda が使ってよい操作（backend/app/dynamo_repository.py が呼ぶものと、鍵・ログ。SC3-22）。
+// 消す（DeleteItem）・全件読み（Scan）・ログの置き場所の作成（CreateLogGroup）は入れない
+const SERVERLESS_ACTIONS = [
+  '"dynamodb:GetItem"',
+  '"dynamodb:Query"',
+  '"dynamodb:PutItem"',
+  '"dynamodb:UpdateItem"',
+  '"dynamodb:ConditionCheckItem"', // 取引の中で「版が読んだ時のままか」だけを確かめる（共有のロックの代わり）
+  '"ssm:GetParameter"',
+  '"logs:CreateLogStream"',
+  '"logs:PutLogEvents"',
+];
 
 /** ファイルの中身から、決まりに反するものの一覧を返す */
 export const problems = (files) => {
@@ -293,12 +305,33 @@ export const problems = (files) => {
         found.push(`${path}: 鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`);
     }
     // T5 IAM：自分で書く方針は ssm:GetParameter だけ。管理ポリシーは Session Manager のものだけ
+    // サーバーレス（infra/serverless/。SC3-22）の Lambda は、API が使う操作だけを許す
+    const serverless = /(^|[\\/])serverless[\\/]/.test(path);
     for (const b of blocks(text, "aws_iam_role_policy")) {
-      if (/"\*"|ssm:\*|"kms:|"iam:/.test(b)) found.push(`${path}: IAM の方針に * ・ssm:* ・kms・iam`);
+      // ログの置き場所の中の流れ（log stream）を指す「:*」だけは、サーバーレスで許す（名前は Lambda が付ける）
+      const checked = serverless ? b.replaceAll(/"\$\{aws_cloudwatch_log_group\.\w+\.arn\}:\*"/g, '"LOG_STREAMS"') : b;
+      if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) found.push(`${path}: IAM の方針に * ・ssm:* ・kms・iam`);
       // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める（レビュー2回目（PR 2））
-      else if (/\*|\bNot(Action|Resource|Principal)\b/.test(b))
+      else if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked))
         found.push(`${path}: IAM の方針にワイルドカードか NotAction などがある`);
-      else
+      else if (serverless) {
+        const actions = [...checked.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
+          m[1].split(",").map((a) => a.trim()).filter(Boolean),
+        );
+        const extra = actions.filter((a) => !SERVERLESS_ACTIONS.includes(a));
+        if (extra.length > 0) found.push(`${path}: Lambda の役割に、API が使わない操作（${extra.join("・")}）`);
+        // 監査ログの表（L4）を相手にする文は、追加（PutItem）と読み取り（Query）だけ。
+        // 一覧で見るだけでは、本体の表のための操作が監査ログの表に付いても通るので、文ごとに見る
+        const statements = checked.replaceAll(/\$\{([^}]*)\}/g, "$1").match(/\{[^{}]*\}/g) ?? [];
+        for (const s of statements.filter((x) => /aws_dynamodb_table\.audit\b/.test(x))) {
+          const acts = [...s.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
+            m[1].split(",").map((a) => a.trim()).filter(Boolean),
+          );
+          const bad = acts.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a));
+          if (bad.length > 0)
+            found.push(`${path}: 監査ログの表に、追加と読み取りのほかの操作（${bad.join("・")}）`);
+        }
+      } else
         for (const m of b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)) {
           if (m[1].trim() !== '"ssm:GetParameter"')
             found.push(`${path}: IAM の方針の action は ssm:GetParameter だけ`);
@@ -595,6 +628,46 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
   it("別のファイルの2つ目の IGW を見つける（レビュー2回目（PR 2））", () =>
     assert.equal(problems({ "x.tf": good, "y.tf": 'resource "aws_internet_gateway" "extra" {}' }).length, 1));
 
+  // T5（サーバーレス。SC3-22）：Lambda の役割は、API が使う操作だけ。
+  // 「*」はログの置き場所の中の流れ（\${aws_cloudwatch_log_group.<名前>.arn}:*）だけを許す
+  const goodLambda = `resource "aws_iam_role_policy" "api" {
+  policy = jsonencode({
+    Statement = [
+      { Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"] },
+      { Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] },
+      { Action = ["ssm:GetParameter"], Resource = [aws_ssm_parameter.jwt_secret.arn] },
+      { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["\${aws_cloudwatch_log_group.api.arn}:*"] },
+    ]
+  })
+}
+`;
+  const sl = "serverless/lambda.tf";
+  const brokenLambda = {
+    "消す操作（DeleteItem）": goodLambda.replace('"dynamodb:GetItem"', '"dynamodb:DeleteItem"'),
+    "全件読み（Scan）": goodLambda.replace('"dynamodb:GetItem"', '"dynamodb:Scan"'),
+    "dynamodb の全部の操作": goodLambda.replace('"dynamodb:GetItem"', '"dynamodb:*"'),
+    "索引の名前を * にする": goodLambda.replace("/index/GSI1", "/index/*"),
+    "ログの置き場所でない * ": goodLambda.replace('"${aws_cloudwatch_log_group.api.arn}:*"', '"arn:aws:logs:*:*:*"'),
+    "ログの置き場所を作る権限": goodLambda.replace('"logs:CreateLogStream"', '"logs:CreateLogGroup"'),
+    "Resource が *": goodLambda.replace("[aws_dynamodb_table.audit.arn]", '["*"]'),
+    // 操作は全部の文を合わせた一覧では許されていても、監査ログの表に付けたら止める（L4。レビュー1回目の指摘1）
+    "監査ログの表に書き換え（UpdateItem）": goodLambda.replace(
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] }',
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.audit.arn] }',
+    ),
+    "監査ログの表を本体の表の文に混ぜる": goodLambda.replace(
+      'Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"]',
+      'Resource = [aws_dynamodb_table.main.arn, aws_dynamodb_table.audit.arn]',
+    ),
+  };
+  it("サーバーレスの見本は通る", () => assert.deepEqual(problems({ [sl]: goodLambda }), []));
+  for (const [name, text] of Object.entries(brokenLambda)) {
+    it(`サーバーレス：${name}を見つける`, () =>
+      assert.equal(problems({ [sl]: text }).length, 1, problems({ [sl]: text }).join("\n")));
+  }
+  it("従来型の場所では、サーバーレスの操作を許さない（ssm:GetParameter だけのまま）", () =>
+    assert.ok(problems({ "classic/iam.tf": goodLambda }).length > 0));
+
   // T7 起動の手順（*.tftpl）：秘密の値を書かない
   const tpl = `#!/bin/bash
 JWT_SECRET_KEY=$(aws ssm get-parameter --name "\${jwt_parameter}" --with-decryption --query Parameter.Value --output text)
@@ -709,6 +782,11 @@ export const lockProblems = (text) => {
 describe("プロバイダの lock file（SC3-19 PR 2）", () => {
   it("infra/classic の lock file に、各プロバイダの h1 が Linux と Windows の分ある", () => {
     const text = readFileSync(join(ROOT, "classic", ".terraform.lock.hcl"), "utf8");
+    assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
+    assert.deepEqual(lockProblems(text), []);
+  });
+  it("infra/serverless の lock file に、各プロバイダの h1 が Linux と Windows の分ある（SC3-22。CI の Linux で init が通らなかった）", () => {
+    const text = readFileSync(join(ROOT, "serverless", ".terraform.lock.hcl"), "utf8");
     assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
     assert.deepEqual(lockProblems(text), []);
   });

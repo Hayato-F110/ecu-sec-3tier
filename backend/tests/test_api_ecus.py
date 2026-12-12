@@ -638,6 +638,7 @@ def test_client_ip_is_storable_in_inet(host: str | None, expected: str | None) -
     assert client_ip(request) == expected  # type: ignore[arg-type]
 
 
+@pytest.mark.postgres_only(reason="PostgreSQL の session の commit を差し替える")
 def test_commit_conflict_rolls_back_everything(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """確定（commit）で制約に反しても 409。差し戻しからの戻しも、入力も、監査ログも残らない。"""
     from sqlalchemy.exc import IntegrityError

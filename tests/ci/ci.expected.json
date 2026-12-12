@@ -58,7 +58,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=353 --min-tests compose.xml=47"
+          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=353 --min-tests compose.xml=49"
         },
         {
           "uses": "actions/upload-artifact",
@@ -102,8 +102,8 @@
           "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
         },
         {
-          "name": "DB を起動する（手元と同じ docker-compose.yml の db だけ）",
-          "run": "docker compose up -d --wait db"
+          "name": "DB と DynamoDB Local を起動する（手元と同じ docker-compose.yml の db・dynamodb だけ）",
+          "run": "docker compose --profile dynamodb up -d --wait db dynamodb"
         },
         {
           "name": "部品を入れる（uv.lock のとおり）",
@@ -142,13 +142,73 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=92 --min-tests docs.xml=25 --min-tests api.xml=1556 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=96 --min-tests docs.xml=25 --min-tests api.xml=1603 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
           "if": "always() && steps.report.outputs.scanned == 'true'",
           "with": {
             "name": "results-api",
+            "path": "test-results/",
+            "if-no-files-found": "error",
+            "retention-days": 90
+          }
+        }
+      ]
+    },
+    "api-dynamodb": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      "env": {
+        "POSTGRES_DB": "ecu_sec",
+        "POSTGRES_USER": "ecu_sec_ci",
+        "POSTGRES_APP_USER": "ecu_sec_ci_api"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "astral-sh/setup-uv",
+          "with": {
+            "version": "0.13.9",
+            "python-version": "3.14",
+            "enable-cache": false,
+            "require-checksums": true
+          }
+        },
+        {
+          "name": "この実行だけのパスワードと鍵を作る",
+          "run": "mkdir -p test-results\nfor name in POSTGRES_PASSWORD POSTGRES_APP_PASSWORD JWT_SECRET_KEY; do\n  value=$(openssl rand -hex 32)\n  echo \"::add-mask::$value\"\n  echo \"$name=$value\" >> \"$GITHUB_ENV\"\ndone\n"
+        },
+        {
+          "name": "DB と DynamoDB Local を起動する（テストのデータは PostgreSQL に入れてから DynamoDB へ写す）",
+          "run": "docker compose --profile dynamodb up -d --wait db dynamodb"
+        },
+        {
+          "name": "部品を入れる（uv.lock のとおり）",
+          "working-directory": "backend",
+          "run": "uv sync --locked"
+        },
+        {
+          "name": "API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）",
+          "working-directory": "backend",
+          "run": "uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml > ../test-results/api-dynamodb.txt 2>&1"
+        },
+        {
+          "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
+          "id": "report",
+          "if": "always()",
+          "run": "python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1553 --require test_other_company_data_is_404_on_every_route_with_ids=11 --require test_other_company_looks_the_same_as_missing=11 --require test_permission_table=120 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
+        },
+        {
+          "uses": "actions/upload-artifact",
+          "if": "always() && steps.report.outputs.scanned == 'true'",
+          "with": {
+            "name": "results-api-dynamodb",
             "path": "test-results/",
             "if-no-files-found": "error",
             "retention-days": 90
@@ -242,17 +302,22 @@
         },
         {
           "name": "部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）",
-          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly"
+          "run": "terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly\nterraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly\n"
         },
         {
           "name": "書き方と設定の検査",
           "if": "${{ !cancelled() }}",
-          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\n"
+          "run": "terraform -chdir=infra/classic fmt -check -recursive\nterraform -chdir=infra/classic validate\nterraform -chdir=infra/serverless fmt -check -recursive\nterraform -chdir=infra/serverless validate\n"
         },
         {
           "name": "Terraform のテスト（偽のプロバイダ。AWS につながない）",
           "if": "${{ !cancelled() }}",
           "run": "terraform -chdir=infra/classic test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform.xml\" > test-results/terraform.txt 2>&1"
+        },
+        {
+          "name": "Terraform のテスト（サーバーレス。偽のプロバイダ）",
+          "if": "${{ !cancelled() }}",
+          "run": "terraform -chdir=infra/serverless test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-serverless.xml\" > test-results/terraform-serverless.txt 2>&1"
         },
         {
           "name": "書いてはいけない書き方の検査",
@@ -263,7 +328,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests infra.xml=119"
+          "run": "python3 tools/ci/report.py test-results --min-tests terraform.xml=38 --min-tests terraform-serverless.xml=5 --min-tests infra.xml=131"
         },
         {
           "uses": "actions/upload-artifact",
@@ -281,6 +346,7 @@
       "needs": [
         "hooks",
         "api",
+        "api-dynamodb",
         "web",
         "infra"
       ],
@@ -293,7 +359,7 @@
           "env": {
             "RESULTS": "${{ toJSON(needs) }}"
           },
-          "run": "echo \"$RESULTS\" | jq -e 'length == 4 and all(.[]; .result == \"success\")'"
+          "run": "echo \"$RESULTS\" | jq -e 'length == 5 and all(.[]; .result == \"success\")'"
         }
       ]
     }
