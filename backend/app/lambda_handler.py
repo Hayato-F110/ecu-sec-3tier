@@ -16,16 +16,21 @@ from app.main import create_app
 
 # JWT の鍵を置いた SSM Parameter Store の名前（Terraform が環境変数に入れる。値ではなく名前）
 KEY_PARAMETER_ENV = "JWT_SECRET_KEY_PARAMETER"
+# CloudFront を通った印の値を置いた SSM の名前（SC3-23）
+ORIGIN_PARAMETER_ENV = "ORIGIN_VERIFY_PARAMETER"
+# SSM から読む値：場所の環境変数の名前 → 設定の名前
+FROM_SSM = {KEY_PARAMETER_ENV: "jwt_secret_key", ORIGIN_PARAMETER_ENV: "origin_verify_secret"}
 
 
 def load_settings(ssm: Any = None) -> Settings:
-    """設定を読む。鍵の場所の設定があれば、鍵は SSM から読む（環境変数に値を置かない）"""
+    """設定を読む。場所の設定があれば、秘密の値は SSM から読む（環境変数に値を置かない）"""
     values: dict[str, Any] = {}
-    name = os.environ.get(KEY_PARAMETER_ENV)
-    if name:
-        ssm = ssm or boto3.client("ssm")
-        res = ssm.get_parameter(Name=name, WithDecryption=True)
-        values["jwt_secret_key"] = res["Parameter"]["Value"]
+    for env, field in FROM_SSM.items():
+        name = os.environ.get(env)
+        if name:
+            ssm = ssm or boto3.client("ssm")
+            res = ssm.get_parameter(Name=name, WithDecryption=True)
+            values[field] = res["Parameter"]["Value"]
     return Settings(**values)
 
 
@@ -40,5 +45,9 @@ _handler: Mangum | None = None
 def handler(event: dict, context: Any) -> dict:
     global _handler
     if _handler is None:
-        _handler = make_handler(load_settings())
+        settings = load_settings()
+        if settings.origin_verify_secret is None:
+            # API Gateway の住所はだれからでも届く。印を確かめないまま動かさない（SC3-23）
+            raise RuntimeError(f"{ORIGIN_PARAMETER_ENV} がないので起動しません")
+        _handler = make_handler(settings)
     return _handler(event, context)
