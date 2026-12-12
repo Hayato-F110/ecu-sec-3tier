@@ -145,6 +145,15 @@ describe("guard-long-foreground：sleep をくり返す待ち（SC3-67）", () =
     ["PowerShell", "$r = foreach ($i in 1..60) { gh pr checks 1; Start-Sleep 5 }"],
     ["PowerShell", ":wait while ($true) { Start-Sleep 5 }"],
     ["PowerShell", "1..60 | ForEach-Object -ThrottleLimit 1 -Parallel { Start-Sleep 5 }"],
+    // レビュー2回目の1・4・5・6
+    ["Bash", "while true; do\ncase $(cat status.txt) in\ndone) break;;\nesac\nsleep 5\ndone"],
+    ["Bash", "while true; do case $(cat s) in failed|done) break;; esac; sleep 5; done"],
+    ["Bash", "x=$(for i in 1 2; do true; done); for i in 1 2; do sleep 5; done"],
+    ["Bash", "echo don\\'t stop; until [ -f x ]; do sleep 2; done; echo 'ok'"],
+    ["Bash", "time until [ -f x ]; do sleep 2; done"],
+    ["Bash", "while true; do command sleep 5; done"],
+    ["PowerShell", "Set-Location C:\\work\\\nwhile (-not (Test-Path x)) { Start-Sleep 2 }"],
+    ["PowerShell", "$t = @'\ndon't\n'@\nwhile ($true) { Start-Sleep 5 }\n'ok'"],
   ];
   for (const [tool, command] of LOOPS) {
     test(`${tool}：前では止め、裏では通す：${command.split("\n")[0].slice(0, 50)}`, () => {
@@ -171,6 +180,15 @@ describe("guard-long-foreground：sleep をくり返す待ち（SC3-67）", () =
       assert.equal(findLongForeground(command, false), null, command);
       assert.equal(findLongForeground(command, false, "PowerShell"), null, command);
     }
+    // レビュー2回目の2・3
+    for (const command of [
+      "git commit -m @'\nSC3-67 Don't poll\nwhile ($true) { Start-Sleep 5 }\n'@",
+      'git commit -m @"\n5" の待ち\nwhile ($true) { Start-Sleep 5 }\n"@',
+      "while (Test-Path x) { Remove-Item x }; Start-Sleep 2; Write-Output done",
+    ]) {
+      assert.equal(findLongForeground(command, false, "PowerShell"), null, command);
+    }
+    assert.equal(findLongForeground("x=$(for i in 1 2; do true; done); sleep 2; echo done", false), null);
     assert.equal(findLongForeground('Write-Output "while (1) { `"; Start-Sleep 5 }"', false, "PowerShell"), null);
   });
 });

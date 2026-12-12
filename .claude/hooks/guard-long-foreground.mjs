@@ -83,12 +83,20 @@ export const findCheckPipe = (command) => {
 // 2026-12-01 と 12-12 に、短い sleep のくり返しで前で待ち、オーナーのメッセージに答えるのが遅れた。
 // 文字列の中は文章と区別できないので見ない。限界：bash -c "…" の中・スクリプトのファイルの中のくり返し、
 // sleep を使わずに同じ確かめを何度も呼ぶことは見つけられない
-// 文字列とコメントを取り除く形。引用の中の引用符の書き方が、Bash（\"）と PowerShell（`"・""・''）で違う（レビュー1回目の3）
+// 文字列とコメントを取り除く形。引用符の書き方が、Bash（\"・引用の外の \'）と PowerShell（`"・""・''・@' 〜 '@）で違う
+// （レビュー1回目の3、2回目の2・4）
 const STRINGS = {
-  Bash: /"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<![^\s;])#[^\n]*/g,
-  PowerShell: /<#[\s\S]*?#>|"(?:`[\s\S]|""|[^"`])*"|'(?:''|[^'])*'|(?<![^\s;])#[^\n]*/g,
+  Bash: /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<![^\s;])#[^\n]*/g,
+  PowerShell: /@'[\s\S]*?\n'@|@"[\s\S]*?\n"@|<#[\s\S]*?#>|"(?:`[\s\S]|""|[^"`])*"|'(?:''|[^'])*'|(?<![^\s;])#[^\n]*/g,
 };
-const LOOP_TOKENS = /(?<=^|[;&|(){\n]|\b(?:do|then|else|if|while|until)\s)\s*(?:(for|while|until)\b|(done)\b|(?:\S*\/)?(sleep|start-sleep)\s)|([{}])/gi;
+// 命令の前に付く time・env・command・環境変数（PREFIX）は飛ばす（レビュー2回目の6）
+const BASH_TOKENS = new RegExp(
+  String.raw`(?<=^|[;&|(){\n]|\b(?:do|then|else|if|while|until)\s)\s*` +
+    PREFIX +
+    String.raw`(?:(for|while|until)\b|(done)\b|(?:\S*\/)?(sleep)\s|(case|esac)\b)`,
+  "g",
+);
+const PS_TOKENS = /(?<=^|[;&|(){\n])\s*(sleep|start-sleep)\s|([{}])/gi;
 // 前に代入（$r =）・札（:wait）があるものと、ForEach-Object の値つきの指定（-ThrottleLimit 1）も見る（レビュー1回目の4）
 const PS_LOOP =
   /(?:^|[;{}|\n(=]|:\w+\s)\s*(?:(?:for|foreach|while|do)|(?:foreach-object|%)(?:\s+-\w+(?:\s+[^\s;|{}-][^\s;|{}]*)?)*)\s*$/i;
@@ -107,19 +115,38 @@ const opensLoop = (before) => {
   return PS_LOOP.test(before.slice(0, end));
 };
 
-const hasSleepLoop = (command, tool) => {
-  const code = command.replace(STRINGS[tool] ?? STRINGS.Bash, (s) => (/^["']/.test(s) ? "''" : ""));
-  let shellDepth = 0; // Bash の for・while・until の深さ（done で戻る）
-  const braces = []; // PowerShell の { } ごとに、くり返しの中か
-  for (const m of code.matchAll(LOOP_TOKENS)) {
-    if (m[1]) shellDepth += 1;
-    else if (m[2]) shellDepth = Math.max(0, shellDepth - 1);
-    else if (m[4] === "{") braces.push(opensLoop(code.slice(0, m.index)));
-    else if (m[4] === "}") braces.pop();
-    else if (braces.includes(true) || (shellDepth > 0 && /\bdone\b/.test(code.slice(m.index)))) return true;
+const blankStrings = (code, tool) => code.replace(STRINGS[tool], (m) => (/^["'@\\]/.test(m) ? "''" : ""));
+
+const hasBashSleepLoop = (command) => {
+  const code = blankStrings(normalize(command), "Bash");
+  let loops = 0; // for・while・until の深さ（done で戻る）
+  let cases = 0; // case 〜 esac の深さ
+  for (const m of code.matchAll(BASH_TOKENS)) {
+    const rest = code.slice(m.index + m[0].length);
+    if (m[1]) loops += 1;
+    else if (m[4]) cases = Math.max(0, cases + (m[4] === "case" ? 1 : -1));
+    else if (m[2]) {
+      // case の中の「done)」「done|」は選び分けの言葉で、くり返しの終わりではない（レビュー2回目の1）
+      if (cases === 0 || !/^\s*(?:\)|\|(?!\|))/.test(rest)) loops = Math.max(0, loops - 1);
+    } else if (loops > 0 && /\bdone\b/.test(rest)) return true;
   }
   return false;
 };
+
+const hasPowerShellSleepLoop = (command) => {
+  // 行の続きは逆引用符。行の終わりの \ は場所の一部なので、つながない（レビュー2回目の5）
+  const code = blankStrings(command, "PowerShell").replace(/`\r?\n\s*/g, " ");
+  const braces = []; // { } ごとに、くり返しの中か
+  for (const m of code.matchAll(PS_TOKENS)) {
+    if (m[2] === "{") braces.push(opensLoop(code.slice(0, m.index)));
+    else if (m[2] === "}") braces.pop();
+    else if (braces.includes(true)) return true;
+  }
+  return false;
+};
+
+const hasSleepLoop = (command, tool) =>
+  tool === "PowerShell" ? hasPowerShellSleepLoop(command) : hasBashSleepLoop(command);
 
 /** 止める理由（文字列）か、止めないなら null */
 export const findLongForeground = (command, background, tool = "Bash") => {
@@ -128,7 +155,7 @@ export const findLongForeground = (command, background, tool = "Bash") => {
   for (const [pattern, label] of LONG_COMMANDS) {
     if (pattern.test(code)) return label;
   }
-  if (hasSleepLoop(code, tool)) return "sleep をくり返す待ち";
+  if (hasSleepLoop(command, tool)) return "sleep をくり返す待ち";
   return null;
 };
 
