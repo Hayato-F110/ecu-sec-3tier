@@ -58,7 +58,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=353 --min-tests compose.xml=49"
+          "run": "python3 tools/ci/report.py test-results --min-tests hooks.xml=396 --min-tests compose.xml=49"
         },
         {
           "uses": "actions/upload-artifact",

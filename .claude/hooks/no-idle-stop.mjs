@@ -90,8 +90,24 @@ const answeringOwner = async (transcriptPath) => {
   }
 };
 
+/**
+ * ほかの Hook に止められて「直す行だけ」を書いた回は、止められた前の返答（オーナーに見えている）と合わせて見る。
+ * 前の返答に「進められる作業：なし（…）」があれば、書き直させない（SC3-67 のレビュー1回目の1）。読めなければ最後の返答だけ
+ */
+const withStoppedReplies = async (input) => {
+  if (input.stop_hook_active !== true || typeof input.transcript_path !== "string") return input;
+  try {
+    const { visibleReplies } = await import("./answer-in-final.mjs");
+    const jsonl = readFileSync(input.transcript_path, "utf8");
+    const text = visibleReplies(jsonl, input.last_assistant_message, { acrossStops: true });
+    return { ...input, last_assistant_message: text };
+  } catch {
+    return input;
+  }
+};
+
 const main = async () => {
-  const input = JSON.parse((await readStdin()) || "{}");
+  const input = await withStoppedReplies(JSON.parse((await readStdin()) || "{}"));
   const reason = idleStopReason(input);
   if (reason === null) return;
   if (await answeringOwner(input.transcript_path)) return;
@@ -100,7 +116,7 @@ const main = async () => {
       "返答を終えずに、次の課題を今すぐ進めてください（オーナーの承認が要る作業は始めない）。" +
       "スプリントの残りの課題を確かめても本当に進められないときだけ、課題ごとの理由を付けて、行の頭に" +
       "「進められる作業：なし（SC3-xx：理由、SC3-yy：理由）」と書いてください" +
-      "（作業を終えてよい場面は、かっこの中を「オーナーが止めた」「使用量の上限」「1日の終わり」「確認だけの依頼」「残りの課題なし」「承認が要る問題で止めた」のどれかだけにする）。\n",
+      "（作業を終えてよい場面は、かっこの中を「オーナーが止めた」「使用量の上限」「1日の終わり」「確認だけの依頼」「残りの課題なし」「承認が要る問題で止めた」のどれかだけにする）。書くときは、直す行だけを書いてください（返答の全文を出し直さない）。\n",
   );
   process.exit(BLOCK);
 };
