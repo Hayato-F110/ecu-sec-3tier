@@ -48,6 +48,7 @@ updates:
   - package-ecosystem: "terraform"
     directories:
       - "/infra/classic"
+      - "/infra/serverless"
       - "/infra/modules/web_front"
     schedule:
       interval: "weekly"

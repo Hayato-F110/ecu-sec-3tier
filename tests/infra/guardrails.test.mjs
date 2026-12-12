@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 空白・日本語を含むパスでも壊れないよう、URL の表記ではなくファイルのパスにする（レビュー1回目）
@@ -220,12 +220,15 @@ export const problems = (files) => {
     0,
   );
   if (igwCount > 1) found.push(`infra: IGW が ${igwCount} 個（1つだけにする）`);
-  // 書き込みだけの値を持つ SSM（鍵を作り直すと値が変わる）
-  const secretParams = Object.values(files).flatMap((raw) =>
-    named(code(raw), "aws_ssm_parameter")
-      .filter(({ body }) => /^\s*value_wo\s*=/m.test(body))
-      .map(({ name }) => name),
-  );
+  // 書き込みだけの値を持つ SSM（鍵を作り直すと値が変わる）。同じフォルダ（1つの構成）の中だけを見る
+  const secretParams = (dir) =>
+    Object.entries(files)
+      .filter(([path]) => dirname(path) === dir)
+      .flatMap(([, raw]) =>
+        named(code(raw), "aws_ssm_parameter")
+          .filter(({ body }) => /^\s*value_wo\s*=/m.test(body))
+          .map(({ name }) => name),
+      );
   for (const [path, raw] of Object.entries(files)) {
     const text = code(raw);
     for (const [type, why] of Object.entries(FORBIDDEN)) {
@@ -299,7 +302,7 @@ export const problems = (files) => {
       if (/^\s*key_name\s*=/m.test(b)) found.push(`${path}: EC2 に SSH の鍵の組（key_name）`);
       // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す（レビュー1回目（PR 2））
       const triggers = /replace_triggered_by\s*=\s*\[([^\]]*)\]/.exec(b)?.[1] ?? "";
-      const needed = ["aws_db_instance.main.id", ...secretParams.map((n) => `aws_ssm_parameter.${n}`)];
+      const needed = ["aws_db_instance.main.id", ...secretParams(dirname(path)).map((n) => `aws_ssm_parameter.${n}`)];
       const missing = needed.filter((n) => !new RegExp(`(^|[\\s,])${n.replaceAll(".", "\\.")}\\s*(,|$)`).test(triggers));
       if (missing.length > 0)
         found.push(`${path}: 鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`);
@@ -365,6 +368,8 @@ export const problems = (files) => {
       const source = /^\s*value_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1];
       if (!/^\s*value_wo\s*=/m.test(b)) continue;
       if (source !== undefined && !dbSecrets.includes(source)) continue;
+      // CloudFront を通った印（SC3-23）。RDS と関係のない値。書き方が完全に同じものだけを外す
+      if (/^\s*value_wo\s*=\s*module\.web_front\.origin_secret\s*$/m.test(b)) continue;
       if (!/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b))
         found.push(`${path}: SSM のパスワードを RDS より先に書きうる（depends_on がない）`);
       if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
@@ -660,6 +665,21 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
       'Resource = [aws_dynamodb_table.main.arn, aws_dynamodb_table.audit.arn]',
     ),
   };
+  it("CloudFront を通った印（部品の出力）の SSM は通り、ほかの出どころの値は止める（SC3-23）", () => {
+    const ssm = (value) => `resource "aws_ssm_parameter" "origin_verify" {\n  value_wo = ${value}\n}`;
+    const found = (value) => problems({ "serverless/ssm.tf": ssm(value) }).filter((x) => /SSM のパスワード/.test(x));
+    assert.deepEqual(found("module.web_front.origin_secret"), []);
+    assert.notDeepEqual(found("module.other.origin_secret"), []);
+    assert.notDeepEqual(found("var.secret"), []);
+  });
+  it("EC2 の作り直しの条件に数えるのは、同じフォルダの SSM だけ（SC3-23。サーバーレスの SSM は EC2 と関係ない）", () => {
+    const ec2 = `resource "aws_instance" "app" {\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id]\n  }\n}`;
+    const ssm = `resource "aws_ssm_parameter" "origin_verify" {\n  value_wo = module.web_front.origin_secret\n}`;
+    const found = (place) =>
+      problems({ "infra/classic/ec2.tf": ec2, [place]: ssm }).filter((x) => /replace_triggered_by に aws_ssm_parameter\.origin_verify/.test(x));
+    assert.deepEqual(found("infra/serverless/ssm.tf"), []);
+    assert.equal(found("infra/classic/ssm.tf").length, 1);
+  });
   it("サーバーレスの見本は通る", () => assert.deepEqual(problems({ [sl]: goodLambda }), []));
   for (const [name, text] of Object.entries(brokenLambda)) {
     it(`サーバーレス：${name}を見つける`, () =>
@@ -790,14 +810,18 @@ describe("プロバイダの lock file（SC3-19 PR 2）", () => {
     assert.ok(/provider\s+"/.test(text), "lock file にプロバイダがない");
     assert.deepEqual(lockProblems(text), []);
   });
-  it("部品と従来型の lock file は、プロバイダの版が同じ（SC3-23 のレビュー1回目の4。部品のテストと実際に配る版をそろえる）", () => {
+  it("部品と、部品を使う2つの構成の lock file は、プロバイダの版が同じ（SC3-23 のレビュー1回目の4。部品のテストと実際に配る版をそろえる）", () => {
     const versions = (dir) =>
       Object.fromEntries(
         [...readFileSync(join(ROOT, dir, ".terraform.lock.hcl"), "utf8").matchAll(/provider\s+"([^"]+)"\s*\{\s*version\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]),
       );
     const classic = versions("classic");
     assert.ok(Object.keys(classic).length > 0, "従来型の lock file から版を読めない");
-    assert.deepEqual(versions(join("modules", "web_front")), classic);
+    const front = versions(join("modules", "web_front"));
+    assert.deepEqual(front, classic);
+    // サーバーレスには、部品が使わないプロバイダ（archive）もあるので、部品が使うものだけを比べる
+    const serverless = versions("serverless");
+    assert.deepEqual(Object.fromEntries(Object.keys(front).map((name) => [name, serverless[name]])), front);
   });
   it("infra/serverless の lock file に、各プロバイダの h1 が Linux と Windows の分ある（SC3-22。CI の Linux で init が通らなかった）", () => {
     const text = readFileSync(join(ROOT, "serverless", ".terraform.lock.hcl"), "utf8");

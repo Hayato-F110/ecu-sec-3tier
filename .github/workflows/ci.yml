@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=98 --min-tests docs.xml=25 --min-tests api.xml=1603
+          python3 tools/ci/report.py test-results --min-tests ci.xml=99 --min-tests docs.xml=25 --min-tests api.xml=1624
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -189,7 +189,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1553
+          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1574
           --require test_other_company_data_is_404_on_every_route_with_ids=11
           --require test_other_company_looks_the_same_as_missing=11
           --require test_permission_table=120
@@ -321,8 +321,8 @@ jobs:
         if: always() # 検査が落ちても、件数と漏れの確かめをする
         run: >-
           python3 tools/ci/report.py test-results --min-tests terraform.xml=34
-          --min-tests terraform-web-front.xml=13 --min-tests terraform-serverless.xml=5
-          --min-tests infra.xml=137
+          --min-tests terraform-web-front.xml=13 --min-tests terraform-serverless.xml=8
+          --min-tests infra.xml=139
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'

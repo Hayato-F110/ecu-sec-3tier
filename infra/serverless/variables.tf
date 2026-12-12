@@ -21,3 +21,14 @@ variable "jwt_secret_version" {
   type        = number
   default     = 1
 }
+
+variable "origin_verify_version" {
+  description = "CloudFront を通った印の値を作り直したら1つ上げる（上げないと SSM だけ古い値のままで、全部の要求が 403 になる）"
+  type        = number
+  default     = 1
+}
+
+variable "allowed_cidr" {
+  description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ（形は部品の variables.tf で確かめる）。plan のときに渡し、ファイルに書かない"
+  type        = string
+}
