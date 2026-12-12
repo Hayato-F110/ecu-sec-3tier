@@ -49,12 +49,12 @@ output "jwt_secret_parameter" {
 
 output "cloudfront_domain_name" {
   description = "画面を開く住所（https://<この値>/）"
-  value       = aws_cloudfront_distribution.main.domain_name
+  value       = module.web_front.domain_name
 }
 
 output "web_bucket" {
   description = "画面のファイル（frontend/dist）を置く S3 のバケット（aws s3 sync の行き先）"
-  value       = aws_s3_bucket.web.bucket
+  value       = module.web_front.bucket
 }
 
 output "seed_password_parameter" {

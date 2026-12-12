@@ -1,5 +1,5 @@
 // SC3-20 の F1・F2：CloudFront Functions（端の拠点で動く小さな関数）の中身のテスト。
-// infra/classic/functions/*.js は Terraform の templatefile で「${owner_ip}」にオーナーの IP を埋めて配る。
+// infra/modules/web_front/functions/*.js（SC3-23 で部品へ移した）は Terraform の templatefile で「${owner_ip}」にオーナーの IP を埋めて配る。
 // ここでは同じように IP を埋めて、関数を呼んで確かめる（AWS にはつながない）。
 // 書き方：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/functions-event-structure.html
 // 流し方：node --test tests/infra/
@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 const OWNER = "203.0.113.10"; // 文書用の IP の範囲（RFC 5737）
-const dir = new URL("../../infra/classic/functions/", import.meta.url);
+const dir = new URL("../../infra/modules/web_front/functions/", import.meta.url);
 
 /** templatefile と同じく ${owner_ip} を埋め、handler を取り出す */
 const load = (name, ip = OWNER) => {

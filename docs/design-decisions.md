@@ -457,14 +457,14 @@
 #### 2. 構成を Terraform で作り、その日のうちに destroy する
 
 - **判断**：AWS のものは全部 Terraform で作る。AWS を使う日は `/aws-session` の手順で、作る前に plan の一覧と費用をオーナーに見せ、終わったら destroy して、Terraform の外に残りやすいもの（ENI・CloudFront・S3・SSM など）が 0 であることを確かめる
-- **実際のコード**：`.claude/skills/aws-session/SKILL.md`（終了の手順の 1・2）、`infra/classic/cloudfront.tf:20`
+- **実際のコード**：`.claude/skills/aws-session/SKILL.md`（終了の手順の 1・2）、`infra/modules/web_front/main.tf:21`（SC3-23 で `infra/classic/cloudfront.tf` から共通の部品へ移した）
 
   ```hcl
   force_destroy = true # 画面のファイルが入ったままでも destroy で消す（消し残しを防ぐ）
   ```
 
 - **採らなかったら何が起きるか**：画面で作ったものは消し忘れやすく、ALB・RDS・公開の IPv4 は動いている時間だけ課金されるので、クレジットが減り続ける（完了条件6「請求 0円」が守れない）。同じ構成を作り直せず、AWS 従来型とサーバーレスの比べもできない
-- **外すと落ちるテスト**：`infra/classic/tests/cloudfront.tftest.hcl` の `s3_bucket`（`force_destroy`）。消し残しの確かめは手順（12/5 に 13 種類すべて 0 を確かめた）で、テストではない
+- **外すと落ちるテスト**：`infra/modules/web_front/tests/web_front.tftest.hcl` の `s3_bucket`（`force_destroy`。SC3-23 で従来型のテストから移した）。消し残しの確かめは手順（12/5 に 13 種類すべて 0 を確かめた）で、テストではない
 - **結果**：12/5 は作ってから消すまで約 34 分。12/6 のクレジットの差は $0.05（$157.62 → $157.57）
 - **車載ソフト開発に例えると**：HIL の試験台の配線と設定を手順書とスクリプトで組み、試験が終わったら元に戻す。だれがやっても同じ台になる
 - **ISO/SAE 21434・TARA**：構成管理（第5・6章の、作ったものの記録と再現）
@@ -487,7 +487,7 @@
 #### 4. 画面は非公開の S3 から CloudFront だけで配り、API の応答は2重に「覚えさせない」（新しく決めた判断。SC3-20・33）
 
 - **判断**：S3 は公開しない（公開を止める4つの設定、CloudFront の OAC からだけ読める）。CloudFront の `/api/*` はキャッシュしない設定（CachingDisabled）にし、API の側でも全部の応答に `Cache-Control: no-store` を付ける。エラーの応答の差し替え（404 を画面のファイルにする設定）は使わない
-- **実際のコード**：`infra/classic/cloudfront.tf:26-27`・`:53`・`:175`・`:185`、`backend/app/cache_control.py`（SC3-33）
+- **実際のコード**：`infra/modules/web_front/main.tf:27-28`・`:54`・`:179`・`:189`（SC3-23 で `infra/classic/cloudfront.tf` から共通の部品へ移した）、`backend/app/cache_control.py`（SC3-33）
 
   ```hcl
   block_public_acls       = true
@@ -499,7 +499,7 @@
   ```
 
 - **採らなかったら何が起きるか**：S3 を公開すると、CloudFront の IP の制限を通らずに画面のファイルを読まれる。`/api/*` をキャッシュすると、メーカーの `/api/matrix`（全社の承認済みの内容）が覚えられ、同じ住所を呼んだサプライヤに返る。CloudFront の設定は1か所の誤りで崩れるので、API の側でも言っておく。404 を差し替えると、他社のデータの 404 が「200 と画面」に化け、テストの前提（他社は 404）が崩れる
-- **外すと落ちるテスト**：`infra/classic/tests/cloudfront.tftest.hcl` の `s3_bucket`・`s3_bucket_policy`・`distribution`（CachingDisabled・差し替えなし）。`backend/tests/test_cache_control.py` の C1・C2・C4・C5（middleware を外すと 11 件、入口の前の住所の処理を外すと 2 件が落ちた）
+- **外すと落ちるテスト**：`infra/modules/web_front/tests/web_front.tftest.hcl` の `s3_bucket`・`s3_bucket_policy`・`distribution`（CachingDisabled・差し替えなし。SC3-23 で従来型のテストから移した）。`backend/tests/test_cache_control.py` の C1・C2・C4・C5（middleware を外すと 11 件、入口の前の住所の処理を外すと 2 件が落ちた）
 - **車載ソフト開発に例えると**：ゲートウェイ ECU が中継する診断の応答を、ゲートウェイの中に保存しない。保存の禁止を、ゲートウェイの設定と応答する ECU の両方で言う
 - **ISO/SAE 21434・TARA**：情報の漏えい（機密性）の脅威シナリオへの管理策を、独立した2つに分ける（1つの設定の誤りで守りが消えない）
 
@@ -514,7 +514,7 @@
   condition {
     http_header {
       http_header_name = "X-Origin-Verify"
-      values           = [random_password.origin_secret.result]
+      values           = [module.web_front.origin_secret] # 値は部品（infra/modules/web_front/main.tf の random_password.origin_secret）で作る。SC3-23 で移した
     }
   }
   ```
