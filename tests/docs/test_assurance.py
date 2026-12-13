@@ -52,6 +52,8 @@ def broken_links(doc: Path, text: str) -> list[str]:
 
 def link_works(doc: Path, target: str) -> bool:
     """Git に入っている、リポジトリの中のファイル（# があれば、その見出しもある）"""
+    if not target:
+        return False
     name, _, anchor = target.partition("#")
     path = (doc.parent / name).resolve() if name else doc
     if not path.is_file():
@@ -185,13 +187,59 @@ def test_every_requirement_row_names_a_test(doc: Path) -> None:
     assert requirements_without_test(text) == []
 
 
-@pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
+# 枠の説明（README.md）のほかは、どれも「実施」にコミットとハッシュの組を書く
+@pytest.mark.parametrize("doc", [d for d in DOCS if d.name != "README.md"], ids=lambda d: d.name)
 def test_folder_hash_belongs_to_commit(doc: Path) -> None:
     """「実施」のコミットとフォルダのハッシュが、組になっている"""
     pairs = PINNED.findall(doc.read_text(encoding="utf-8"))
     assert pairs
     for commit, tree in pairs:
         assert git("rev-parse", f"{commit}:backend") == tree
+
+
+# 全部の主張の表（SC3-59）：計画書 第1章の完了条件 C1〜C6 と、守りの決まり G1〜G7
+ALL_CLAIMS = ROOT / "docs" / "assurance" / "all-claims.md"
+WANTED = [f"C{n}" for n in range(1, 7)] + [f"G{n}" for n in range(1, 8)]
+
+
+# 消し忘れた書きかけの印
+UNFINISHED = re.compile(r"を書く[）)]|TODO|未記入|あとで書く")
+
+
+def claim_problems(text: str) -> list[str]:
+    """ない主張・2回ある主張と、証拠がない（リンクもテストの名前もない）主張。
+    証拠がなくてよいのは、証拠の欄が「なし」で、残るリスクの欄に理由があるときだけ。
+    行き先のないリンクと、この文書の中へのリンク（# だけ）は証拠に数えない。
+    残るリスクがないときも「なし」と書く（書き忘れと見分けるため）。
+    リンク先の中身が本当に証拠かは見ない（レビューで人と別の AI が読む）"""
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in text.splitlines()
+        if re.match(r"\| [CG][0-9]+ \|", line)
+    ]
+    names = [row[0] for row in rows]
+    problems = [f"{name}：{names.count(name)} 行" for name in WANTED if names.count(name) != 1]
+    problems += [f"{name}：知らない主張" for name in names if name not in WANTED]
+    for row in rows:
+        if len(row) != 4:
+            problems.append(f"{row[0]}：欄が4つでない")
+            continue
+        name, _, evidence, risk = row
+        if not risk:
+            problems.append(f"{name}：残るリスクの欄が空")
+            continue
+        linked = any(target.partition("#")[0] for target in LINK.findall(evidence)) or any(
+            TEST_NAME.fullmatch(c) for c in CODE.findall(evidence)
+        )
+        if not linked and not (evidence == "なし" and risk != "なし"):
+            problems.append(f"{name}：証拠も残るリスクもない")
+        if UNFINISHED.search(evidence + risk):
+            problems.append(f"{name}：書きかけ")
+    return problems
+
+
+def test_every_claim_has_evidence_or_risk() -> None:
+    assert claim_problems(ALL_CLAIMS.read_text(encoding="utf-8")) == []
 
 
 # ---- 見つけられることの確かめ（この検査自身のテスト） ----
@@ -207,6 +255,7 @@ def test_detects_broken_link() -> None:
     ]
     text = '[a](no-such.md "題") [b](<no-such.md>)'
     assert broken_links(doc, text) == ['no-such.md "題"', "<no-such.md>"]
+    assert broken_links(doc, "[a]()") == [""]
 
 
 def test_detects_link_to_file_not_in_git(tmp_path: Path) -> None:
@@ -273,3 +322,30 @@ def test_ignores_run_number_and_date() -> None:
 
 def test_ignores_file_digest() -> None:
     assert missing_objects(f"`{'a' * 64}`") == []
+
+
+def test_detects_claim_without_evidence() -> None:
+    good = [f"| {name} | 主張 | `test_a` | なし |" for name in WANTED]
+    assert claim_problems("\n".join(good)) == []
+    assert claim_problems("\n".join(good[1:])) == ["C1：0 行"]
+    assert claim_problems("\n".join([*good, good[0]])) == ["C1：2 行"]
+    assert claim_problems("\n".join([*good, "| G8 | 主張 | `test_a` | なし |"])) == [
+        "G8：知らない主張"
+    ]
+    for row, problem in (
+        ("| C1 | 主張 | 確かめた | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | なし | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | [記録]() | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | [記録](#実施) | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | なし |  |", "C1：残るリスクの欄が空"),
+        ("| C1 | 主張 | `test_a` |  |", "C1：残るリスクの欄が空"),
+        ("| C1 | 主張 | [a](b.md)（値を書く） | なし |", "C1：書きかけ"),
+        ("| C1 | 主張 | [a](b.md)（値を書く) | なし |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | TODO |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | 未記入 |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | あとで書く |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` |", "C1：欄が4つでない"),
+    ):
+        assert claim_problems("\n".join([row, *good[1:]])) == [problem]
+    no_evidence = "| C1 | 主張 | なし | 確かめられない理由 |"
+    assert claim_problems("\n".join([no_evidence, *good[1:]])) == []
