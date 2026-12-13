@@ -3,6 +3,10 @@
 API を通したテスト（tests/test_api_*.py を DynamoDB でも流す）の前に、層の関数ごとに確かめる。
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from threading import Barrier
+
 import pytest
 
 from app.dynamo_repository import DynamoRepository
@@ -303,3 +307,28 @@ def test_確かめただけの利用者は版を上げず_続けて変えられ�
     me.role = "approver"
     mine.commit()
     assert DynamoRepository(repo.client, repo.names).user_by_id(user.id).role == "approver"
+
+
+def test_ログインの失敗は同時に数えても10回で止まる(dynamo_tables):
+    """SC3-36。20の糸が同時に数えても、番号は1〜10が1つずつで、残りは止まっている（None）"""
+    client, names = dynamo_tables
+    now = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
+    gate = Barrier(20)
+
+    def count(_: int) -> int | None:
+        gate.wait(timeout=30)
+        return DynamoRepository(client, names).count_login_attempt(1, now=now)
+
+    with ThreadPoolExecutor(20) as pool:
+        got = list(pool.map(count, range(20)))
+    assert sorted(n for n in got if n is not None) == list(range(1, 11))
+    assert got.count(None) == 10
+
+
+def test_ログインの成功で数を0に戻す(repo):
+    now = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
+    assert [repo.count_login_attempt(1, now=now) for _ in range(3)] == [1, 2, 3]
+    repo.clear_login_attempts(1)
+    repo.commit()
+    assert repo.count_login_attempt(1, now=now) == 1
+    assert repo.count_login_attempt(2, now=now) == 1  # 利用者ごとに数える

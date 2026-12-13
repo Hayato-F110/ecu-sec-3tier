@@ -1,6 +1,6 @@
-"""ログインの API のテスト（docs/test-plans/SC3-12.md の #1〜#6・#11）。"""
+"""ログインの API のテスト（docs/test-plans/SC3-12.md の #1〜#6・#11、SC3-36.md）。"""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -22,7 +22,9 @@ ROLES = [
     "a-approver@example.com",
     "b-editor@example.com",
 ]
-FAILED_TEXT = "メールアドレスかパスワードが違います"
+FAILED_TEXT = (
+    "メールアドレスかパスワードが違います。続けて間違えたときは、10分待ってから試してください"
+)
 
 
 @pytest.fixture
@@ -153,7 +155,7 @@ def committed_logs(api: Api) -> list[AuditLog]:
     return list(
         api.session.scalars(
             select(AuditLog)
-            .where(AuditLog.action.in_(["login_succeeded", "login_failed"]))
+            .where(AuditLog.action.in_(["login_succeeded", "login_failed", "login_locked"]))
             .order_by(AuditLog.id)
         )
     )
@@ -178,6 +180,175 @@ def test_login_success_and_failure_are_logged_without_secrets(with_passwords: Ap
         text = f"{log.action} {log.target}"
         for secret in (PASSWORD, "wrong password", token, "nobody@example.com", "a-editor"):
             assert secret not in text
+
+
+# ---- 回数の制限（SC3-36） ----
+
+EDITOR = "a-editor@example.com"
+WRONG = "wrong password"
+
+
+class Clock:
+    """ログインの回数の制限が見る時計（進めるのはテストだけ）"""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    from app import login_limit
+
+    fixed = Clock()
+    monkeypatch.setattr(login_limit, "utcnow", fixed)
+    return fixed
+
+
+def fail(api: Api, times: int, email: str = EDITOR) -> None:
+    for _ in range(times):
+        assert login(api, email, WRONG).status_code == 401
+
+
+def test_limit_is_ten_failures_and_ten_minutes() -> None:
+    """値を変えるときは、画面の文と docs/test-plans/SC3-36.md の根拠も変える"""
+    from app import login_limit
+
+    assert login_limit.MAX_FAILURES == 10
+    assert login_limit.LOCK_TIME == timedelta(minutes=10)
+
+
+def test_tenth_failure_locks_even_the_right_password(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    res = login(api, EDITOR, PASSWORD)
+    assert res.status_code == 401
+    assert res.json() == {"detail": FAILED_TEXT}
+
+
+def test_nine_failures_do_not_lock_and_success_resets(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    for _ in range(2):
+        fail(api, 9)
+        assert login(api, EDITOR, PASSWORD).status_code == 200
+
+
+def test_lock_ends_exactly_after_ten_minutes(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    clock.now += timedelta(minutes=10) - timedelta(microseconds=1)
+    assert login(api, EDITOR, PASSWORD).status_code == 401
+    clock.now += timedelta(microseconds=1)
+    assert login(api, EDITOR, PASSWORD).status_code == 200
+
+
+def test_count_starts_over_after_lock_ends(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    clock.now += timedelta(minutes=10, seconds=1)
+    fail(api, 9)
+    assert login(api, EDITOR, PASSWORD).status_code == 200
+
+
+def test_second_lock_needs_ten_more_failures(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    clock.now += timedelta(minutes=10)
+    fail(api, 10)
+    assert login(api, EDITOR, PASSWORD).status_code == 401
+
+
+def test_failures_while_locked_do_not_extend_lock(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    clock.now += timedelta(minutes=9)
+    fail(api, 11)
+    clock.now += timedelta(minutes=1)
+    assert login(api, EDITOR, PASSWORD).status_code == 200
+
+
+def test_lock_is_per_user(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 10)
+    assert login(api, "a-approver@example.com", PASSWORD).status_code == 200
+    assert login(api, "b-editor@example.com", PASSWORD).status_code == 200
+
+
+def test_email_case_does_not_split_the_count(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    fail(api, 5, "A-Editor@Example.com")
+    fail(api, 5, "a-EDITOR@example.COM")
+    assert login(api, EDITOR, PASSWORD).status_code == 401
+
+
+def test_locked_answer_looks_like_any_failure(
+    with_passwords: Api, clock: Clock, monkeypatch
+) -> None:
+    """いない・無効・止まっている・ふつうの失敗を、応答でも照合の回数でも見分けられない"""
+    import app.security as security
+
+    api = with_passwords
+    api.user("b-editor@example.com").is_active = False
+    api.session.commit()
+    fail(api, 10)
+    calls: list[str] = []
+    original = security.verify_hash
+
+    def counting(password: str, password_hash: str) -> bool:
+        calls.append(password_hash)
+        return original(password, password_hash)
+
+    monkeypatch.setattr(security, "verify_hash", counting)
+    answers = set()
+    for email, password in [
+        (EDITOR, PASSWORD),
+        (EDITOR, WRONG),
+        ("nobody@example.com", PASSWORD),
+        ("b-editor@example.com", PASSWORD),
+        ("a-approver@example.com", WRONG),
+    ]:
+        calls.clear()
+        res = login(api, email, password)
+        assert len(calls) == 1, email
+        answers.add((res.status_code, res.text, tuple(sorted(res.headers.items()))))
+    assert len(answers) == 1, answers
+
+
+def test_missing_user_is_never_locked_or_counted(with_passwords: Api, clock: Clock) -> None:
+    from app.models import LoginAttempt
+
+    api = with_passwords
+    fail(api, 11, "nobody@example.com")
+    assert list(api.session.scalars(select(LoginAttempt))) == []
+
+
+def test_token_from_before_the_lock_still_works(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    token = login(api, EDITOR, PASSWORD).json()["access_token"]
+    fail(api, 10)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert api.client.get("/api/ecus", headers=headers).status_code == 200
+
+
+def test_lock_is_logged_once_without_secrets(with_passwords: Api, clock: Clock) -> None:
+    api = with_passwords
+    editor_id = api.user(EDITOR).id
+    fail(api, 12)
+    login(api, EDITOR, PASSWORD)
+    logs = list(
+        api.session.scalars(
+            select(AuditLog).where(AuditLog.action.like("login_%")).order_by(AuditLog.id)
+        )
+    )
+    assert [log.action for log in logs] == (
+        ["login_failed"] * 10 + ["login_locked"] + ["login_failed"] * 3
+    )
+    for log in logs:
+        assert (log.user_id, log.target) == (editor_id, f"user:{editor_id}")
+        for secret in (PASSWORD, WRONG, EDITOR):
+            assert secret not in f"{log.action} {log.target}"
 
 
 # ---- #11 ダミーデータのパスワード ----

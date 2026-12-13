@@ -18,7 +18,15 @@ from app.config import get_settings
 from app.db import make_engine
 from app.deps import get_db
 from app.main import create_app
-from app.models import Assessment, AssessmentEditor, AuditLog, Company, MeasureItem, User
+from app.models import (
+    Assessment,
+    AssessmentEditor,
+    AuditLog,
+    Company,
+    LoginAttempt,
+    MeasureItem,
+    User,
+)
 from app.security import hash_password, verify_password
 from app.seed import seed
 from tests.api_helpers import Api, sql_api
@@ -1134,3 +1142,39 @@ def test_change_password_extra_fields_are_422(api: Api, extra: dict) -> None:
     body = {"current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD} | extra
     assert api.put(ME, body, A_EDITOR).status_code == 422
     assert snapshot(api.session) == before
+
+
+def test_twenty_logins_at_once_check_the_password_ten_times(
+    concurrent_engine: Engine,
+) -> None:
+    """同時に送っても、照合の結果を使うのは10回まで（SC3-36。先に数えてから照合する）"""
+    password = "correct horse battery staple"  # noqa: S105
+    with sessionmaker(concurrent_engine)() as s:
+        user = s.scalars(select(User).where(User.email == A_EDITOR)).one()
+        user.password_hash, user.is_active = hash_password(password), True
+        s.commit()
+        user_id = user.id
+    client = client_on(concurrent_engine)
+    gate = threading.Barrier(20)
+    results: list[int] = []
+
+    def run() -> None:
+        gate.wait(timeout=30)
+        res = client.post("/api/auth/login", json={"email": A_EDITOR, "password": "wrong"})
+        results.append(res.status_code)
+
+    threads = [threading.Thread(target=run) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert results == [401] * 20
+    with sessionmaker(concurrent_engine)() as s:
+        row = s.get(LoginAttempt, user_id)
+        assert row is not None and row.failures == 10 and row.locked_until is not None
+        locked = select(func.count()).where(
+            AuditLog.action == "login_locked", AuditLog.user_id == user_id
+        )
+        assert s.scalar(locked) == 1
+    body = {"email": A_EDITOR, "password": password}
+    assert client.post("/api/auth/login", json=body).status_code == 401
