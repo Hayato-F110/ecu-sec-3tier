@@ -47,6 +47,10 @@ updates:
     ignore: # この更新の PR は作らない
       - dependency-name: "python" # 3.14 を Lambda・CI とそろえている。上げるときは全部を一緒に、手で上げる
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "node" # 26（LTS）を CI とそろえている
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx" # 安定版の 1.30 を使う（奇数の 1.31 は開発版）。次の安定版には手で上げる
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "SC3-TBD"
 

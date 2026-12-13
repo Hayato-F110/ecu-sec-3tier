@@ -53,13 +53,29 @@ def test_dependabot_は_lock_file_のある全部の_Terraform_のフォルダ�
     assert set(terraform["directories"]) == with_lock
 
 
-@pytest.mark.parametrize(
-    ("ecosystem", "name"),
-    [("docker", r"dockerfile|containerfile"), ("docker-compose", r"compose.*\.ya?ml$")],
-)
-def test_dependabot_は対象のファイルがある全部のフォルダだけを見張る(
-    ecosystem: str, name: str
-) -> None:
+# 文書・テストの名前（dockerfile-notes.md など）を数えない
+TARGETS = {
+    "docker": r"^(dockerfile|containerfile)(\.(?!dockerignore$|md$)[\w-]+)?$|\.dockerfile$",
+    "docker-compose": r"^(docker-)?compose(\.[\w-]+)*\.ya?ml$",
+}
+
+
+def is_target(ecosystem: str, name: str) -> bool:
+    return re.search(TARGETS[ecosystem], name, re.IGNORECASE) is not None
+
+
+def test_見張る対象のファイルの名前を見分ける() -> None:
+    docker = ["Dockerfile", "Dockerfile.lambda", "api.dockerfile", "Containerfile"]
+    compose = ["docker-compose.yml", "compose.yaml", "docker-compose.override.yml"]
+    others = [".dockerignore", "Dockerfile.dockerignore", "dockerfile-notes.md"]
+    others += ["test_dockerfile.py", "Dockerfile.md", "compose.test.mjs", "decompose.yml"]
+    names = docker + compose + others
+    assert [n for n in names if is_target("docker", n)] == docker
+    assert [n for n in names if is_target("docker-compose", n)] == compose
+
+
+@pytest.mark.parametrize("ecosystem", list(TARGETS))
+def test_dependabot_は対象のファイルがある全部のフォルダだけを見張る(ecosystem: str) -> None:
     """ファイルのないフォルダを書くと実行が失敗し（SC3-87）、フォルダが漏れると古い版のまま残る"""
     updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
     watched = [
@@ -77,12 +93,8 @@ def test_dependabot_は対象のファイルがある全部のフォルダだけ
         encoding="utf-8",
         check=True,
     ).stdout.splitlines()
-    found = [Path(f) for f in files if re.search(name, Path(f).name, re.IGNORECASE)]
-    folders = {
-        "/" if f.parent == Path() else "/" + f.parent.as_posix()
-        for f in found
-        if f.suffix != ".dockerignore"
-    }
+    found = [Path(f) for f in files if is_target(ecosystem, Path(f).name)]
+    folders = {"/" if f.parent == Path() else "/" + f.parent.as_posix() for f in found}
     assert folders
     assert sorted(watched) == sorted(folders)
 
@@ -100,6 +112,8 @@ def test_dependabot_はほかの環境とそろえた版を先に上げない() 
     assert ignored == {
         ("docker-compose", "postgres"): {major},
         ("docker", "python"): {major, minor},
+        ("docker", "node"): {major},  # CI と同じ 26（LTS）
+        ("docker", "nginx"): {major, minor},  # 安定版の 1.30（奇数の 1.31 は開発版）
     }
 
 
