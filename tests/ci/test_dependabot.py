@@ -5,8 +5,10 @@ PR #137 の確かめで「YAML aliases are not supported」と出た。PyYAML �
 読み込めるかだけでは見つからない。
 """
 
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +32,7 @@ def test_dependabot_はどの依存も同じ予定で週1回見る() -> None:
         "uv",
         "npm",
         "docker",
+        "docker-compose",
         "terraform",
         "github-actions",
     }
@@ -47,3 +50,30 @@ def test_dependabot_は_lock_file_のある全部の_Terraform_のフォルダ�
         for path in infra.glob(pattern)
     }
     assert set(terraform["directories"]) == with_lock
+
+
+@pytest.mark.parametrize(
+    ("ecosystem", "name"), [("docker", "Dockerfile"), ("docker-compose", "docker-compose.yml")]
+)
+def test_dependabot_は対象のファイルがある全部のフォルダだけを見張る(
+    ecosystem: str, name: str
+) -> None:
+    """ファイルのないフォルダを書くと実行が失敗し（SC3-87）、フォルダが漏れると古い版のまま残る"""
+    updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
+    watched = [
+        folder
+        for u in updates
+        if u["package-ecosystem"] == ecosystem
+        for folder in u.get("directories", [u.get("directory")])
+    ]
+    # Git に入っているファイルだけを見る（node_modules などの中のものを数えない）
+    files = subprocess.run(  # noqa: S603
+        ["git", "ls-files", "--", name, f"**/{name}"],  # noqa: S607
+        cwd=ROOT,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout.splitlines()
+    folders = {"/" + Path(f).parent.as_posix().removeprefix(".") for f in files}
+    assert folders
+    assert sorted(watched) == sorted(folders)

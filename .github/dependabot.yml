@@ -5,7 +5,7 @@ version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
     directory: "/backend"
-    schedule: # 5つとも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
+    schedule: # どれも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
       interval: "weekly" # 週に1回だけ見る（PR が増えすぎないように）
       day: "monday"
       time: "09:00"
@@ -31,7 +31,22 @@ updates:
     commit-message:
       prefix: "SC3-TBD"
 
-  - package-ecosystem: "docker" # Dockerfile と docker compose のイメージ
+  # Dockerfile の FROM のイメージ。Dockerfile のあるフォルダを全部書く（ないフォルダを書くと実行が失敗する。tests/ci/test_dependabot.py）
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    commit-message:
+      prefix: "SC3-TBD"
+
+  # docker-compose.yml の image: のイメージ（PostgreSQL・DynamoDB Local）。docker とは別の種類として書く
+  # 出典：https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories
+  - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
