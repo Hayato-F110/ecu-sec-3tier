@@ -66,11 +66,14 @@ export const imageProblems = (dockerfile) =>
 
 // PC に公開するポートの決まり（SC3-41）に反するところ（空なら問題なし）。
 // 画面と API の入口は nginx（web の 8080番）だけ。API は公開しない。公開するものは、どれも 127.0.0.1 だけ
-const PUBLISHED = { db: "127.0.0.1:5432", dynamodb: "127.0.0.1:8001", web: "127.0.0.1:8080" };
+// 値は「PC のアドレス:PC の番号:コンテナの番号」
+const PUBLISHED = { db: "127.0.0.1:5432:5432", dynamodb: "127.0.0.1:8001:8000", web: "127.0.0.1:8080:80" };
 export const portProblems = (config) => {
-  const found = [];
+  const found = Object.keys(PUBLISHED)
+    .filter((name) => !config.services[name])
+    .map((name) => `${name} がない`);
   for (const [name, service] of Object.entries(config.services)) {
-    const ports = (service.ports ?? []).map((p) => `${p.host_ip ?? "すべて"}:${p.published ?? "空いた番号"}`);
+    const ports = (service.ports ?? []).map((p) => `${p.host_ip ?? "すべて"}:${p.published ?? "空いた番号"}:${p.target}`);
     if (ports.join() !== (PUBLISHED[name] ?? ""))
       found.push(`${name} の公開が決まりと違う（${ports.join() || "なし"}）`);
     // PC のネットワークをそのまま使うと、ports に書かなくても PC に届く

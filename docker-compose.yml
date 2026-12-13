@@ -2,7 +2,9 @@
 # DB（保存の層）、API（処理の層、Day 3）、画面（表示の層、frontend ＋ nginx、Day 4）。
 # 入口は画面の http://127.0.0.1:8080 だけ。API（8000番）は PC に公開しない（SC3-41）。
 # API の説明の画面（/docs）を見たいときは、backend/ で API だけを PC で動かす：
-#   uv run uvicorn app.main:create_app --factory （http://127.0.0.1:8000/docs。見終わったら止める）
+#   uv run uvicorn app.main:create_app --factory --no-proxy-headers （http://127.0.0.1:8000/docs）
+#   --no-proxy-headers：X-Forwarded-For を信じない（既定では PC から来たものを信じ、監査ログの接続元を偽れる）。
+#   動かしている間は Host 名の確かめ（SC3-29）を通らない入口が開くので、見終わったら止める
 # 使い方：env.example を .env に写して値を変え、docker compose up -d
 name: ecu-sec
 

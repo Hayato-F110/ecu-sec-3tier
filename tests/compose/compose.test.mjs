@@ -79,7 +79,8 @@ describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS�
 
 describe("PC に公開するポート（SC3-41）", () => {
   it("画面と API の入口は nginx だけ（API は公開しない）。公開するものは 127.0.0.1 だけ", (t) => {
-    const read = readConfig({ read: () => composeConfig({ ...process.env, COMPOSE_PROFILES: "dynamodb" }) });
+    // "*"：どの profile のサービスも出す（profile を付けたサービスが公開しても見つけるため）
+    const read = readConfig({ read: () => composeConfig({ ...process.env, COMPOSE_PROFILES: "*" }) });
     if (read.skip) return t.skip(read.skip);
     assert.deepEqual(portProblems(read.config), []);
   });
@@ -90,22 +91,26 @@ describe("PC に公開するポート（SC3-41）", () => {
   });
 
   // 見張りそのものの確かめ：1つずつ緩めると、必ず見つかる
-  const port = (published, host_ip = "127.0.0.1") => ({ published, host_ip });
+  const port = (published, target, host_ip = "127.0.0.1") => ({ published, target, host_ip });
   const good = () => ({
     services: {
-      db: { ports: [port("5432")] },
+      db: { ports: [port("5432", 5432)] },
+      dynamodb: { ports: [port("8001", 8000)] },
       migrate: {},
       api: {},
-      web: { ports: [port("8080")] },
+      web: { ports: [port("8080", 80)] },
     },
   });
   const loosen = {
-    "API を公開する": (c) => (c.services.api.ports = [port("8000")]),
+    "API を公開する": (c) => (c.services.api.ports = [port("8000", 8000)]),
     "API を空いた番号で公開する": (c) => (c.services.api.ports = [{ target: 8000 }]),
     "API が PC のネットワークを使う": (c) => (c.services.api.network_mode = "host"),
-    "画面をほかの機械にも公開する": (c) => (c.services.web.ports = [{ published: "8080" }]),
-    "画面の入口を足す": (c) => c.services.web.ports.push(port("8000")),
-    "決めていないサービスが公開する": (c) => (c.services.proxy = { ports: [port("8000")] }),
+    "画面をほかの機械にも公開する": (c) => (c.services.web.ports = [{ published: "8080", target: 80 }]),
+    "画面の入口を足す": (c) => c.services.web.ports.push(port("8000", 80)),
+    "決めていないサービスが公開する": (c) => (c.services.proxy = { ports: [port("8000", 80)] }),
+    "画面のつなぎ先を間違える": (c) => (c.services.web.ports = [port("8080", 8081)]),
+    "画面の公開をなくす": (c) => delete c.services.web.ports,
+    "画面のサービスがない": (c) => delete c.services.web,
   };
   it("緩めていない見本は通る", () => {
     assert.deepEqual(portProblems(good()), []);

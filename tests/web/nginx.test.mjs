@@ -163,8 +163,8 @@ const auditIpsAfter = (id) =>
     .split("\n")
     .filter((s) => s !== "");
 
-// 動いている web のコンテナの、つながっているすべてのネットワークの上のアドレス
-const webAddresses = (id) =>
+// 動いているコンテナの、つながっているすべてのネットワークの上のアドレス
+const addresses = (id) =>
   execFileSync(
     "docker",
     [
@@ -211,7 +211,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
       const nginx = [
         ...new Set([
           ...fixedWebAddresses(composeConfig()),
-          ...webAddresses(webId),
+          ...addresses(webId),
         ]),
       ];
       assert.ok(nginx.length > 0, "nginx のアドレスが分からないまま比べない");
@@ -270,7 +270,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
       const nginx = [
         ...new Set([
           ...fixedWebAddresses(composeConfig()),
-          ...webAddresses(webId),
+          ...addresses(webId),
         ]),
       ];
       assert.ok(nginx.length > 0, "nginx のアドレスが分からないまま比べない");
@@ -298,7 +298,8 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
     },
   );
 
-  // 直しそのものではなく、信じる相手を広げすぎた設定（"*" や、入口を含む範囲）を見張る
+  // 信じる相手を広げすぎた設定のうち、"*" と、ほかのコンテナを含む範囲を見張る。
+  // 入口だけを足した設定は、ここでは見つからない。tests/compose（CI で流れる）が見張る
   checkDocker(
     "nginx を通さずに API を呼んだとき（コンテナの中から）：X-Forwarded-For を信じない",
     async () => {
@@ -306,6 +307,8 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
       assert.equal(loginInsideApi(), 401);
       const ips = auditIpsAfter(before);
       assert.equal(ips.length, 1, "ログインの失敗が1行だけ増える");
+      const own = addresses(docker(["ps", "-q", "api"]).trim());
+      assert.ok(own.includes(ips[0]), `呼んだコンテナのアドレスが残る：${ips[0]}（${own.join(", ")}）`);
       assert.notEqual(ips[0], FAKE_IP, "nginx 以外から来たヘッダーは使わない");
     },
   );
