@@ -645,3 +645,51 @@
 - **残るリスク**：写すのに時間がかかる（手元で全部に2〜3時間）。CI に入れるかは、所要時間を見て決める
 - **車載ソフト開発に例えると**：同じ試験仕様を、実機（HILS）と模擬（SILS）の両方で流し、結果が同じことを確かめる
 - **ISO/SAE 21434・TARA**：検証（第10章の、要件に対する試験）。環境を変えても管理策が効いていることの証拠
+
+### スプリント7（2026-12-10〜12-12。SC3-22・23・24・59）
+
+#### 1. API Gateway を直に呼んだ要求は、API が 403 にする（SC3-23。12/10 のオーナーの決定 Q1＝A）
+
+- **判断**：CloudFront が要求に秘密の値（`X-Origin-Verify`）を付け、API がそれを確かめる。ない・違う・2つある要求は、死活確認も含めてどの道でも 403。Lambda は、値の置き場所の設定がなければ起動しない
+- **実際のコード**：`backend/app/origin_verify.py:37-41`、値の置き場所は `infra/serverless/ssm.tf`
+
+  ```python
+  values = [value for name, value in scope["headers"] if name == HEADER]
+  if len(values) == 1 and hmac.compare_digest(values[0], self._expected):
+      await self.app(scope, receive, send)
+      return
+  ```
+
+- **採らなかったら何が起きるか**：API Gateway の住所はインターネットのだれからでも届く（従来型の ALB のように、受け付ける相手をセキュリティグループで絞れない）。住所を知った人は、CloudFront の関数の IP の絞り込みを通らずに、ログインの API へパスワードの総当たりを送れる
+- **従来型との違い**：従来型は ALB の規則が断るので、違う要求は API に届かない。サーバーレスは、断るためにも Lambda が1回動く
+- **外すと落ちるテスト**：`backend/tests/test_origin_verify.py`（確かめの部品を外すと14件、値を比べないと7件が落ちた）
+- **AWS での結果**（2026-12-12）：API Gateway を直に呼ぶと、死活確認・ログイン・`/docs`・`/` のすべてが 403。CloudFront の住所からは通しの確かめ18項目がすべて OK
+- **車載ソフト開発に例えると**：ゲートウェイ ECU を通った通信だけに付く認証の値を、受ける側の ECU でも確かめる（SecOC に近い考え方。ただし、値は要求ごとに変わらない固定の値なので、漏れたら使い回される）
+- **ISO/SAE 21434・TARA**：攻撃の経路（CloudFront を通らない道）を塞ぐ管理策。だれが呼んだかは示さないので、認証（JWT）の代わりにはならない
+
+#### 2. 画面と API の入口を、従来型とサーバーレスの共通の部品にする（SC3-23。12/10 のオーナーの決定 Q2）
+
+- **判断**：S3 ＋ CloudFront の Terraform を `infra/modules/web_front` に移し、2つの構成から呼ぶ。渡す値は違いだけ（名前の前置き・API の行き先・HTTP か HTTPS か・渡すヘッダーの設定・IP）
+- **採らなかったら何が起きるか**：同じ設定を2か所に書き写す。片方だけ直すと、もう片方の S3 が公開のままになる、API の応答を覚えてしまう（他社のデータが別の人に見える）などの差に気づきにくい
+- **気をつけたこと**：従来型の資源の名前が変わるので、`moved`（前の名前と新しい名前の対応）を書いた。書かないと、動いている構成では消して作り直しになる
+- **外すと落ちるテスト**：部品の `infra/modules/web_front/tests/web_front.tftest.hcl`（14件）、つなぎの `infra/classic/tests/cloudfront.tftest.hcl`、`tests/infra/web-front-module.test.mjs`（`moved` がない・従来型に資源が残ると落ちる）
+- **残るリスク**：`/api/*` に別の管理された設定を付けても、偽のプロバイダのテストでは落ちない（SC3-86）
+- **車載ソフト開発に例えると**：車種ごとにソフトを写さず、共通の部品にして、違いはパラメータで渡す
+- **ISO/SAE 21434・TARA**：同じ管理策を1か所に置き、片方だけ弱くなることを防ぐ
+
+#### 3. 秘密の印は、1つの番号で3か所を一緒に作り直す（SC3-23。12/12 のレビューで決めた）
+
+- **判断**：印の値は CloudFront・SSM・動いている Lambda の3か所にある。`origin_verify_version` を1つ上げれば、3か所が一緒に新しくなる。JWT の鍵も、番号を上げると Lambda が読み直す
+- **実際のコード**：`infra/modules/web_front/main.tf`（`keepers`）、`infra/serverless/web.tf`・`ssm.tf`・`lambda.tf`
+
+  ```hcl
+  keepers = { version = var.origin_secret_version }                      # CloudFront が付ける値
+  value_wo_version = var.origin_verify_version                           # SSM の値
+  ORIGIN_VERIFY_VERSION = aws_ssm_parameter.origin_verify.value_wo_version # Lambda に読み直させる
+  ```
+
+- **採らなかったら何が起きるか**：値が漏れて作り直したとき、どれか1つが古いまま残る。CloudFront だけ新しいと、正しい利用者まで全部 403 になる。JWT の鍵だけ新しくしても、動いている Lambda は古い鍵を持ち続け、漏れた鍵で作ったトークンが通り続ける
+- **外すと落ちるテスト**：`terraform test` の `origin_verify_version`・`jwt_secret_version`（サーバーレス）、`origin_secret_version`（部品）
+- **残るリスク**：作り直した直後は、CloudFront の全部の拠点に新しい値が届くまで 403 になる要求がある見込み（確かめていない）
+- **車載ソフト開発に例えると**：鍵の更新で、送る側と受ける側の ECU の鍵の版を同時に切り替える。片方だけ変えると、正しい通信も認証に失敗する
+- **ISO/SAE 21434・TARA**：鍵の管理（漏れたときに作り直せること）と、可用性（作り直しで自分を締め出さないこと）
