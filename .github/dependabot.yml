@@ -1,11 +1,11 @@
 # Dependabot に、依存の新しい版を見張らせ、更新の PR を作らせる。
 # 書き方：https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
-# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから有効になる（ないフォルダは Dependabot が知らせるだけ）。
+# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから書く（対象のファイルがないフォルダを書くと、その実行は失敗する。SC3-87）。
 version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
     directory: "/backend"
-    schedule: # 5つとも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
+    schedule: # どれも同じ予定。YAML の別名（& と *）は Dependabot が読めないので、使い回さずに写す（tests/ci/test_dependabot.py）
       interval: "weekly" # 週に1回だけ見る（PR が増えすぎないように）
       day: "monday"
       time: "09:00"
@@ -15,7 +15,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     commit-message:
-      prefix: "SC3-TBD" # コミットと PR の題の先頭に課題キーを付ける（CLAUDE.md の決まり。依存の更新の課題を作ったら直す）
+      prefix: "SC3-89" # コミットと PR の題の先頭に課題キーを付ける（CLAUDE.md の決まり。SC3-89 は依存の更新の課題）
 
   - package-ecosystem: "npm" # frontend の package.json と package-lock.json
     directory: "/frontend"
@@ -29,17 +29,45 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     commit-message:
-      prefix: "SC3-TBD"
+      prefix: "SC3-89"
 
-  - package-ecosystem: "docker" # Dockerfile と docker compose のイメージ
+  # Dockerfile の FROM のイメージ。Dockerfile のあるフォルダを全部書く（tests/ci/test_dependabot.py で確かめる）。
+  # COPY --from の uv は見張らない（Dependabot は FROM の行だけを読む：
+  # https://github.com/dependabot/dependabot-core/blob/main/docker/lib/dependabot/docker/file_parser.rb ）。
+  # uv は手で上げ、ci.yml と同じ版にする（同じテストで確かめる）
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    ignore: # この更新の PR は作らない
+      - dependency-name: "python" # 3.14 を Lambda・CI とそろえている。上げるときは全部を一緒に、手で上げる
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "node" # 26（LTS）を CI とそろえている
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx" # 安定版の 1.30 を使う（奇数の 1.31 は開発版）。次の安定版には手で上げる
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "SC3-89"
+
+  # docker-compose.yml の image: のイメージ（PostgreSQL・DynamoDB Local）。docker とは別の種類として書く
+  # 出典：https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories
+  - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    ignore:
+      - dependency-name: "postgres" # 18 を RDS とそろえている。major を上げると、前の版で作った手元のデータも読めない
+        update-types: ["version-update:semver-major"]
     commit-message:
-      prefix: "SC3-TBD"
+      prefix: "SC3-89"
 
   # Terraform のプロバイダ：従来型・サーバーレスと、画面と API の入口の部品（SC3-23）。3つの lock file は同じ版にそろえる（tests/infra の検査）ので、
   # 1つの依存の更新を、3つのフォルダで1つの PR にする（group-by: dependency-name。フォルダごとに別の PR だと、どれも検査で赤になる）。
@@ -60,7 +88,7 @@ updates:
         patterns: ["*"] # すべてのプロバイダ
         group-by: dependency-name # 同じ依存の更新を、全部のフォルダで1つの PR にする
     commit-message:
-      prefix: "SC3-TBD"
+      prefix: "SC3-89"
 
   - package-ecosystem: "github-actions" # .github/workflows の uses: で使うアクション
     directory: "/"
@@ -70,4 +98,4 @@ updates:
       time: "09:00"
       timezone: "Asia/Tokyo"
     commit-message:
-      prefix: "SC3-TBD"
+      prefix: "SC3-89"

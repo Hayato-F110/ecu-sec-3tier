@@ -25,6 +25,11 @@ mock_provider "aws" {
 }
 mock_provider "random" {}
 
+# 管理された設定の番号（658327ea… など）は、main.tf の値を使い回さずにここに直接書く（同じ所を見ると、写し間違いを見つけられない）。
+# 出典（SC3-86。2026-12-13 に確かめた）：
+#   https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html
+#   https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html
+
 # 2つの関数に違う ARN を与える（同じだと、行き先と関数の取り違えを M3 で見つけられない）
 override_resource {
   target = aws_cloudfront_function.api_viewer
@@ -144,7 +149,7 @@ run "distribution" {
     condition = (
       one(aws_cloudfront_distribution.main.default_cache_behavior).target_origin_id == "web" &&
       one(aws_cloudfront_distribution.main.default_cache_behavior).viewer_protocol_policy == "redirect-to-https" &&
-      one(aws_cloudfront_distribution.main.default_cache_behavior).cache_policy_id == data.aws_cloudfront_cache_policy.optimized.id &&
+      one(aws_cloudfront_distribution.main.default_cache_behavior).cache_policy_id == "658327ea-f89d-4fab-a63d-7e88639e58f6" &&
       toset(one(aws_cloudfront_distribution.main.default_cache_behavior).allowed_methods) == toset(["GET", "HEAD"])
     )
     error_message = "既定（画面）は S3 行き、HTTPS へ転送、CachingOptimized、読むだけ"
@@ -156,14 +161,14 @@ run "distribution" {
       aws_cloudfront_distribution.main.ordered_cache_behavior[0].target_origin_id == "api" &&
       aws_cloudfront_distribution.main.ordered_cache_behavior[0].viewer_protocol_policy == "redirect-to-https" &&
       aws_cloudfront_distribution.main.ordered_cache_behavior[0].cache_policy_id == "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" &&
-      aws_cloudfront_distribution.main.ordered_cache_behavior[0].origin_request_policy_id == data.aws_cloudfront_origin_request_policy.api.id &&
+      aws_cloudfront_distribution.main.ordered_cache_behavior[0].origin_request_policy_id == "216adef6-5c7f-47e4-b989-5492eafa07d3" &&
       toset(aws_cloudfront_distribution.main.ordered_cache_behavior[0].allowed_methods) == toset(["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"])
     )
-    error_message = "/api/* は API 行き、HTTPS へ転送、保存しない（CachingDisabled）、入力の設定でヘッダーを渡す、メソッド7つ"
+    error_message = "/api/* は API 行き、HTTPS へ転送、保存しない（CachingDisabled）、Host も含めて全部のヘッダーを渡す（AllViewer）、メソッド7つ"
   }
   assert {
-    condition     = data.aws_cloudfront_cache_policy.optimized.name == "Managed-CachingOptimized" && data.aws_cloudfront_origin_request_policy.api.name == "Managed-AllViewer"
-    error_message = "管理された設定を名前で引く（従来型は Host も渡す AllViewer）"
+    condition     = output.api_origin.request_policy == "Managed-AllViewer"
+    error_message = "出力 api_origin の設定の名前は、/api/* に実際に付けた番号から引く（呼ぶ側のテスト web_front_wiring が取り違えを見つけられる。SC3-86）"
   }
   assert {
     condition = (
@@ -315,8 +320,8 @@ run "serverless_inputs" {
   }
   assert {
     condition = (
-      data.aws_cloudfront_origin_request_policy.api.name == "Managed-AllViewerExceptHostHeader" &&
-      aws_cloudfront_distribution.main.ordered_cache_behavior[0].origin_request_policy_id == data.aws_cloudfront_origin_request_policy.api.id
+      output.api_origin.request_policy == "Managed-AllViewerExceptHostHeader" &&
+      aws_cloudfront_distribution.main.ordered_cache_behavior[0].origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac"
     )
     error_message = "API Gateway には Host を渡さない（渡すと API Gateway が断る）"
   }

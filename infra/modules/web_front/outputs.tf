@@ -29,12 +29,11 @@ output "api_origin" {
     for o in aws_cloudfront_distribution.main.origin : {
       domain_name = o.domain_name
       protocol    = one(o.custom_origin_config).origin_protocol_policy
-      # /api/* に実際に付けた設定が、名前で引いた設定と同じときだけ名前を出す。ただし terraform test の偽のプロバイダでは
-      # 番号がどちらも空になり、取り違えてもテストでは見つけられない（SC3-86 で公式の番号で指す形に変える）
-      request_policy = (
-        one([for b in aws_cloudfront_distribution.main.ordered_cache_behavior : b.origin_request_policy_id if b.path_pattern == "/api/*"]) == data.aws_cloudfront_origin_request_policy.api.id
-        ? data.aws_cloudfront_origin_request_policy.api.name
-        : "（名前で引いた設定と違う）"
+      # /api/* に実際に付けた番号から、設定の名前を引く（入力の名前をそのまま返すと、取り違えに気づけない。SC3-86）
+      request_policy = lookup(
+        { for name, id in local.request_policy_ids : id => name },
+        coalesce(one([for b in aws_cloudfront_distribution.main.ordered_cache_behavior : b.origin_request_policy_id if b.path_pattern == "/api/*"]), "付け忘れ"),
+        "（決めた設定ではない）"
       )
     } if o.origin_id == "api"
   ]))
