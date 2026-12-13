@@ -110,7 +110,7 @@
 - compose の設定の検査（3層は起動しない）：`node --test tests/compose/`
 - CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci ../tests/docs`・`uv run ruff format --check . ../tools ../tests/ci ../tests/docs`
 - 品質保証の論証（`docs/assurance/`）のリンク・テストの名前・コミット：`cd backend && uv run pytest ../tests/docs`
-- CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら、リポジトリの直下で `uv run --project backend python tools/ci/counts.py` を流し、`--min-tests`・`--require` の件数を2つのファイルに書く（SC3-70。hooks・compose・infra・terraform の件数は手で直す）
+- CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら、リポジトリの直下で `uv run --project backend python tools/ci/counts.py` を流し（先に `frontend/` で `npm ci`）、`--min-tests`・`--require` の件数を2つのファイルに書く（SC3-70。hooks・compose・infra・terraform の件数は手で直す）
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、API 用の DB ユーザーの作成と権限の付け直し `uv run python -m app.db_roles`（Alembic のあと。持ち主の接続で流す。表を足したら `app/db_roles.py` の `GRANTS` にも書く。SC3-27）、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`

@@ -157,6 +157,27 @@ def test_allow_lower_is_only_for_the_named_count(files: list[Path]) -> None:
     assert texts(files) == before
 
 
+def test_allow_lower_of_a_required_test_is_for_one_job(files: list[Path]) -> None:
+    """同じ名前の --require が2つの仕事にある。片方を下げてよくても、もう片方の減りは止める"""
+    less = now(
+        api=Counter({"test_a": 2, "test_b": 3}), api_dynamodb=Counter({"test_a": 1, "test_b": 3})
+    )
+    with pytest.raises(counts.Stop, match="api.xml:test_a：3 → 2") as why:
+        counts.update(files, less, allow_lower={"api-dynamodb.xml:test_a"})
+    assert "api-dynamodb" not in str(why.value)
+    counts.update(files, less, allow_lower={"api-dynamodb.xml:test_a", "api.xml:test_a"})
+    assert "--require test_a=1" in texts(files)[0]
+
+
+def test_comment_may_name_the_options(files: list[Path]) -> None:
+    """コメントだけの行に書き方を書いても止まらない。ほかの所にあれば、その行を出して止まる"""
+    files[0].write_bytes(("# --min-tests は道具で書く\n" + YML).encode())
+    assert counts.update(files, NOW)[0] == []
+    files[0].write_bytes((YML + "      - run: echo --require x\n").encode())
+    with pytest.raises(counts.Stop, match="echo --require x"):
+        counts.update(files, NOW)
+
+
 def test_other_differences_are_not_hidden(files: list[Path]) -> None:
     """ci.yml の検査を弱める変更は、道具を流しても見本との差として残る"""
     files[0].write_bytes(YML.replace("          --secret-env X\n", "").encode())
@@ -282,18 +303,23 @@ def test_real_files_stay_in_the_expected_form(tmp_path: Path) -> None:
     for source, copy in zip([CI, EXPECTED], copies, strict=True):
         copy.write_bytes(source.read_bytes())
     yml = texts(copies)[0]
-    required = dict(re.findall(r"--require (\w+)=(\d+)", yml))
     more = {}
+    written = 0  # 変わるはずの件数の数（1つのファイルの分）
     for name in counts.SOURCES:
-        found = re.search(rf"--min-tests {re.escape(name)}=(\d+)", yml)
+        [command] = [c for c in counts.COMMAND.findall(yml) if f"--min-tests {name}=" in c]
+        found = re.search(rf"--min-tests {re.escape(name)}=(\d+)", command)
         assert found, name
         made = Counter()
-        if name.startswith("api"):
-            made.update({k: int(v) + 1 for k, v in required.items()})
+        if name.startswith("api"):  # --require の数は、仕事ごとに違ってよい
+            required = re.findall(r"--require (\w+)=(\d+)", command)
+            assert required, name
+            made.update({k: int(v) + 1 for k, v in required})
+            written += len(required)
         made["test_rest"] = int(found[1]) + 1 - made.total()
+        written += 1
         more[name] = made
     changes, left = counts.update(copies, more)
-    assert len(changes) == 2 * (len(counts.SOURCES) + 2 * len(required))
+    assert len(changes) == 2 * written
     assert left == {
         "hooks.xml", "compose.xml", "infra.xml",
         "terraform.xml", "terraform-web-front.xml", "terraform-serverless.xml",

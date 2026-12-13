@@ -166,16 +166,23 @@ def rewrite(
                 raise Stop(f"{file}：{m[3]} が 0 件になる。数え方か、テストの名前を確かめる")
             if m[2] == "min-tests":
                 places[m[3]] += 1
+            # 同じ名前の --require が2つの仕事にあるので、どの仕事のものかを付ける
+            label = m[3]
+            if m[2] == "require":
+                here = [n for n in counts if f"--min-tests {n}=" in command[0]]
+                label = f"{max(here, key=lambda n: counts[n][m[3]])}:{m[3]}"
             if count != int(m[4]):
-                changes.append(Change(file, m[3], int(m[4]), count))
+                changes.append(Change(file, label, int(m[4]), count))
             done.append(command[0][end : m.start()] + m[1] + str(count))
             end = m.end()
         return "".join(done) + command[0][end:]
 
     new = COMMAND.sub(replace, text)
-    read = sum(len(NUMBER.findall(command[0])) for command in COMMAND.finditer(text))
-    if read != len(FLAG.findall(text)):
-        raise Stop(f"{file}：--min-tests・--require に、読めない書き方がある（改行・空白）")
+    # 読めた所を消しても --min-tests・--require が残る行は、古い件数のまま残ってしまう
+    unread = COMMAND.sub(lambda command: NUMBER.sub("", command[0]), text).splitlines()
+    for row in unread:
+        if FLAG.search(row) and not row.lstrip().startswith("#"):
+            raise Stop(f"{file}：件数の書き方を読めない行がある（改行・空白）：{row.strip()[:200]}")
     for name in counts:
         if places[name] != 1:
             raise Stop(f"{file}：{name} の件数を書く所が {places[name]} か所ある（1か所のはず）")
@@ -219,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="名前",
-        help="わざと減らした件数の名前（web.xml など）。ほかの減りは止まる",
+        help="わざと減らした件数の名前（止まったときに出る名前。web.xml など）",
     )
     args = parser.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
