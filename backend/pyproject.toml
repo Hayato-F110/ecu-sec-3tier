@@ -25,7 +25,8 @@ package = false
 testpaths = ["tests"]
 # app/ を import できるようにする
 pythonpath = ["."]
-# 警告が1件でも出たら失敗にする。部品を上げたときに、使えなくなる予告（非推奨）に気づくため（SC3-28）
+# API のテスト（tests/）で警告が1件でも出たら失敗にする。部品を上げたときに、使えなくなる予告（非推奨）に
+# 気づくため（SC3-28）。リポジトリの直下の tests/ci・tests/docs は、この設定を読まない
 filterwarnings = ["error"]
 
 [tool.ruff]
