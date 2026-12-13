@@ -90,6 +90,15 @@ describe("PC に公開するポート（SC3-41）", () => {
     assert.match(vite, /proxy: \{ "\/api\/": "http:\/\/127\.0\.0\.1:8080" \}/);
   });
 
+  it("API だけを PC で動かす案内は、中継のヘッダー（X-Forwarded-For）を信じない指定を付ける", () => {
+    for (const path of ["docker-compose.yml", "backend/app/main.py"]) {
+      const text = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("uv run uvicorn"));
+      assert.ok(lines.length > 0, `${path} に案内がない`);
+      for (const line of lines) assert.match(line, / --no-proxy-headers( |$)/, path);
+    }
+  });
+
   // 見張りそのものの確かめ：1つずつ緩めると、必ず見つかる
   const port = (published, target, host_ip = "127.0.0.1") => ({ published, target, host_ip });
   const good = () => ({
