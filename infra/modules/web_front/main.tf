@@ -98,17 +98,22 @@ resource "aws_cloudfront_response_headers_policy" "security" {
   }
 }
 
-# ---- 管理された設定（AWS が中身を決める。名前で引く） ----
+# ---- 管理された設定（AWS が中身を決める。公式の番号で指す） ----
 
-data "aws_cloudfront_cache_policy" "optimized" {
-  name = "Managed-CachingOptimized" # 画面のファイル：拠点で保存する
-}
-
-# API に渡すヘッダーの設定。従来型は Managed-AllViewer（Host も渡す）、サーバーレスは
-# Managed-AllViewerExceptHostHeader（Host を渡すと API Gateway が断る）
-# 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html
-data "aws_cloudfront_origin_request_policy" "api" {
-  name = var.api_request_policy
+# 名前で引く（data）と、terraform test の偽のプロバイダでは番号が空になり、取り違えをテストで見つけられない（SC3-86）
+# 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html
+#       https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html
+locals {
+  # 保存の設定
+  cache_policy_ids = {
+    "Managed-CachingOptimized" = "658327ea-f89d-4fab-a63d-7e88639e58f6" # 画面のファイル：拠点で保存する
+    "Managed-CachingDisabled"  = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # API：保存しない（D6）
+  }
+  # API に渡すヘッダーの設定
+  request_policy_ids = {
+    "Managed-AllViewer"                 = "216adef6-5c7f-47e4-b989-5492eafa07d3" # 従来型：Host も渡す
+    "Managed-AllViewerExceptHostHeader" = "b689b0a8-53d0-40ab-baf2-68738e2966ac" # サーバーレス：Host を渡すと API Gateway が断る
+  }
 }
 
 # ---- API への秘密のヘッダー（D3。SC3-23 の Q1＝A） ----
@@ -160,7 +165,7 @@ resource "aws_cloudfront_distribution" "main" {
     viewer_protocol_policy     = "redirect-to-https"
     allowed_methods            = ["GET", "HEAD"]
     cached_methods             = ["GET", "HEAD"]
-    cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
+    cache_policy_id            = local.cache_policy_ids["Managed-CachingOptimized"]
     response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
     compress                   = true
 
@@ -177,8 +182,8 @@ resource "aws_cloudfront_distribution" "main" {
     viewer_protocol_policy     = "redirect-to-https"
     allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
     cached_methods             = ["GET", "HEAD"]
-    cache_policy_id            = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # Managed-CachingDisabled
-    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.api.id
+    cache_policy_id            = local.cache_policy_ids["Managed-CachingDisabled"]
+    origin_request_policy_id   = local.request_policy_ids[var.api_request_policy]
     response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
 
     function_association {
