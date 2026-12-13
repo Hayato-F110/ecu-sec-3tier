@@ -143,8 +143,18 @@ def test_lower_in_only_one_file_stops_without_writing(files: list[Path]) -> None
 
 
 def test_allow_lower_writes_the_lower_count(files: list[Path]) -> None:
-    counts.update(files, now(web=Counter({"画面": 6})), allow_lower=True)
+    counts.update(files, now(web=Counter({"画面": 6})), allow_lower={"web.xml"})
     assert all("web.xml=6" in t for t in texts(files))
+
+
+def test_allow_lower_is_only_for_the_named_count(files: list[Path]) -> None:
+    """画面のテストをわざと減らすときに、ほかの決めたテストの減りまで通さない"""
+    before = texts(files)
+    less = now(web=Counter({"画面": 6}), api=Counter({"test_a": 2, "test_b": 3}))
+    with pytest.raises(counts.Stop, match="test_a：3 → 2") as why:
+        counts.update(files, less, allow_lower={"web.xml"})
+    assert "web.xml" not in str(why.value)
+    assert texts(files) == before
 
 
 def test_other_differences_are_not_hidden(files: list[Path]) -> None:
@@ -162,8 +172,18 @@ def test_other_differences_are_not_hidden(files: list[Path]) -> None:
         lambda t: t.replace("--min-tests web.xml=7", "--min-tests web.xml=7 --min-tests web.xml=7"),
         lambda t: t.replace("hooks.xml=9", "hooks.xml=9 --min-tests web.xml=7"),
         lambda t: t.replace("--require test_a=2", "--require test_a=2 --require test_a=2"),
+        # 読めない書き方の --require は、古い件数のまま残さずに止まる
+        lambda t: t.replace("--require test_a=2", "--require  test_a=2"),
+        lambda t: t.replace("--require test_a=2", "--require\n          test_a=2"),
     ],
-    ids=["ない", "同じコマンドに2つ", "別のコマンドにもある", "require が2つ"],
+    ids=[
+        "ない",
+        "同じコマンドに2つ",
+        "別のコマンドにもある",
+        "require が2つ",
+        "空白が2つ",
+        "途中で改行",
+    ],
 )
 @pytest.mark.parametrize("which", [0, 1], ids=["ci.yml", "見本"])
 def test_missing_or_repeated_place_stops(
@@ -185,7 +205,7 @@ def test_zero_tests_stops(files: list[Path], zero: dict[str, Counter]) -> None:
     """数え方を誤って 0 件になったときは、--allow-lower を付けても書かない"""
     before = texts(files)
     with pytest.raises(counts.Stop, match="0 件"):
-        counts.update(files, now(**zero), allow_lower=True)
+        counts.update(files, now(**zero), allow_lower={"web.xml", "test_a"})
     assert texts(files) == before
 
 
@@ -317,6 +337,16 @@ def test_collection_error_stops(tmp_path: Path, code: str) -> None:
         counts.collect(listing_of(tmp_path, code))
 
 
+@pytest.mark.parametrize("out", ["", "{}", "[1]"], ids=["空", "一覧でない", "名前がない"])
+def test_unreadable_list_stops_with_the_reason(tmp_path: Path, out: str) -> None:
+    """Vitest は、集める途中の誤りがあっても終了コード 0 で、一覧を空にすることがある"""
+    code = f"import sys; print({out!r}); print('本当の原因', file=sys.stderr)"
+    words = (sys.executable, "-c", code)
+    source = counts.Source(str(tmp_path), words, words, counts.read_vitest)
+    with pytest.raises(counts.Stop, match="本当の原因"):
+        counts.collect(source)
+
+
 def test_main_tells_what_to_do_when_it_stops(
     files: list[Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -327,7 +357,7 @@ def test_main_tells_what_to_do_when_it_stops(
     shown = capsys.readouterr().out
     assert "web.xml：7 → 6" in shown
     assert "--allow-lower" in shown
-    assert counts.main(["--allow-lower"]) == 0
+    assert counts.main(["--allow-lower", "web.xml"]) == 0
     shown = capsys.readouterr().out
     assert "web.xml：7 → 6" in shown
     assert "hooks.xml" in shown

@@ -1,9 +1,11 @@
 """CI の決めた件数を、テストを流さずに数えて書く（SC3-70）。
 
 先に frontend/ で npm ci を流しておく（画面のテストを数えるため）。
-使い方（リポジトリの直下で）：uv run --project backend python tools/ci/counts.py [--allow-lower]
+使い方（リポジトリの直下で）：
+  uv run --project backend python tools/ci/counts.py [--allow-lower 名前]…
 書く所：ci.yml と ci.expected.json（見本）の、--min-tests・--require の後ろの数字だけ。
-止まって書かないとき：件数が減る（わざとなら --allow-lower）、0 件、数えられない、書き先がない。
+止まって書かないとき：件数が減る（わざとなら --allow-lower にその名前を書く）、0 件、
+数えられない、書き先がない。
 出典：https://docs.pytest.org/en/stable/example/pythoncollection.html （--collect-only）
       https://vitest.dev/guide/cli （vitest list）
 """
@@ -17,7 +19,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,7 +43,10 @@ def read_pytest(text: str) -> Counter[str]:
 
 def read_vitest(text: str) -> Counter[str]:
     """`vitest list --json` の一覧から数える"""
-    return Counter(test["name"] for test in json.loads(text))
+    listed = json.loads(text)
+    if not isinstance(listed, list):
+        raise TypeError("一覧ではない")
+    return Counter(test["name"] for test in listed)
 
 
 @dataclass(frozen=True)
@@ -100,7 +105,14 @@ def collect(source: Source) -> Counter[str]:
             f"数えられない：{' '.join(source.listing)}（終了コード {res.returncode}）\n"
             + (res.stdout + res.stderr)[-2000:]
         )
-    return source.read(res.stdout)
+    try:
+        return source.read(res.stdout)
+    except (ValueError, TypeError, KeyError) as why:
+        # Vitest は、集める途中の誤りでも終了コード 0 で、一覧を空にすることがある
+        raise Stop(
+            f"数えられない：{' '.join(source.listing)} の一覧を読めない\n"
+            + (res.stdout + res.stderr)[-2000:]
+        ) from why
 
 
 def collect_all() -> dict[str, Counter[str]]:
@@ -118,6 +130,7 @@ class Change:
 # report.py を呼ぶコマンド1つ分。ci.yml では次の行の「--」も続き、見本の json では1行
 COMMAND = re.compile(r"tools/ci/report\.py[^\n]*(?:\n[ ]+--[^\n]*)*")
 NUMBER = re.compile(r"(--(min-tests|require) ([\w.-]+)=)(\d+)")
+FLAG = re.compile(r"--(?:min-tests|require)\b")
 
 
 def numbers(command: str, counts: dict[str, Counter[str]]) -> Iterator[tuple[re.Match, int | None]]:
@@ -160,6 +173,9 @@ def rewrite(
         return "".join(done) + command[0][end:]
 
     new = COMMAND.sub(replace, text)
+    read = sum(len(NUMBER.findall(command[0])) for command in COMMAND.finditer(text))
+    if read != len(FLAG.findall(text)):
+        raise Stop(f"{file}：--min-tests・--require に、読めない書き方がある（改行・空白）")
     for name in counts:
         if places[name] != 1:
             raise Stop(f"{file}：{name} の件数を書く所が {places[name]} か所ある（1か所のはず）")
@@ -167,7 +183,7 @@ def rewrite(
 
 
 def update(
-    files: list[Path], counts: dict[str, Counter[str]], allow_lower: bool = False
+    files: list[Path], counts: dict[str, Counter[str]], allow_lower: Collection[str] = ()
 ) -> tuple[list[Change], set[str]]:
     """全部のファイルを確かめてから書く。変えた件数と、この道具で数えない名前を返す"""
     changes: list[Change] = []
@@ -180,12 +196,12 @@ def update(
         left |= others
         if new != text:
             ready.append((path, new))
-    lower = [c for c in changes if c.after < c.before]
-    if lower and not allow_lower:
+    lower = [c for c in changes if c.after < c.before and c.label not in allow_lower]
+    if lower:
         raise Stop(
             "件数が減るので、書かなかった。テストを誤って消していないか確かめる。\n"
             + "\n".join(map(line, lower))
-            + "\nわざと減らしたなら --allow-lower を付ける"
+            + "\nわざと減らしたなら、その名前を --allow-lower に書く"
         )
     for path, new in ready:
         path.write_bytes(new.encode())
@@ -198,7 +214,13 @@ def line(c: Change) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CI の決めた件数を、テストを数えて書く")
-    parser.add_argument("--allow-lower", action="store_true", help="わざとテストを減らしたとき")
+    parser.add_argument(
+        "--allow-lower",
+        action="append",
+        default=[],
+        metavar="名前",
+        help="わざと減らした件数の名前（web.xml など）。ほかの減りは止まる",
+    )
     args = parser.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # cp932 で表せない文字で落ちない
