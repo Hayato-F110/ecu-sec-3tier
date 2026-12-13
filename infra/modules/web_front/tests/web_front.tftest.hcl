@@ -168,7 +168,7 @@ run "distribution" {
   }
   assert {
     condition     = output.api_origin.request_policy == "Managed-AllViewer"
-    error_message = "出力 api_origin の設定の名前は、/api/* に実際に付けた番号から引く（呼ぶ側のテスト W1・W2 が取り違えを見つけられる。SC3-86）"
+    error_message = "出力 api_origin の設定の名前は、/api/* に実際に付けた番号から引く（呼ぶ側のテスト web_front_wiring が取り違えを見つけられる。SC3-86）"
   }
   assert {
     condition = (

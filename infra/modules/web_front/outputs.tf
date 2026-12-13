@@ -32,7 +32,7 @@ output "api_origin" {
       # /api/* に実際に付けた番号から、設定の名前を引く（入力の名前をそのまま返すと、取り違えに気づけない。SC3-86）
       request_policy = lookup(
         { for name, id in local.request_policy_ids : id => name },
-        one([for b in aws_cloudfront_distribution.main.ordered_cache_behavior : b.origin_request_policy_id if b.path_pattern == "/api/*"]),
+        coalesce(one([for b in aws_cloudfront_distribution.main.ordered_cache_behavior : b.origin_request_policy_id if b.path_pattern == "/api/*"]), "付け忘れ"),
         "（決めた設定ではない）"
       )
     } if o.origin_id == "api"
