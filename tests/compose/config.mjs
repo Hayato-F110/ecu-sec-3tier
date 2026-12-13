@@ -64,6 +64,21 @@ export const forwardedProblems = (config) => {
 export const imageProblems = (dockerfile) =>
   /forwarded[-_]allow[-_]ips/i.test(dockerfile) ? ["イメージで決めている"] : [];
 
+// PC に公開するポートの決まり（SC3-41）に反するところ（空なら問題なし）。
+// 画面と API の入口は nginx（web の 8080番）だけ。API は公開しない。公開するものは、どれも 127.0.0.1 だけ
+const PUBLISHED = { db: "127.0.0.1:5432", dynamodb: "127.0.0.1:8001", web: "127.0.0.1:8080" };
+export const portProblems = (config) => {
+  const found = [];
+  for (const [name, service] of Object.entries(config.services)) {
+    const ports = (service.ports ?? []).map((p) => `${p.host_ip ?? "すべて"}:${p.published ?? "空いた番号"}`);
+    if (ports.join() !== (PUBLISHED[name] ?? ""))
+      found.push(`${name} の公開が決まりと違う（${ports.join() || "なし"}）`);
+    // PC のネットワークをそのまま使うと、ports に書かなくても PC に届く
+    if (service.network_mode) found.push(`${name} がネットワークの使い方を変えている`);
+  }
+  return found;
+};
+
 // DB のユーザーの分け方（SC3-27）に反するところ（空なら問題なし）。
 // API のコンテナは API 用のユーザーだけを持ち、持ち主のパスワードは表の準備（migrate）だけが持つ。
 // migrate は1回だけ動き（restart: "no"）、DB の準備ができてから動き、API はその成功を待つ（R7）

@@ -1,6 +1,8 @@
 # ローカルの3層（画面・API・DB）を1コマンドで起動する（完了条件1）。
 # DB（保存の層）、API（処理の層、Day 3）、画面（表示の層、frontend ＋ nginx、Day 4）。
-# 画面：http://127.0.0.1:8080　API の説明と試しの画面：http://127.0.0.1:8000/docs
+# 入口は画面の http://127.0.0.1:8080 だけ。API（8000番）は PC に公開しない（SC3-41）。
+# API の説明の画面（/docs）を見たいときは、backend/ で API だけを PC で動かす：
+#   uv run uvicorn app.main:create_app --factory （http://127.0.0.1:8000/docs。見終わったら止める）
 # 使い方：env.example を .env に写して値を変え、docker compose up -d
 name: ecu-sec
 
@@ -70,14 +72,14 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?.env に JWT_SECRET_KEY を書く}
       # 中継のヘッダー（X-Forwarded-For）を信じる相手は、nginx（web の固定のアドレス）だけ（SC3-26）。
       # uvicorn はこのアドレスから来た要求でだけ、ヘッダーを右から読んで本当の接続元を監査ログに残す。
-      # ほかから来た要求（8000番を直接呼ぶなど）のヘッダーは使わない。"*"（すべて信じる）にしない。
+      # ほかから来た要求（ほかのコンテナから直接呼ぶなど）のヘッダーは使わない。"*"（すべて信じる）にしない。
       # 下の web の ipv4_address と同じ値にする（tests/compose で確かめる）。出典：https://uvicorn.dev/settings/
       # 限界：Docker Desktop では、PC から来た接続はすべてネットワークの入口（172.30.0.1）に見えるので、
       # ローカルの監査ログの IP は 172.30.0.1 になる（2026-11-26 に確かめた）。AWS では ALB の後ろで信じる相手を決め直す（Day 13）
       FORWARDED_ALLOW_IPS: 172.30.0.10
-    ports:
-      # 手元の PC からだけ接続できるように 127.0.0.1 に限る
-      - "127.0.0.1:8000:8000"
+    # ports は書かない（SC3-41）：PC からの入口を nginx（web）の1つにし、決めた Host 名だけに応答する守り（SC3-29）を
+    # 必ず通す。同じネットワークの web からは、ports がなくても api:8000 でつながる。
+    # 出典：https://docs.docker.com/compose/how-tos/networking/
     depends_on:
       # 表の準備（migrate）が成功して終わってから起動する。失敗したら API は起動しない
       migrate:
@@ -96,7 +98,7 @@ services:
     # 起動の指定の出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html
     command: "-jar DynamoDBLocal.jar -inMemory -disableTelemetry"
     ports:
-      # 手元の PC からだけ。API の 8000 番とぶつからないよう、PC の側は 8001 番
+      # 手元の PC からだけ。API だけを PC で動かすとき（8000 番）とぶつからないよう、PC の側は 8001 番
       - "127.0.0.1:8001:8000"
 
   web:
