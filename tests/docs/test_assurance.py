@@ -187,7 +187,8 @@ def test_every_requirement_row_names_a_test(doc: Path) -> None:
     assert requirements_without_test(text) == []
 
 
-@pytest.mark.parametrize("doc", CLAIMS, ids=lambda d: d.name)
+# 枠の説明（README.md）のほかは、どれも「実施」にコミットとハッシュの組を書く
+@pytest.mark.parametrize("doc", [d for d in DOCS if d.name != "README.md"], ids=lambda d: d.name)
 def test_folder_hash_belongs_to_commit(doc: Path) -> None:
     """「実施」のコミットとフォルダのハッシュが、組になっている"""
     pairs = PINNED.findall(doc.read_text(encoding="utf-8"))
@@ -201,11 +202,16 @@ ALL_CLAIMS = ROOT / "docs" / "assurance" / "all-claims.md"
 WANTED = [f"C{n}" for n in range(1, 7)] + [f"G{n}" for n in range(1, 8)]
 
 
+# 消し忘れた書きかけの印
+UNFINISHED = re.compile(r"を書く[）)]|TODO|未記入|あとで書く")
+
+
 def claim_problems(text: str) -> list[str]:
     """ない主張・2回ある主張と、証拠がない（リンクもテストの名前もない）主張。
     証拠がなくてよいのは、証拠の欄が「なし」で、残るリスクの欄に理由があるときだけ。
     行き先のないリンクと、この文書の中へのリンク（# だけ）は証拠に数えない。
-    残るリスクがないときも「なし」と書く（書き忘れと見分けるため）"""
+    残るリスクがないときも「なし」と書く（書き忘れと見分けるため）。
+    リンク先の中身が本当に証拠かは見ない（レビューで人と別の AI が読む）"""
     rows = [
         [cell.strip() for cell in line.strip().strip("|").split("|")]
         for line in text.splitlines()
@@ -227,7 +233,7 @@ def claim_problems(text: str) -> list[str]:
         )
         if not linked and not (evidence == "なし" and risk != "なし"):
             problems.append(f"{name}：証拠も残るリスクもない")
-        if "を書く）" in evidence + risk:
+        if UNFINISHED.search(evidence + risk):
             problems.append(f"{name}：書きかけ")
     return problems
 
@@ -334,6 +340,10 @@ def test_detects_claim_without_evidence() -> None:
         ("| C1 | 主張 | なし |  |", "C1：残るリスクの欄が空"),
         ("| C1 | 主張 | `test_a` |  |", "C1：残るリスクの欄が空"),
         ("| C1 | 主張 | [a](b.md)（値を書く） | なし |", "C1：書きかけ"),
+        ("| C1 | 主張 | [a](b.md)（値を書く) | なし |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | TODO |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | 未記入 |", "C1：書きかけ"),
+        ("| C1 | 主張 | `test_a` | あとで書く |", "C1：書きかけ"),
         ("| C1 | 主張 | `test_a` |", "C1：欄が4つでない"),
     ):
         assert claim_problems("\n".join([row, *good[1:]])) == [problem]
