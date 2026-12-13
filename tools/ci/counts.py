@@ -1,0 +1,216 @@
+"""CI の決めた件数を、テストを流さずに数えて書く（SC3-70）。
+
+先に frontend/ で npm ci を流しておく（画面のテストを数えるため）。
+使い方（リポジトリの直下で）：uv run --project backend python tools/ci/counts.py [--allow-lower]
+書く所：ci.yml と ci.expected.json（見本）の、--min-tests・--require の後ろの数字だけ。
+止まって書かないとき：件数が減る（わざとなら --allow-lower）、0 件、数えられない、書き先がない。
+出典：https://docs.pytest.org/en/stable/example/pythoncollection.html （--collect-only）
+      https://vitest.dev/guide/cli （vitest list）
+"""
+
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FILES = [ROOT / ".github" / "workflows" / "ci.yml", ROOT / "tests" / "ci" / "ci.expected.json"]
+
+
+class Stop(Exception):
+    """どのファイルにも書かずに止まる理由"""
+
+
+def read_pytest(text: str) -> Counter[str]:
+    """`--collect-only -q` の一覧から、テストの名前（[ の前）ごとの数を数える"""
+    listed = text.split("\n\n")[0].splitlines()  # 最初の空の行より後ろは、警告とまとめ
+    made = Counter(line.split("[")[0].rsplit("::")[-1] for line in listed if ".py::" in line)
+    said = re.search(r"^(\d+)(?:/\d+)? tests? collected", text, re.MULTILINE)
+    if not said or int(said[1]) != made.total():
+        raise Stop(f"数えられない：一覧は {made.total()} 件で、pytest のまとめの行と合わない")
+    return made
+
+
+def read_vitest(text: str) -> Counter[str]:
+    """`vitest list --json` の一覧から数える"""
+    return Counter(test["name"] for test in json.loads(text))
+
+
+@dataclass(frozen=True)
+class Source:
+    """結果のファイル1つ分の数え方"""
+
+    folder: str  # 流す場所（リポジトリの直下から）
+    runs: tuple[
+        str, ...
+    ]  # CI で流すコマンド（結果の出し方を除く。ci.yml と同じかをテストで比べる）
+    listing: tuple[str, ...]  # 流さずに一覧を出すコマンド
+    read: Callable[[str], Counter[str]]
+
+
+def pytest_source(*args: str) -> Source:
+    runs = ("uv", "run", "pytest", *args)
+    return Source("backend", runs, (*runs, "--collect-only", "-q"), read_pytest)
+
+
+SOURCES = {
+    "ci.xml": pytest_source("../tests/ci"),
+    "docs.xml": pytest_source("../tests/docs"),
+    "api.xml": pytest_source(),
+    "api-dynamodb.xml": pytest_source("--db-backend", "dynamodb"),
+    # npx の --no：入っていないときに、ネットから取ってこない（npm ci で入れてから流す）
+    # --no-static-parse：付けないと、ファイルを読むだけになり、繰り返しのテストを1件と数える
+    "web.xml": Source(
+        "frontend",
+        ("npm", "test", "--"),
+        ("npx", "--no", "vitest", "list", "--no-static-parse", "--json"),
+        read_vitest,
+    ),
+}
+
+
+def collect(source: Source) -> Counter[str]:
+    """一覧を出すコマンドを流して数える。失敗したら止まる"""
+    command = shutil.which(source.listing[0])  # Windows の npx.cmd も見つける
+    if not command:
+        raise Stop(f"数えられない：{source.listing[0]} が見つからない")
+    folder = str(ROOT / source.folder)
+    folder = folder[:1].upper() + folder[1:]  # 小文字の c: だと Vitest が誤って落ちる
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}  # 手元の絞り込みを使わない
+    res = subprocess.run(  # noqa: S603  上の表に書いたコマンドだけ
+        [command, *source.listing[1:]],
+        cwd=folder,
+        env={**env, "PYTHONUTF8": "1"},
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if res.returncode:
+        raise Stop(
+            f"数えられない：{' '.join(source.listing)}（終了コード {res.returncode}）\n"
+            + (res.stdout + res.stderr)[-2000:]
+        )
+    return source.read(res.stdout)
+
+
+def collect_all() -> dict[str, Counter[str]]:
+    return {name: collect(source) for name, source in SOURCES.items()}
+
+
+@dataclass(frozen=True)
+class Change:
+    file: str
+    label: str
+    before: int
+    after: int
+
+
+# report.py を呼ぶコマンド1つ分。ci.yml では次の行の「--」も続き、見本の json では1行
+COMMAND = re.compile(r"tools/ci/report\.py[^\n]*(?:\n[ ]+--[^\n]*)*")
+NUMBER = re.compile(r"(--(min-tests|require) ([\w.-]+)=)(\d+)")
+
+
+def numbers(command: str, counts: dict[str, Counter[str]]) -> Iterator[tuple[re.Match, int | None]]:
+    """コマンドの中の件数の場所と、数えた数（この道具で数えないものは None）"""
+    found = list(NUMBER.finditer(command))
+    here = [m[3] for m in found if m[2] == "min-tests" and m[3] in counts]
+    for m in found:
+        if m[2] == "min-tests":
+            yield m, counts[m[3]].total() if m[3] in counts else None
+        else:
+            # report.py と同じく、その仕事の結果のファイル全部から数える
+            yield m, sum(counts[name][m[3]] for name in here) if here else None
+
+
+def rewrite(
+    file: str, text: str, counts: dict[str, Counter[str]]
+) -> tuple[str, list[Change], set[str]]:
+    """数字だけを替えた文字、変わる件数、この道具で数えない名前"""
+    changes: list[Change] = []
+    left: set[str] = set()
+    places: Counter[str] = Counter()
+
+    def replace(command: re.Match) -> str:
+        done, end, seen = [], 0, set()
+        for m, count in numbers(command[0], counts):
+            if m[3] in seen:
+                raise Stop(f"{file}：1つのコマンドに {m[3]} が2つある")
+            seen.add(m[3])
+            if count is None:
+                left.add(m[3])
+                continue
+            if count == 0:
+                raise Stop(f"{file}：{m[3]} が 0 件になる。数え方か、テストの名前を確かめる")
+            if m[2] == "min-tests":
+                places[m[3]] += 1
+            if count != int(m[4]):
+                changes.append(Change(file, m[3], int(m[4]), count))
+            done.append(command[0][end : m.start()] + m[1] + str(count))
+            end = m.end()
+        return "".join(done) + command[0][end:]
+
+    new = COMMAND.sub(replace, text)
+    for name in counts:
+        if places[name] != 1:
+            raise Stop(f"{file}：{name} の件数を書く所が {places[name]} か所ある（1か所のはず）")
+    return new, changes, left
+
+
+def update(
+    files: list[Path], counts: dict[str, Counter[str]], allow_lower: bool = False
+) -> tuple[list[Change], set[str]]:
+    """全部のファイルを確かめてから書く。変えた件数と、この道具で数えない名前を返す"""
+    changes: list[Change] = []
+    left: set[str] = set()
+    ready: list[tuple[Path, str]] = []
+    for path in files:
+        text = path.read_bytes().decode()  # 改行の形を変えない
+        new, changed, others = rewrite(path.name, text, counts)
+        changes += changed
+        left |= others
+        if new != text:
+            ready.append((path, new))
+    lower = [c for c in changes if c.after < c.before]
+    if lower and not allow_lower:
+        raise Stop(
+            "件数が減るので、書かなかった。テストを誤って消していないか確かめる。\n"
+            + "\n".join(map(line, lower))
+            + "\nわざと減らしたなら --allow-lower を付ける"
+        )
+    for path, new in ready:
+        path.write_bytes(new.encode())
+    return changes, left
+
+
+def line(c: Change) -> str:
+    return f"{c.file} {c.label}：{c.before} → {c.after}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CI の決めた件数を、テストを数えて書く")
+    parser.add_argument("--allow-lower", action="store_true", help="わざとテストを減らしたとき")
+    args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # cp932 で表せない文字で落ちない
+    try:
+        changes, left = update(FILES, collect_all(), args.allow_lower)
+    except Stop as why:
+        print(f"止めた：{why}")
+        return 1
+    print("\n".join(map(line, changes)) or "件数は今のままで合っている")
+    print(f"この道具では数えない（テストを足したら手で直す）：{'、'.join(sorted(left))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
