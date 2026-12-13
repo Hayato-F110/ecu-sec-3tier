@@ -1,6 +1,6 @@
 # Dependabot に、依存の新しい版を見張らせ、更新の PR を作らせる。
 # 書き方：https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
-# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから有効になる（ないフォルダは Dependabot が知らせるだけ）。
+# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから書く（対象のファイルがないフォルダを書くと、その実行は失敗する。SC3-87）。
 version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
@@ -31,7 +31,10 @@ updates:
     commit-message:
       prefix: "SC3-TBD"
 
-  # Dockerfile の FROM のイメージ。Dockerfile のあるフォルダを全部書く（ないフォルダを書くと実行が失敗する。tests/ci/test_dependabot.py）
+  # Dockerfile の FROM のイメージ。Dockerfile のあるフォルダを全部書く（tests/ci/test_dependabot.py で確かめる）。
+  # COPY --from の uv は見張らない（Dependabot は FROM の行だけを読む：
+  # https://github.com/dependabot/dependabot-core/blob/main/docker/lib/dependabot/docker/file_parser.rb ）。
+  # uv は手で上げ、ci.yml と同じ版にする（同じテストで確かめる）
   - package-ecosystem: "docker"
     directories:
       - "/backend"
@@ -41,6 +44,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    ignore: # この更新の PR は作らない
+      - dependency-name: "python" # 3.14 を Lambda・CI とそろえている。上げるときは全部を一緒に、手で上げる
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "SC3-TBD"
 
@@ -53,6 +59,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    ignore:
+      - dependency-name: "postgres" # 18 を RDS とそろえている。major を上げると、前の版で作った手元のデータも読めない
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "SC3-TBD"
 

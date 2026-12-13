@@ -5,6 +5,7 @@ PR #137 の確かめで「YAML aliases are not supported」と出た。PyYAML �
 読み込めるかだけでは見つからない。
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -53,7 +54,8 @@ def test_dependabot_は_lock_file_のある全部の_Terraform_のフォルダ�
 
 
 @pytest.mark.parametrize(
-    ("ecosystem", "name"), [("docker", "Dockerfile"), ("docker-compose", "docker-compose.yml")]
+    ("ecosystem", "name"),
+    [("docker", r"dockerfile|containerfile"), ("docker-compose", r"compose.*\.ya?ml$")],
 )
 def test_dependabot_は対象のファイルがある全部のフォルダだけを見張る(
     ecosystem: str, name: str
@@ -66,14 +68,52 @@ def test_dependabot_は対象のファイルがある全部のフォルダだけ
         if u["package-ecosystem"] == ecosystem
         for folder in u.get("directories", [u.get("directory")])
     ]
-    # Git に入っているファイルだけを見る（node_modules などの中のものを数えない）
-    files = subprocess.run(  # noqa: S603
-        ["git", "ls-files", "--", name, f"**/{name}"],  # noqa: S607
+    # Git に入っているファイルだけを見る（node_modules などの中のものを数えない）。
+    # Dockerfile.lambda・compose.yaml などの別名も数える（.dockerignore の類は除く）
+    files = subprocess.run(
+        ["git", "ls-files"],  # noqa: S607
         cwd=ROOT,
         capture_output=True,
         encoding="utf-8",
         check=True,
     ).stdout.splitlines()
-    folders = {"/" + Path(f).parent.as_posix().removeprefix(".") for f in files}
+    found = [Path(f) for f in files if re.search(name, Path(f).name, re.IGNORECASE)]
+    folders = {
+        "/" if f.parent == Path() else "/" + f.parent.as_posix()
+        for f in found
+        if f.suffix != ".dockerignore"
+    }
     assert folders
     assert sorted(watched) == sorted(folders)
+
+
+def test_dependabot_はほかの環境とそろえた版を先に上げない() -> None:
+    """PostgreSQL は RDS と、Python は Lambda・CI と同じ版にそろえている。イメージだけ上がると、
+    CI が試していない組み合わせで動く（PostgreSQL は、前の版のデータも読めなくなる）"""
+    updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
+    ignored = {
+        (u["package-ecosystem"], rule["dependency-name"]): set(rule["update-types"])
+        for u in updates
+        for rule in u.get("ignore", [])
+    }
+    major, minor = "version-update:semver-major", "version-update:semver-minor"
+    assert ignored == {
+        ("docker-compose", "postgres"): {major},
+        ("docker", "python"): {major, minor},
+    }
+
+
+def test_uv_の版は_Dockerfile_と_CI_で同じ() -> None:
+    """Dependabot は FROM の行だけを読み、COPY --from の uv は見張らない。
+    手で上げるときの食い違いを見る"""
+    docker = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    [in_docker] = re.findall(r"^COPY --from=ghcr\.io/astral-sh/uv:(\S+) ", docker, re.MULTILINE)
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    in_ci = [
+        step["with"]["version"]
+        for job in ci["jobs"].values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    assert in_ci
+    assert set(in_ci) == {in_docker}
