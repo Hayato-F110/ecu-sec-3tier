@@ -52,6 +52,8 @@ def broken_links(doc: Path, text: str) -> list[str]:
 
 def link_works(doc: Path, target: str) -> bool:
     """Git に入っている、リポジトリの中のファイル（# があれば、その見出しもある）"""
+    if not target:
+        return False
     name, _, anchor = target.partition("#")
     path = (doc.parent / name).resolve() if name else doc
     if not path.is_file():
@@ -201,7 +203,9 @@ WANTED = [f"C{n}" for n in range(1, 7)] + [f"G{n}" for n in range(1, 8)]
 
 def claim_problems(text: str) -> list[str]:
     """ない主張・2回ある主張と、証拠がない（リンクもテストの名前もない）主張。
-    証拠がなくてよいのは、証拠の欄が「なし」で、残るリスクの欄に理由があるときだけ"""
+    証拠がなくてよいのは、証拠の欄が「なし」で、残るリスクの欄に理由があるときだけ。
+    行き先のないリンクと、この文書の中へのリンク（# だけ）は証拠に数えない。
+    残るリスクがないときも「なし」と書く（書き忘れと見分けるため）"""
     rows = [
         [cell.strip() for cell in line.strip().strip("|").split("|")]
         for line in text.splitlines()
@@ -215,10 +219,13 @@ def claim_problems(text: str) -> list[str]:
             problems.append(f"{row[0]}：欄が4つでない")
             continue
         name, _, evidence, risk = row
-        linked = LINK.search(evidence) or any(
+        if not risk:
+            problems.append(f"{name}：残るリスクの欄が空")
+            continue
+        linked = any(target.partition("#")[0] for target in LINK.findall(evidence)) or any(
             TEST_NAME.fullmatch(c) for c in CODE.findall(evidence)
         )
-        if not linked and not (evidence == "なし" and risk not in ("", "なし")):
+        if not linked and not (evidence == "なし" and risk != "なし"):
             problems.append(f"{name}：証拠も残るリスクもない")
         if "を書く）" in evidence + risk:
             problems.append(f"{name}：書きかけ")
@@ -242,6 +249,7 @@ def test_detects_broken_link() -> None:
     ]
     text = '[a](no-such.md "題") [b](<no-such.md>)'
     assert broken_links(doc, text) == ['no-such.md "題"', "<no-such.md>"]
+    assert broken_links(doc, "[a]()") == [""]
 
 
 def test_detects_link_to_file_not_in_git(tmp_path: Path) -> None:
@@ -321,7 +329,10 @@ def test_detects_claim_without_evidence() -> None:
     for row, problem in (
         ("| C1 | 主張 | 確かめた | なし |", "C1：証拠も残るリスクもない"),
         ("| C1 | 主張 | なし | なし |", "C1：証拠も残るリスクもない"),
-        ("| C1 | 主張 | なし |  |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | [記録]() | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | [記録](#実施) | なし |", "C1：証拠も残るリスクもない"),
+        ("| C1 | 主張 | なし |  |", "C1：残るリスクの欄が空"),
+        ("| C1 | 主張 | `test_a` |  |", "C1：残るリスクの欄が空"),
         ("| C1 | 主張 | [a](b.md)（値を書く） | なし |", "C1：書きかけ"),
         ("| C1 | 主張 | `test_a` |", "C1：欄が4つでない"),
     ):

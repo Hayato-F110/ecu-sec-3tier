@@ -9,18 +9,18 @@
 | # | 主張 | 証拠 | 残るリスク |
 | --- | --- | --- | --- |
 | C1 | ローカルの Docker Compose で、画面・API・DB の3層が1コマンドで起動する | 2026-12-12 にコミット 29d32ba で `docker compose up -d --build` を1回流し、画面（nginx）・API・DB が起動した。画面は 200、画面の入口を通した死活確認も 200。続けて流した画面のコンテナのテスト（[nginx](../../tests/web/nginx.test.mjs) ほか、`tests/web/` の全部）は 27件中 25件が通過、失敗 0 | 確かめたのは Windows 11 の Docker Desktop だけ。DB は前からのデータがある状態で、空の状態からの起動ではない。画面のコンテナのテストの2件（ログインして呼ぶもの）は、パスワードを渡していないので飛ばした |
-| C2 | 入力 → 承認 → 一括確認 → 修正依頼・質問への回答が、画面から一通りできる | `test_api_workflow.py::test_save_submit_approve_shows_in_matrix`・`test_api_review.py::test_change_request_then_new_version_is_approved`・`test_api_comments.py::test_approver_can_answer_question`。画面から通した記録：[SC3-20 の確かめ](../test-plans/SC3-20.md)（AWS 従来型、2026-12-07） | 画面をブラウザで自動で操作するテストはない。画面の部品のテスト（Vitest）と、人の操作の記録で補う |
-| C3 | サプライヤ A の利用者が B のデータを読めないことを自動テストで確かめ、GitHub Actions で通る | [主張1](claim-1-company-isolation.md)。CI は PostgreSQL と DynamoDB の両方で同じテストを流す。最後の版でも、すべて通った（下の「実施」） | 主張1の「残るリスク」 |
-| C4 | 従来型（ALB・EC2・RDS）を Terraform で作り、動作確認後に削除できる | [SC3-20 の確かめ](../test-plans/SC3-20.md)（2026-12-07。M0〜M9）、[2026-12-05 の記録](../devlog/2026-12-05.md)（38個を作り、消し残しは13種類すべて0）。画面の入口を共通の部品にしたあと（SC3-23）も、2026-12-12 にコミット 7b92ee3 で50個を作り、API の応答を確かめて50個を削除した（消し残し0。値は[README の比較表](../../README.md)） | 12-12 に確かめたのは死活確認とログインの応答だけ。画面からの一通りの操作は、共通の部品にする前（12-07）の確かめ。AWS プロバイダを 6.75.0 に上げたあと（#147）は、AWS に作っていない |
-| C5 | 同じ機能をサーバーレスでも動かし、2つの違いをオーナーが自分の言葉で説明できる | [SC3-23 の AWS での確かめ](../test-plans/SC3-23.md)（2026-12-12。通しの確かめ18項目がすべて OK、直に呼ぶと 403、22個を作って消し残しなし）、[README の比較表](../../README.md)。同じ API のテストを DynamoDB でも流す（CI の `api-dynamodb`） | 「説明できる」は自動では確かめられない。2026-12-12 にオーナーが「満たした」と判断した（説明の文の案は Claude が書き、どちらを選ぶかはオーナーが決めた）。DynamoDB の読みの容量（毎秒8）は、1人の通しの確かめでも足りず5回待たされた（自動の再試行で結果は正常） |
-| C6 | 期間中の AWS 請求額が 0円である | [2026-12-12 の記録](../devlog/2026-12-12.md)。途中の値（2026-12-12 18時ごろ、オーナーが請求の画面で確かめた）：残りのクレジット 197.51 ドル、今月の使用 0.11 ドル、月末の予想 0.17 ドル。画面に「クレジットは無料プランの費用をカバーします」とある。11月分の請求書は 0.00 ドル（2026-12-01 に発行済み。オーナーが確かめた）。12月分は見積もりで 0.00 ドル（2026-12-12 18時ごろ、状態は保留中。オーナーが確かめた）。オーナーが「満たした」と判断した（2026-12-12） | 請求の反映は最大24時間遅れるので、12-12 に作った分は途中の値に入っていない可能性がある。12-13 の18時以降にもう一度見て、0 ドルでなければこの判断を見直す |
+| C2 | 入力 → 承認 → 一括確認 → 修正依頼・質問への回答が、画面から一通りできる | `test_api_workflow.py::test_save_submit_approve_shows_in_matrix`・`test_api_review.py::test_change_request_then_new_version_is_approved`・`test_api_comments.py::test_approver_can_answer_question`。画面から通した記録：[SC3-20 の確かめ](../test-plans/SC3-20.md#aws-での確かめの結果2026-12-07)（AWS 従来型、2026-12-07） | 画面をブラウザで自動で操作するテストはない。画面の部品のテスト（Vitest）と、人の操作の記録で補う |
+| C3 | サプライヤ A の利用者が B のデータを読めないことを自動テストで確かめ、GitHub Actions で通る | [主張1](claim-1-company-isolation.md)。CI は PostgreSQL と DynamoDB の両方で同じテストを流す。最後の版でも、すべて通った（下の「実施」） | 主張1の「残るリスク」。主張1の詳しい論証（守りを外すと落ちる確かめを含む）は、ローカルの PostgreSQL の構成で、URL に番号を持つ API が9つだったコミット 0ccd171 のもの。いまの11個と DynamoDB では、同じテストが通ることを CI で確かめたが、主張1の守りを外す確かめはやり直していない |
+| C4 | 従来型（ALB・EC2・RDS）を Terraform で作り、動作確認後に削除できる | [SC3-20 の確かめ](../test-plans/SC3-20.md#aws-での確かめの結果2026-12-07)（2026-12-07。M0〜M9）、[2026-12-05 の記録](../devlog/2026-12-05.md)（38個を作り、消し残しは13種類すべて0）。画面の入口を共通の部品にしたあと（SC3-23）も、2026-12-12 にコミット 7b92ee3 で50個を作り、API の応答を確かめて50個を削除した（消し残し0。値は[README の比較表](../../README.md#2つの-aws-構成の比較)） | 12-12 に確かめたのは死活確認とログインの応答だけ。画面からの一通りの操作は、共通の部品にする前（12-07）の確かめ。AWS プロバイダを 6.75.0 に上げたあと（#147）は、AWS に作っていない |
+| C5 | 同じ機能をサーバーレスでも動かし、2つの違いをオーナーが自分の言葉で説明できる | [SC3-23 の AWS での確かめ](../test-plans/SC3-23.md#aws-での確かめの結果2026-12-12コミット-9942a60)（2026-12-12。通しの確かめ18項目がすべて OK、直に呼ぶと 403、22個を作って消し残しなし）、[README の比較表](../../README.md#2つの-aws-構成の比較)。同じ API のテストを DynamoDB でも流す（CI の `api-dynamodb`） | 「説明できる」は自動では確かめられない。2026-12-12 にオーナーが「満たした」と判断した（説明の文の案は Claude が書き、どちらを選ぶかはオーナーが決めた）。DynamoDB の読みの容量（毎秒8）は、1人の通しの確かめでも足りず5回待たされた（自動の再試行で結果は正常） |
+| C6 | 期間中の AWS 請求額が 0円である | [2026-12-12 の記録](../devlog/2026-12-12.md#aws)。途中の値（2026-12-12 18時ごろ、オーナーが請求の画面で確かめた）：残りのクレジット 197.51 ドル、今月の使用 0.11 ドル、月末の予想 0.17 ドル。画面に「クレジットは無料プランの費用をカバーします」とある。11月分の請求書は 0.00 ドル（2026-12-01 に発行済み。オーナーが確かめた）。12月分は見積もりで 0.00 ドル（2026-12-12 18時ごろ、状態は保留中。オーナーが確かめた）。オーナーが「満たした」と判断した（2026-12-12） | 請求の反映は最大24時間遅れるので、12-12 に作った分は途中の値に入っていない可能性がある。12-13 の18時以降にもう一度見て、0 ドルでなければこの判断を見直す。クレジットの残りが、12-12 の始めの 157.51 ドルから 40 ドル増えた理由は確かめていない |
 
 ## 守りの決まり
 
 | # | 主張 | 証拠 | 残るリスク |
 | --- | --- | --- | --- |
-| G1 | すべての API で、ログインした人の会社でデータを絞り込む（コメントも同じ） | `test_permissions.py::test_list_is_exactly_own_company_ecus`・`test_permissions.py::test_query_parameters_do_not_widen_scope`・`test_api_comments.py::test_other_company_cannot_reach_comments` | 主張1の「残るリスク」 |
-| G2 | 他社のデータには 404 を返し、あることも分からない | `test_permissions.py::test_other_company_data_is_404_on_every_route_with_ids`・`test_permissions.py::test_other_company_looks_the_same_as_missing` | 応答の時間の差は測っていない（主張1） |
+| G1 | すべての API で、ログインした人の会社でデータを絞り込む（コメントも同じ） | `test_permissions.py::test_list_is_exactly_own_company_ecus`・`test_permissions.py::test_query_parameters_do_not_widen_scope`・`test_api_comments.py::test_other_company_cannot_reach_comments` | 主張1の「残るリスク」と、C3 の範囲の違い |
+| G2 | 他社のデータには 404 を返し、あることも分からない。例外：メーカー用の API は、ECU を探す前に、サプライヤを 403 で断る（他社の番号でも、ない番号でも同じ 403） | `test_permissions.py::test_other_company_data_is_404_on_every_route_with_ids`・`test_permissions.py::test_other_company_looks_the_same_as_missing`。例外がメーカー用の API だけ：`test_permissions.py::test_foreign_status_is_403_only_for_oem_routes` | 応答の時間の差は測っていない（主張1） |
 | G3 | 状態の変更を API の側で検証する | 申請者本人は承認できない：`test_api_workflow.py::test_submitter_cannot_review_own_submission`。申請中は編集できない：`test_api_ecus.py::test_save_on_pending_is_409_and_changes_nothing`。理由は必須：`test_api_workflow.py::test_missing_reject_reason_is_422`・`test_api_review.py::test_bad_change_request_reason_is_422` | 同時の操作は、PostgreSQL は行の鍵、DynamoDB は条件つきの書き込みで守り、確かめ方が違う |
 | G4 | 承認済みの版を上書きせず、新しい版が承認されるまで前の版を見せる | `test_api_ecus.py::test_save_on_approved_creates_new_version_and_keeps_approved`・`test_api_workflow.py::test_new_version_on_change_requested_becomes_approved_and_keeps_v1`・`test_api_review.py::test_review_targets_latest_approved_version_while_new_version_is_open` | なし |
 | G5 | すべての状態の変更とコメントを監査ログに残す | `test_api_workflow.py::test_workflow_audit_log`・`test_api_review.py::test_review_audit_log`・`test_api_comments.py::test_comment_audit_log_without_body`・`test_api_ecus.py::test_save_audit_log_records_who_what_and_target`。書き換えられない：`test_db_roles.py::test_app_user_cannot_change_audit_logs` | DynamoDB では、消すことは権限で止まるが、同じキーへの上書きは権限で止まらない（アプリの条件で止める） |
@@ -48,7 +48,7 @@ API の件数の差の 50件は、PostgreSQL だけの仕組みを確かめる�
 
 ### 結果のファイル（SHA-256）
 
-`gh run download` で2回取り出し、全部のファイルが同じことを確かめた。名前は「フォルダ名.ファイル名」。CI の記録は最長90日で消えるので、リリース `assurance-all-claims-2026-12-12` に残す。
+`gh run download` で2回取り出し、全部のファイルが同じことを確かめた。名前は「フォルダ名.ファイル名」。CI の記録は最長90日で消えるので、リリース `assurance-all-claims-2026-12-12` に残す予定（2026-12-13 の時点ではまだ作っていない。公開にはオーナーの承認が要る）。
 
 | ファイル | SHA-256 |
 | --- | --- |
