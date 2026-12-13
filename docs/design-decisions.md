@@ -487,13 +487,13 @@
 #### 4. 画面は非公開の S3 から CloudFront だけで配り、API の応答は2重に「覚えさせない」（新しく決めた判断。SC3-20・33）
 
 - **判断**：S3 は公開しない（公開を止める4つの設定、CloudFront の OAC からだけ読める）。CloudFront の `/api/*` はキャッシュしない設定（CachingDisabled）にし、API の側でも全部の応答に `Cache-Control: no-store` を付ける。エラーの応答の差し替え（404 を画面のファイルにする設定）は使わない
-- **実際のコード**：`infra/modules/web_front/main.tf:27-28`・`:54`・`:179`・`:189`（SC3-23 で `infra/classic/cloudfront.tf` から共通の部品へ移した）、`backend/app/cache_control.py`（SC3-33）
+- **実際のコード**：`infra/modules/web_front/main.tf:27-28`・`:54`・`:185`・`:195`（SC3-23 で `infra/classic/cloudfront.tf` から共通の部品へ移した）、`backend/app/cache_control.py`（SC3-33）
 
   ```hcl
   block_public_acls       = true
   block_public_policy     = true
   ...
-  cache_policy_id = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # Managed-CachingDisabled
+  cache_policy_id = local.cache_policy_ids["Managed-CachingDisabled"] # 公式の番号（SC3-86）
   ...
   # エラーの応答の差し替え（custom_error_response）は書かない：API の 404 が画面の 200 に化ける（D5）
   ```
@@ -673,7 +673,7 @@
 - **採らなかったら何が起きるか**：同じ設定を2か所に書き写す。片方だけ直すと、もう片方の S3 が公開のままになる、API の応答を覚えてしまう（他社のデータが別の人に見える）などの差に気づきにくい
 - **気をつけたこと**：従来型の資源の名前が変わるので、`moved`（前の名前と新しい名前の対応）を書いた。書かないと、動いている構成では消して作り直しになる
 - **外すと落ちるテスト**：部品の `infra/modules/web_front/tests/web_front.tftest.hcl`（14件）、つなぎの `infra/classic/tests/cloudfront.tftest.hcl`、`tests/infra/web-front-module.test.mjs`（`moved` がない・従来型に資源が残ると落ちる）
-- **残るリスク**：`/api/*` に別の管理された設定を付けても、偽のプロバイダのテストでは落ちない（SC3-86）
+- **残るリスク**：管理された設定は公式の番号で指す（SC3-86 で、取り違えるとテストが落ちるようにした）。番号がどのアカウントでも同じとは、公式の資料に書いていない
 - **車載ソフト開発に例えると**：車種ごとにソフトを写さず、共通の部品にして、違いはパラメータで渡す
 - **ISO/SAE 21434・TARA**：同じ管理策を1か所に置き、片方だけ弱くなることを防ぐ
 
