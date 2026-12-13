@@ -1,6 +1,7 @@
 """アプリの入口。
 
-起動：uv run uvicorn app.main:create_app --factory
+API だけを PC で動かす：uv run uvicorn app.main:create_app --factory --no-proxy-headers
+（docker-compose.yml の先頭に、付ける理由と注意がある。SC3-41）
 （読み込んだだけで .env を読まないよう、アプリは関数で作る）
 """
 
