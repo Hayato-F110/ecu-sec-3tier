@@ -8,6 +8,7 @@ API を変えて落ちたら、`UPDATE_FIXTURES=1` を付けて流して書き�
 
 import json
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,6 +71,11 @@ def stable_ids(value: object, seen: dict[tuple[str, int], int], kind: str = "") 
         return value
     out: dict[str, object] = {}
     for key, v in value.items():
+        if key == "revision":
+            # 中身の印（SC3-51）は番号からも計算するので、流すたびに変わる。形を確かめて置きかえる
+            assert isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v), v
+            out[key] = "0" * 64
+            continue
         if key != "id" and not key.endswith("_id"):
             out[key] = stable_ids(v, seen, PARENT_KINDS.get(key, ""))
             continue

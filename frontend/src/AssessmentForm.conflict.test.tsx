@@ -1,0 +1,260 @@
+// ほかの人が先に保存したときの、保存の 409 のあとの画面（SC3-51。docs/test-plans/SC3-51.md）
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { AssessmentForm, type KeptInput } from "./AssessmentForm";
+import type { AssessmentView } from "./api";
+import assessmentDraft from "./fixtures/assessment-draft.json";
+import { like } from "./like";
+
+const real = assessmentDraft as AssessmentView;
+const [FIRST, SECOND] = ["a", "b"].map((c) => c.repeat(64)) as [string, string];
+const DETAIL =
+  "ほかの人が先に保存しました。今の内容を確かめてから、もう一度保存してください";
+
+/** 下書きの版。1行目・2行目の根拠だけを変える */
+const view = (
+  revision: string,
+  evidence: [string, string],
+  status = "draft",
+): AssessmentView =>
+  like(real, {
+    assessment: like(real.assessment!, {
+      id: 7,
+      version: 2,
+      status: status as "draft",
+    }),
+    revision,
+    entries: [0, 1].map((i) =>
+      like(real.entries[i]!, {
+        title: ["セキュアブート", "鍵管理"][i]!,
+        status: "done",
+        evidence: evidence[i]!,
+        planned_date: null,
+      }),
+    ),
+  });
+
+const BEFORE = view(FIRST, ["元1", "元2"]);
+
+type Reply = { status: number; body: unknown };
+const conflict: Reply = { status: 409, body: { detail: DETAIL } };
+const ok = (body: unknown): Reply => ({ status: 200, body });
+
+const open = async (replies: Reply[], restore?: KeptInput) => {
+  const queue = [...replies];
+  const fetchMock = vi.fn<typeof fetch>(async () => {
+    const reply = queue.shift() ?? { status: 500, body: {} };
+    return new Response(JSON.stringify(reply.body), { status: reply.status });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const onDraftChange = vi.fn<(input: KeptInput | null) => void>();
+  render(
+    <AssessmentForm
+      token="5"
+      ecuId={12}
+      role="editor"
+      restore={restore}
+      onDraftChange={onDraftChange}
+    />,
+  );
+  await screen.findByLabelText("セキュアブート の根拠");
+  const sent = () =>
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PUT")
+      .map(
+        ([, init]) =>
+          JSON.parse(String(init!.body)) as {
+            revision: string;
+            entries: { evidence: string }[];
+          },
+      );
+  return { user: userEvent.setup(), sent, onDraftChange };
+};
+
+const box = (title: string) =>
+  screen.getByLabelText(`${title} の根拠`) as HTMLTextAreaElement;
+const button = () =>
+  screen.getByRole("button", { name: "下書きを保存" }) as HTMLButtonElement;
+const type = async (
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+  text: string,
+) => {
+  await user.clear(box(title));
+  await user.type(box(title), text);
+};
+
+describe("ほかの人が先に保存したとき（SC3-51）", () => {
+  it("保存のとき、読んだ時の印を送り、次の保存では応答の新しい印を送る", async () => {
+    const { user, sent } = await open([
+      ok(BEFORE),
+      ok(view(SECOND, ["私", "元2"])),
+      ok(view(SECOND, ["私", "元2"])),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    await screen.findByText("保存しました");
+    await user.click(button());
+    await screen.findByText("保存しました");
+    expect(sent().map((b) => b.revision)).toEqual([FIRST, SECOND]);
+  });
+
+  it("409 のあと、自分が変えた行は残り、ほかの行は今の値になる。同じ行の今の値を知らせ、そのまま保存できる", async () => {
+    const { user, sent } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(view(SECOND, ["先の人1", "先の人2"])),
+      ok(view(SECOND, ["私", "先の人2"])),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(DETAIL)).toBeTruthy();
+    expect(await screen.findByText(/あなたの入力は残しています/)).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+    expect(box("鍵管理").value).toBe("先の人2");
+    // 同じ行を2人が直した：先の人の値を見てから決められる
+    expect(screen.getByText("セキュアブート：対応済み／先の人1")).toBeTruthy();
+    expect(screen.queryByText(/^鍵管理：/)).toBeNull();
+
+    await user.click(button());
+    await screen.findByText("保存しました");
+    expect(sent()[1]!.revision).toBe(SECOND);
+    expect(sent()[1]!.entries.map((e) => e.evidence)).toEqual([
+      "私",
+      "先の人2",
+    ]);
+    expect(screen.queryByText(DETAIL)).toBeNull();
+    expect(screen.queryByText(/あなたの入力は残しています/)).toBeNull();
+    expect(screen.queryByText("セキュアブート：対応済み／先の人1")).toBeNull();
+  });
+
+  it("ほかの人が別の行だけを直したなら、同じ行の知らせは出さない", async () => {
+    const { user } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(view(SECOND, ["元1", "先の人2"])),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(/あなたの入力は残しています/)).toBeTruthy();
+    expect(screen.queryByText(/^セキュアブート：/)).toBeNull();
+    expect(box("セキュアブート").value).toBe("私");
+  });
+
+  it("409 のあとに残した入力は「保存していない入力」のまま。申請で消さず、新しい印と一緒に預ける", async () => {
+    const { user, onDraftChange } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(view(SECOND, ["元1", "先の人2"])),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    await screen.findByText(/あなたの入力は残しています/);
+    expect(onDraftChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        revision: SECOND,
+        rows: [expect.objectContaining({ evidence: "私" })],
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "承認申請" }));
+    expect(screen.getByText(/保存していない入力があります/)).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+  });
+
+  it("何も変えずに保存して 409 なら、今の値を出し、「あなたの入力は残しています」とは言わない", async () => {
+    const { user } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(view(SECOND, ["先の人1", "元2"])),
+    ]);
+    await user.click(button());
+    await vi.waitFor(() => expect(box("セキュアブート").value).toBe("先の人1"));
+    expect(screen.getByText(DETAIL)).toBeTruthy();
+    expect(screen.queryByText(/あなたの入力は残しています/)).toBeNull();
+  });
+
+  it("承認待ちに変わっていたら、今の値で読むだけにし、保存できなかった入力を文で出す", async () => {
+    const { user, sent, onDraftChange } = await open([
+      ok(BEFORE),
+      { status: 409, body: { detail: "承認待ちの版は編集できません" } },
+      ok(view(SECOND, ["先の人1", "元2"], "pending")),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(
+      await screen.findByText("承認待ちの版は編集できません"),
+    ).toBeTruthy();
+    expect(await screen.findByText(/保存できなかった入力/)).toBeTruthy();
+    expect(screen.getByText("セキュアブート：対応済み／私")).toBeTruthy();
+    expect(screen.queryByText(/^鍵管理：/)).toBeNull();
+    expect(box("セキュアブート").value).toBe("先の人1");
+    expect(box("セキュアブート").disabled).toBe(true);
+    expect(button().disabled).toBe(true);
+    expect(sent()).toHaveLength(1);
+    // 書けない版の入力は、ログインの期限切れに備えて預けない
+    expect(onDraftChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("409 のあとの読み直しに失敗したら、409 の理由を出し、入力は残す", async () => {
+    const { user } = await open([
+      ok(BEFORE),
+      conflict,
+      { status: 500, body: {} },
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(DETAIL)).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+    expect(button().disabled).toBe(false);
+  });
+
+  it("ログインの期限切れで預かった入力は、預かった時の印で保存する。409 なら今の値を知らせる", async () => {
+    const now = view(SECOND, ["先の人1", "元2"]);
+    const { user, sent, onDraftChange } = await open(
+      [ok(now), conflict, ok(now), ok(view(SECOND, ["私", "元2"]))],
+      {
+        base: BEFORE.assessment,
+        revision: FIRST,
+        rows: [
+          {
+            item_id: BEFORE.entries[0]!.item_id,
+            status: "done",
+            evidence: "私",
+            planned_date: "",
+          },
+        ],
+      },
+    );
+    expect(box("セキュアブート").value).toBe("私");
+    // もう一度期限が切れても、元の印のまま預ける
+    expect(onDraftChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ revision: FIRST }),
+    );
+    await user.click(button());
+    expect(
+      await screen.findByText("セキュアブート：対応済み／先の人1"),
+    ).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+    await user.click(button());
+    await screen.findByText("保存しました");
+    expect(sent().map((b) => b.revision)).toEqual([FIRST, SECOND]);
+  });
+
+  it("申請が 409 で読み直したあとは、新しい印で保存する", async () => {
+    const { user, sent } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(view(SECOND, ["先の人1", "元2"])),
+      ok(view(SECOND, ["私", "元2"])),
+    ]);
+    await user.click(screen.getByRole("button", { name: "承認申請" }));
+    await screen.findByText(DETAIL);
+    await vi.waitFor(() => expect(box("セキュアブート").value).toBe("先の人1"));
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    await screen.findByText("保存しました");
+    expect(sent().map((b) => b.revision)).toEqual([SECOND]);
+  });
+});

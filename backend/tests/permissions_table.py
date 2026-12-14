@@ -144,7 +144,19 @@ def read_body(_s: Session) -> dict:
 
 def draft_body(s: Session) -> dict:
     first_item = s.scalars(select(MeasureItem.id).order_by(MeasureItem.sort_order)).first()
-    return {"entries": [{"item_id": first_item, "status": "done", "evidence": "権限のテスト"}]}
+    entries = [{"item_id": first_item, "status": "done", "evidence": "権限のテスト"}]
+    return {"entries": entries, "revision": draft_revision(s)}
+
+
+def draft_revision(s: Session) -> str:
+    """ecu_own の ECU の、今の中身の印（SC3-51）"""
+    from app.api.ecus import revision_of
+    from app.repository import SqlRepository
+
+    repo, ecu_id = SqlRepository(s), ecu_own(s)["ecu_id"]
+    draft = repo.open_version(ecu_id)
+    assert draft is not None
+    return revision_of(ecu_id, draft, repo.entries(draft.id))
 
 
 def no_params(_s: Session) -> Params:

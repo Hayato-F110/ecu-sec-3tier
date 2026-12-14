@@ -43,6 +43,8 @@ export type DraftRow = Pick<
  * 触っていない行まで戻すと、ほかの人が先に保存した値を古い値で上書きするため） */
 export type KeptInput = {
   base: AssessmentView["assessment"];
+  /** 入力を始めた時の、中身の印。戻したあとの保存で送り、間の保存に気づく（SC3-51） */
+  revision: string;
   rows: DraftRow[];
 };
 
@@ -102,6 +104,21 @@ const entriesOf = (rows: Row[]): EntryIn[] =>
         ],
   );
 
+/** 1行を1つの文にする（保存の 409 のあとの知らせ。SC3-51） */
+const describeRow = (r: Row): string =>
+  `${r.title}：${[
+    r.status === "" ? "（未選択）" : STATUS_LABELS[r.status],
+    r.evidence,
+    needsPlannedDate(r.status) ? r.planned_date : "",
+  ]
+    .filter((text) => text !== "")
+    .join("／")}`;
+
+/** 保存の 409 のあとの知らせ。
+ * kept：自分の入力は欄に残した（rows は、ほかの人も変えた行の今の値）。
+ * lost：承認待ちになったので欄に残せない（rows は、保存できなかった自分の入力） */
+type Conflict = { kind: "kept" | "lost"; rows: string[] };
+
 /** 版の状態ごとの説明。保存してよいかは API が決める（画面は知らせるだけ） */
 const Notice = ({
   view,
@@ -152,6 +169,9 @@ export const AssessmentForm = ({
 }) => {
   const [view, setView] = useState<AssessmentView | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
+  // 保存のときに送る印。入力を始めた時のもの（戻した入力では、預かった時のもの。SC3-51）
+  const [revision, setRevision] = useState("");
+  const [conflict, setConflict] = useState<Conflict | null>(null);
   // 自分が変えた行の項目の番号（入力した行と、戻した行）。保存していない入力があるかもこれで決める
   const [changed, setChanged] = useState<ReadonlySet<number>>(new Set());
   const [restored, setRestored] = useState(false);
@@ -173,10 +193,11 @@ export const AssessmentForm = ({
         ? null
         : {
             base: view.assessment,
+            revision,
             rows: rows.filter((r) => changed.has(r.item_id)).map(toDraftRow),
           },
     );
-  }, [view, changed, rows]);
+  }, [view, changed, rows, revision]);
   // 部品が消えたら（ほかのページへ移った・人が替わった）、預かる入力もなくす
   useEffect(() => () => onDraftChangeRef.current?.(null), []);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -217,12 +238,14 @@ export const AssessmentForm = ({
       (result) => {
         if (!active) return;
         setView(result);
+        setRevision(result.revision);
         // 入力者でない人には戻さず、使い終えたことにして捨てる（保存も捨てもできない入力を残さない。
         // 承認・差し戻しが「保存していない入力があります」で止まらないように。SC3-54 のレビュー1回目の2）
         const taken = takeKept();
         const kept = editorAtMount.current ? taken : undefined;
         if (kept !== undefined && sameBase(kept.base, result.assessment)) {
           setRows(restoreInto(rowsOf(result), kept.rows));
+          setRevision(kept.revision);
           setChanged(new Set(kept.rows.map((k) => k.item_id)));
           setRestored(true);
         } else {
@@ -258,6 +281,53 @@ export const AssessmentForm = ({
     );
   };
 
+  /** 保存・申請などの応答の版を出す。欄はサーバーの値になる */
+  const show = (result: AssessmentView) => {
+    setView(result);
+    setRows(rowsOf(result));
+    setRevision(result.revision);
+    setChanged(new Set());
+    setRestored(false);
+    setSkipped(false);
+  };
+
+  /** 保存の 409 のあと：今の版を読み直して出す。自分が変えた行は捨てない（SC3-51） */
+  const showAfterConflict = (latest: AssessmentView) => {
+    const mine = rows.filter((r) => changed.has(r.item_id));
+    const now = rowsOf(latest);
+    show(latest);
+    if (mine.length === 0) {
+      // 自分の入力がない：409 の理由（保存のエラー）だけで足りる
+      setConflict(null);
+      return;
+    }
+    if (latest.assessment?.status === "pending") {
+      // 承認待ちの版は書けないので、欄は今の値にし、自分の入力は写せるように文で出す
+      setConflict({ kind: "lost", rows: mine.map(describeRow) });
+      return;
+    }
+    setRows(restoreInto(now, mine.map(toDraftRow)));
+    setChanged(new Set(mine.map((r) => r.item_id)));
+    // ほかの人も変えた行：今の値が、自分の入力とも、入力を始めた時の値とも違う。
+    // 戻した入力（預かった時の印のまま）では始めた時の値が分からないので、自分の入力と違えば出す
+    const start = revision === view.revision ? rowsOf(view) : [];
+    const textOf = (from: Row[], id: number) => {
+      const row = from.find((r) => r.item_id === id);
+      return row === undefined ? undefined : describeRow(row);
+    };
+    setConflict({
+      kind: "kept",
+      rows: mine.flatMap((m) => {
+        const text = textOf(now, m.item_id);
+        return text === undefined ||
+          text === describeRow(m) ||
+          text === textOf(start, m.item_id)
+          ? []
+          : [text];
+      }),
+    });
+  };
+
   const entries = entriesOf(rows);
 
   const onSubmit = async (event: FormEvent) => {
@@ -272,17 +342,25 @@ export const AssessmentForm = ({
     setUnsavedNotice(false);
     setSavedFor(null);
     try {
-      const result = await saveDraft(token, ecuId, entries);
+      const result = await saveDraft(token, ecuId, entries, revision);
       if (currentTarget.current !== sentFor) return;
-      setView(result);
-      setRows(rowsOf(result));
-      setChanged(new Set());
-      setRestored(false);
-      setSkipped(false);
+      show(result);
+      setConflict(null);
       setSavedFor(sentFor);
     } catch (e: unknown) {
       if (currentTarget.current !== sentFor) return;
       setSaveError({ target: sentFor, error: e });
+      // 409 は、開いたあとにほかの人が保存・申請したとき。今の版を読み直す（SC3-51）
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const latest = await getAssessment(token, ecuId);
+          if (currentTarget.current !== sentFor) return;
+          showAfterConflict(latest);
+        } catch {
+          // 読み直しの失敗は出さない（409 の理由は出している）。入力も古い印もそのままなので、
+          // もう一度保存すると 409 になり、また読み直す
+        }
+      }
     } finally {
       setSaving(false);
     }
@@ -299,11 +377,7 @@ export const AssessmentForm = ({
     try {
       const result = await call();
       if (currentTarget.current !== sentFor) return;
-      setView(result);
-      setRows(rowsOf(result));
-      setChanged(new Set());
-      setRestored(false);
-      setSkipped(false);
+      show(result);
       setReason("");
       if (result.assessment?.status === "approved") onApproved?.();
     } catch (e: unknown) {
@@ -315,8 +389,7 @@ export const AssessmentForm = ({
         try {
           const latest = await getAssessment(token, ecuId);
           if (currentTarget.current !== sentFor) return;
-          setView(latest);
-          setRows(rowsOf(latest));
+          show(latest);
         } catch {
           // 読み直しの失敗は出さない（409 の理由はすでに出している）
         }
@@ -451,6 +524,27 @@ export const AssessmentForm = ({
       {savedFor === target && <p role="status">保存しました</p>}
       {saveError !== null && saveError.target === target && (
         <ErrorMessage error={saveError.error} />
+      )}
+      {conflict !== null && (
+        <div role="status">
+          {conflict.kind === "lost" ? (
+            <p>保存できなかった入力（承認待ちになったため、欄は今の値です）</p>
+          ) : (
+            <p>
+              今の内容を読み直しました。あなたの入力は残しています（まだ保存していません）
+            </p>
+          )}
+          {conflict.kind === "kept" && conflict.rows.length > 0 && (
+            <p>
+              ほかの人も変えた項目の、今保存されている値（保存すると、あなたの入力に変わります）
+            </p>
+          )}
+          <ul>
+            {conflict.rows.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {canSubmit && (
         <p>
