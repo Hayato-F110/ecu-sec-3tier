@@ -12,6 +12,6 @@ COPY . .
 RUN npm run build
 
 # 2段階目：配る。nginx 1.30（安定版、2026-11-23 に nginx.org で確かめた）
-FROM nginx:1.30.7-alpine
+FROM nginx:1.30.9-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
