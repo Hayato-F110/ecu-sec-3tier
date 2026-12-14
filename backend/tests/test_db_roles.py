@@ -13,6 +13,7 @@ from alembic import command
 from sqlalchemy import URL, Connection, Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app import db_roles
 from app.config import get_db_settings
@@ -43,6 +44,12 @@ def owner_engine(url: URL) -> Engine:
 
 def app_url(url: URL, password: str) -> URL:
     return url.set(username=APP_ROLE, password=password)
+
+
+def check_connect(url: URL) -> None:
+    """1回つないで切る。接続をためない（ためたまま捨てると「閉じていない」という警告が、
+    あとの関係のないテストで出て落ちる。SC3-28）。"""
+    create_engine(url, poolclass=NullPool).connect().close()
 
 
 def drop_role() -> None:
@@ -476,7 +483,7 @@ def check_reset(roles_url: URL, owner: Connection, password: str) -> None:
         {"r": APP_ROLE},
     )
     assert settings == 0
-    create_engine(app_url(roles_url, password)).connect().close()
+    check_connect(app_url(roles_url, password))
 
 
 @pytest.mark.parametrize("bad", ["pässword-1234567890", "tab\there-1234567890", ""])
@@ -517,8 +524,8 @@ def test_apply_with_new_password_replaces_old(
     db_roles.apply(owner, APP_ROLE, new)
     try:
         with pytest.raises(OperationalError):
-            create_engine(app_url(roles_url, password)).connect().close()
-        create_engine(app_url(roles_url, new)).connect().close()
+            check_connect(app_url(roles_url, password))
+        check_connect(app_url(roles_url, new))
     finally:
         db_roles.apply(owner, APP_ROLE, password)
 
@@ -627,5 +634,5 @@ def test_password_is_not_in_db_errors(roles_url: URL) -> None:
     """接続の誤り（パスワードの違い）の文にも、パスワードは出ない。"""
     secret = "do-not-show-" + secrets.token_urlsafe(16)
     with pytest.raises(DBAPIError) as info:
-        create_engine(app_url(roles_url, secret)).connect().close()
+        check_connect(app_url(roles_url, secret))
     assert secret not in str(info.value)
