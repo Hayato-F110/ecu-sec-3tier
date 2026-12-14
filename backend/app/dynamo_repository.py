@@ -17,6 +17,7 @@ User・Ecu など）を返す。API は入れ物の欄を書き換えて commit 
 まとめて不揮発メモリーに書く」形。途中で他から書かれていたら、全部書かずにやり直してもらう。
 """
 
+import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -24,7 +25,7 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import inspect
 
 from app.dynamo_tables import TableNames
@@ -42,6 +43,7 @@ from app.models import (
 )
 from app.repository import Conflict, EntryValues, Overlapped, TooLarge
 
+logger = logging.getLogger(__name__)
 _ser = TypeSerializer()
 _de = TypeDeserializer()
 
@@ -240,8 +242,8 @@ class DynamoRepository:
         self._checked: dict[tuple[str, str], int] = {}
         # commit のあとに書く既読（何度書いても同じ。取引の件数の上限に入れない）
         self._reads: list[dict] = []
-        # commit のあとに、ログインの失敗の数を 0 に戻す利用者（SC3-36）
-        self._logins_to_clear: list[int] = []
+        # commit のあとに、ログインの失敗の数を 0 に戻す利用者と、その人が何回目か（SC3-36）
+        self._logins_to_clear: list[tuple[int, int]] = []
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
@@ -432,8 +434,8 @@ class DynamoRepository:
             loaded.rev = 1 if loaded.rev == NEW else loaded.rev + 1
         if self._reads:
             self._write_reads()
-        for user_id in self._logins_to_clear:
-            self._update_login(user_id, "SET failures = :zero REMOVE locked_until", {":zero": 0})
+        for user_id, attempt in self._logins_to_clear:
+            self._clear_login(user_id, attempt)
         self._logins_to_clear = []
         self._pending = []
         self._touched = {}
@@ -618,10 +620,25 @@ class DynamoRepository:
         # 同時の要求が多すぎて数えられない：数えずに照合へ進ませない（止めているときと同じ扱い）
         return None
 
-    def clear_login_attempts(self, user_id: int) -> None:
+    def _clear_login(self, user_id: int, attempt: int) -> None:
+        """失敗の数を 0 に戻す。成功の記録はもう書いたので、ここの失敗でログインを断らない
+        （数か停止が残るだけ。停止が残っても LOCK_TIME で戻る）"""
+        # ほかの要求が付けた停止は消さない（app/repository.py の説明と同じ）
+        condition = "attribute_not_exists(locked_until)" if attempt < MAX_FAILURES else None
+        try:
+            self._update_login(
+                user_id,
+                "SET failures = :zero REMOVE locked_until",
+                {":zero": 0},
+                condition,
+            )
+        except (ClientError, BotoCoreError) as exc:
+            logger.warning("ログインの失敗の数を 0 に戻せなかった：%s", type(exc).__name__)
+
+    def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
         # 監査ログの取引には入れない（同じ人の同時のログインが数を書いていると、取引ごと断られて
         # 正しいログインが失敗するため）。取引のあと・この書き込みの前に止まっても、数が残るだけ
-        self._logins_to_clear.append(user_id)
+        self._logins_to_clear.append((user_id, attempt))
 
     # ---- 監査ログ（別の表。L4） ----
 

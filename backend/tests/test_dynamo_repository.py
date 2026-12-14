@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from threading import Barrier
 
 import pytest
+from botocore.exceptions import ClientError, ConnectTimeoutError
 
 from app.dynamo_repository import DynamoRepository
 from app.repository import Conflict
@@ -328,7 +329,46 @@ def test_ログインの失敗は同時に数えても10回で止まる(dynamo_t
 def test_ログインの成功で数を0に戻す(repo):
     now = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
     assert [repo.count_login_attempt(1, now=now) for _ in range(3)] == [1, 2, 3]
-    repo.clear_login_attempts(1)
+    repo.clear_login_attempts(1, attempt=3)
     repo.commit()
     assert repo.count_login_attempt(1, now=now) == 1
     assert repo.count_login_attempt(2, now=now) == 1  # 利用者ごとに数える
+
+
+def test_ほかの要求が付けた停止は_ログインの成功で消さない(repo):
+    """SC3-36。9回目が正しくても、その照合の間の10回目の失敗で付いた「止める」は残す"""
+    now = datetime(2026, 12, 14, 3, 0, tzinfo=UTC)
+    assert [repo.count_login_attempt(1, now=now) for _ in range(10)] == list(range(1, 11))
+    repo.clear_login_attempts(1, attempt=9)
+    repo.commit()
+    assert repo.count_login_attempt(1, now=now) is None
+    # 10回目（停止を付けた本人）の成功なら消す
+    repo.clear_login_attempts(1, attempt=10)
+    repo.commit()
+    assert repo.count_login_attempt(1, now=now) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientError({"Error": {"Code": "ThrottlingException"}}, "UpdateItem"),
+        ConnectTimeoutError(endpoint_url="http://127.0.0.1"),
+    ],
+    ids=["混雑", "通信の失敗"],
+)
+def test_数を0に戻せなくても_正しいログインは失敗にしない(repo, monkeypatch, caplog, error):
+    """監査ログはもう書いているので、ここで誤りにすると「成功」の記録だけが残って入れない"""
+
+    def broken(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(repo.client, "update_item", broken)
+    repo.clear_login_attempts(1, attempt=3)
+    repo.commit()
+    assert "ログインの失敗の数を 0 に戻せなかった" in caplog.text
+
+
+def test_数えきれなければ_止めているときと同じ扱いにする(repo, monkeypatch):
+    """同時の要求にいつも負けるとき、数えずに照合へ進ませない"""
+    monkeypatch.setattr(repo, "_update_login", lambda *_args: False)
+    assert repo.count_login_attempt(1, now=datetime(2026, 12, 14, 3, 0, tzinfo=UTC)) is None

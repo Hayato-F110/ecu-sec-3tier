@@ -1178,3 +1178,97 @@ def test_twenty_logins_at_once_check_the_password_ten_times(
         assert s.scalar(locked) == 1
     body = {"email": A_EDITOR, "password": password}
     assert client.post("/api/auth/login", json=body).status_code == 401
+
+
+PASSWORD = "correct horse battery staple"  # noqa: S105
+
+
+def login_as(client: TestClient, password: str) -> int:
+    return client.post(
+        "/api/auth/login", json={"email": A_EDITOR, "password": password}
+    ).status_code
+
+
+def with_password(engine: Engine) -> int:
+    """入力者のパスワードを決め、失敗の数をなくす。利用者の番号を返す"""
+    with sessionmaker(engine)() as s:
+        user = s.scalars(select(User).where(User.email == A_EDITOR)).one()
+        user.password_hash, user.is_active = hash_password(PASSWORD), True
+        s.execute(update(LoginAttempt).values(failures=0, locked_until=None))
+        s.commit()
+        return user.id
+
+
+def test_right_password_is_refused_while_ten_checks_are_running(
+    concurrent_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """照合の前に数える（SC3-36 の D5）。照合中の10回のあとの11回目は、正しくても断る"""
+    with_password(concurrent_engine)
+    client = client_on(concurrent_engine)
+    arrived, release = threading.Semaphore(0), threading.Event()
+
+    def slow_when_wrong(password: str, password_hash: str | None) -> bool:
+        if password == PASSWORD:
+            return verify_password(password, password_hash)
+        arrived.release()
+        release.wait(timeout=60)
+        return False
+
+    monkeypatch.setattr("app.security.verify_password", slow_when_wrong)
+    results: list[int] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(login_as(client, "wrong")))
+        for _ in range(10)
+    ]
+    try:
+        for t in threads:
+            t.start()
+        assert all(arrived.acquire(timeout=30) for _ in threads), "10回が照合まで進んでいない"
+        assert login_as(client, PASSWORD) == 401
+    finally:
+        release.set()
+        for t in threads:
+            t.join(timeout=60)
+    assert results == [401] * 10
+
+
+def test_success_does_not_remove_a_lock_set_by_another_request(
+    concurrent_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """9回目が正しいパスワードでも、その照合の間に10回目の失敗が付けた「止める」は消さない"""
+    user_id = with_password(concurrent_engine)
+    client = client_on(concurrent_engine)
+    assert [login_as(client, "wrong") for _ in range(8)] == [401] * 8
+    checking, release = threading.Event(), threading.Event()
+
+    def slow_when_right(password: str, password_hash: str | None) -> bool:
+        if password == PASSWORD:
+            checking.set()
+            release.wait(timeout=60)
+        return verify_password(password, password_hash)
+
+    monkeypatch.setattr("app.security.verify_password", slow_when_right)
+    results: list[int] = []
+    ninth = threading.Thread(target=lambda: results.append(login_as(client, PASSWORD)))
+    try:
+        ninth.start()
+        assert checking.wait(timeout=30), "9回目が照合まで進んでいない"
+        assert login_as(client, "wrong") == 401
+    finally:
+        release.set()
+        ninth.join(timeout=60)
+    assert results == [200]
+    with sessionmaker(concurrent_engine)() as s:
+        row = s.get(LoginAttempt, user_id)
+        assert row is not None and row.failures == 10 and row.locked_until is not None
+    assert login_as(client, PASSWORD) == 401
+
+
+def test_tenth_try_with_the_right_password_removes_its_own_lock(
+    concurrent_engine: Engine,
+) -> None:
+    """10回目が正しければ、自分が照合の前に付けた「止める」は消す"""
+    with_password(concurrent_engine)
+    client = client_on(concurrent_engine)
+    assert [login_as(client, "wrong") for _ in range(9)] == [401] * 9
+    assert [login_as(client, PASSWORD) for _ in range(2)] == [200, 200]

@@ -47,8 +47,8 @@ def login(
     target = f"user:{user_id}" if user_id else "user:unknown"
     ip = client_ip(request)
     repo.add_audit_log(user_id=user_id, action=action, target=target, ip=ip)
-    if ok and user is not None:
-        repo.clear_login_attempts(user.id)
+    if ok and user is not None and attempt is not None:
+        repo.clear_login_attempts(user.id, attempt=attempt)
     elif attempt == login_limit.MAX_FAILURES:
         repo.add_audit_log(user_id=user_id, action="login_locked", target=target, ip=ip)
     repo.commit()

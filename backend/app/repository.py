@@ -78,8 +78,10 @@ class Repository(Protocol):
         呼んだらすぐ commit して確定する（照合の間、行のロックを持ち続けない）"""
         ...
 
-    def clear_login_attempts(self, user_id: int) -> None:
-        """ログインの成功で、続けての失敗の数を 0 に戻す（commit で確定）"""
+    def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
+        """ログインの成功で、続けての失敗の数を 0 に戻す（commit で確定）。attempt は自分が
+        何回目か（count_login_attempt の結果）。照合の間にほかの要求が止めていれば、戻さない
+        （止める期限を消してよいのは、それを付けた MAX_FAILURES 回目の本人だけ）"""
         ...
 
     def add_audit_log(
@@ -333,12 +335,11 @@ class SqlRepository:
             .returning(row.failures)
         )
 
-    def clear_login_attempts(self, user_id: int) -> None:
-        self.session.execute(
-            update(LoginAttempt)
-            .where(LoginAttempt.user_id == user_id)
-            .values(failures=0, locked_until=None)
-        )
+    def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
+        query = update(LoginAttempt).where(LoginAttempt.user_id == user_id)
+        if attempt < MAX_FAILURES:
+            query = query.where(LoginAttempt.locked_until.is_(None))
+        self.session.execute(query.values(failures=0, locked_until=None))
 
     def add_audit_log(
         self, *, user_id: int | None, action: str, target: str, ip: str | None
