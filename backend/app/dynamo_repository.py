@@ -235,9 +235,18 @@ class DynamoRepository:
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
+        self._forget_reads()
         # この取引の時刻（最初に使ったときに決める）。PostgreSQL の now() が取引の始まりの時刻で、
         # 1回の操作の中の確認の日時・コメント・監査ログが同じ時刻になるのに合わせる
         self._now: datetime | None = None
+
+    def _forget_reads(self) -> None:
+        """同じ要求の中で使い回すために覚えた読み取り（SC3-85）を捨てる。確定・取り消しで全部、
+        ECU のロックでその ECU の分を捨てる（古い中身で「承認できるか」などを判断しないため）"""
+        # ECU の番号 → 版とコメントの項目
+        self._ecu_items: dict[int, list[dict]] = {}
+        # 全社の ECU の一覧
+        self._ecu_list: list[Ecu] | None = None
 
     # ---- 低い層の道具 ----
 
@@ -396,6 +405,7 @@ class DynamoRepository:
     # ---- 確定と取り消し ----
 
     def commit(self) -> None:
+        self._forget_reads()
         changes = self._changes()
         ops = [op for _, op in changes] + self._pending
         if len(ops) > MAX_TRANSACTION_ITEMS:
@@ -655,18 +665,27 @@ class DynamoRepository:
         return None if item is None else self._ecu_from(item)
 
     def _all_ecus(self) -> list[Ecu]:
-        return [self._ecu_from(i) for i in self._query_index("GSI1", "ECUS")]
+        if self._ecu_list is None:
+            self._ecu_list = [self._ecu_from(i) for i in self._query_index("GSI1", "ECUS")]
+        return self._ecu_list
+
+    def _all_ecus_with_supplier(self) -> list[tuple[Ecu, Company]]:
+        ecus = self._all_ecus()
+        companies = {
+            company_id: self.company(company_id) for company_id in {e.supplier_id for e in ecus}
+        }
+        return [(e, companies[e.supplier_id]) for e in ecus]
 
     def ecus_of_company(self, company_id: int) -> list[Ecu]:
         rows = [self._ecu_from(i) for i in self._query_index("GSI2", f"CO#{company_id}#ECUS")]
         return sorted(rows, key=lambda e: (e.part_no, e.id))
 
     def all_ecus_with_supplier(self) -> list[tuple[Ecu, Company]]:
-        rows = [(e, self.company(e.supplier_id)) for e in self._all_ecus()]
+        rows = self._all_ecus_with_supplier()
         return sorted(rows, key=lambda r: (r[1].id, r[0].part_no, r[0].id))
 
     def ecus_with_supplier_by_name(self) -> list[tuple[Ecu, Company]]:
-        rows = [(e, self.company(e.supplier_id)) for e in self._all_ecus()]
+        rows = self._all_ecus_with_supplier()
         return sorted(rows, key=lambda r: (r[1].name, r[0].part_no, r[0].id))
 
     def add_ecu(self, *, supplier_id: int, name: str, part_no: str, vehicle_model: str) -> Ecu:
@@ -694,6 +713,7 @@ class DynamoRepository:
         return ecu
 
     def lock_ecu(self, ecu_id: int) -> None:
+        self._ecu_items.pop(ecu_id, None)  # ロックの前に読んだ中身は使わない
         company_id = self._ecu_company(ecu_id)
         if company_id is None:
             return
@@ -705,11 +725,16 @@ class DynamoRepository:
         company_id = self._ecu_company(ecu_id)
         if company_id is None:
             return []
-        items = self._query(
-            KeyConditionExpression="PK = :pk AND begins_with(SK, :v)",
-            ExpressionAttributeValues=serialize({":pk": ecu_pk(company_id, ecu_id), ":v": "V#"}),
-            ConsistentRead=True,
-        )
+        if ecu_id not in self._ecu_items:
+            # 版とコメントは同じ並びに入っているので、1回で両方を読む（コメントは _comments が使う）
+            self._ecu_items[ecu_id] = self._query(
+                KeyConditionExpression="PK = :pk AND begins_with(SK, :v)",
+                ExpressionAttributeValues=serialize(
+                    {":pk": ecu_pk(company_id, ecu_id), ":v": "V#"}
+                ),
+                ConsistentRead=True,
+            )
+        items = self._ecu_items[ecu_id]
         rows = []
         for item in items:
             if "#C#" in item["SK"]:
@@ -859,12 +884,17 @@ class DynamoRepository:
 
     def _comments(self, assessment_id: int) -> list[Comment]:
         pk, _ = self._version_keys[assessment_id]
-        version = self._version_of(assessment_id).version
-        items = self._query(
-            KeyConditionExpression="PK = :pk AND begins_with(SK, :c)",
-            ExpressionAttributeValues=serialize({":pk": pk, ":c": f"{version_sk(version)}#C#"}),
-            ConsistentRead=True,
-        )
+        found = self._version_of(assessment_id)
+        prefix = f"{version_sk(found.version)}#C#"
+        known_items = self._ecu_items.get(found.ecu_id)
+        if known_items is not None:
+            items = [i for i in known_items if i["SK"].startswith(prefix)]
+        else:
+            items = self._query(
+                KeyConditionExpression="PK = :pk AND begins_with(SK, :c)",
+                ExpressionAttributeValues=serialize({":pk": pk, ":c": prefix}),
+                ConsistentRead=True,
+            )
         rows = [self._remember(Comment, i, {}) for i in items]
         # 同じ要求の中で足した、まだ書いていないコメントも入れる
         known = {c.id for c in rows}
@@ -878,11 +908,13 @@ class DynamoRepository:
         ]
         return sorted(rows, key=lambda c: c.id)
 
-    def _read_ids(self, user_id: int, assessment_id: int) -> set[int]:
+    def _read_ids(self, user_id: int, assessment_id: int | None) -> set[int]:
+        """その人が読んだコメントの番号。版を指定しなければ、全部の版の分を1回で読む"""
+        of_version = "" if assessment_id is None else f"{pad(assessment_id)}#"
         items = self._query(
             KeyConditionExpression="PK = :pk AND begins_with(SK, :r)",
             ExpressionAttributeValues=serialize(
-                {":pk": f"USER#{user_id}", ":r": f"READ#{pad(assessment_id)}#"}
+                {":pk": f"USER#{user_id}", ":r": f"READ#{of_version}"}
             ),
             ConsistentRead=True,
         )
@@ -970,12 +1002,14 @@ class DynamoRepository:
 
     def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
         out = {}
-        for ecu_id in ecu_ids:
-            approved = self._approved(ecu_id)
-            if not approved:
-                continue
-            latest = approved[-1]
-            read = self._read_ids(user_id, latest.id)
+        newest = {e: approved[-1] for e in ecu_ids if (approved := self._approved(e))}
+        if not newest:
+            return out
+        # 1つの ECU ならその版の既読だけ、2つ以上なら全部の版の既読を1回で読む
+        # （コメントの番号は全体で1つの連番なので、ほかの版の既読が混ざっても取り違えない）
+        only = next(iter(newest.values())).id if len(newest) == 1 else None
+        read = self._read_ids(user_id, only)
+        for ecu_id, latest in newest.items():
             count = sum(
                 1 for c in self._comments(latest.id) if c.author_id != user_id and c.id not in read
             )
