@@ -73,16 +73,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/trivy"
           tar -xzf trivy.tar.gz -C "$RUNNER_TEMP/trivy" trivy
           echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
-      - name: 自分のイメージを作る
-        run: |
-          docker build --tag audit-api backend
-          docker build --tag audit-web frontend
-      # 直した版のある high 以上があれば赤。外すものは .trivyignore.yaml に、理由と期限を付けて書く
+      - name: API のイメージを作る
+        run: docker build --tag audit-api backend
+      - name: 画面のイメージを作る
+        if: ${{ !cancelled() }} # API のイメージが作れなくても、画面は調べる
+        run: docker build --tag audit-web frontend
+      # 直した版のある high 以上があれば赤。外すものは tools/ci/trivyignore.yaml に、理由と期限を付けて書く
       - name: API のイメージ
-        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-api
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-api
       - name: 画面のイメージ
         if: ${{ !cancelled() }} # API のイメージが赤でも調べる
-        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-web
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-web
       # 外から取るイメージは、直すのが配布元なので、脆弱性があっても赤にしない。件数だけを結果のまとめに出す。
       # イメージが取れない・調べられないときは赤になる（0件と取り違えないため）
       - name: PostgreSQL のイメージ（件数だけ）

@@ -88,17 +88,22 @@
           "run": "curl --fail --silent --show-error --location --retry 3 --output trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz\necho \"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz\" | sha256sum --check --strict\nmkdir -p \"$RUNNER_TEMP/trivy\"\ntar -xzf trivy.tar.gz -C \"$RUNNER_TEMP/trivy\" trivy\necho \"$RUNNER_TEMP/trivy\" >> \"$GITHUB_PATH\"\n"
         },
         {
-          "name": "自分のイメージを作る",
-          "run": "docker build --tag audit-api backend\ndocker build --tag audit-web frontend\n"
+          "name": "API のイメージを作る",
+          "run": "docker build --tag audit-api backend"
+        },
+        {
+          "name": "画面のイメージを作る",
+          "if": "${{ !cancelled() }}",
+          "run": "docker build --tag audit-web frontend"
         },
         {
           "name": "API のイメージ",
-          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-api"
+          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-api"
         },
         {
           "name": "画面のイメージ",
           "if": "${{ !cancelled() }}",
-          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-web"
+          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-web"
         },
         {
           "name": "PostgreSQL のイメージ（件数だけ）",

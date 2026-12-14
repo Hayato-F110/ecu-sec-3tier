@@ -16,12 +16,12 @@ from test_workflow import load, problems, put, steps_of
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / ".github" / "workflows" / "audit.yml"
-IGNORED = ROOT / ".trivyignore.yaml"
+IGNORED = ROOT / "tools" / "ci" / "trivyignore.yaml"
 
 # 検査のコマンド。1文字でも変えたら落ちる（重さの線・終了コード・外す一覧を緩めさせない）
 IMAGE_SCAN = (
     "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed"
-    " --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 {}"
+    " --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 {}"
 )
 CHECKS = {
     "npm audit --audit-level=high": "frontend",
@@ -95,6 +95,12 @@ def drop(word: str) -> Callable[[dict], None]:
     return change
 
 
+def unpack_first(flow: dict) -> None:
+    """展開の行だけを、SHA-256 の確かめより前に動かす（行の数は変えない）"""
+    step = step_with(flow, "sha256sum")
+    step["run"] = "\n".join(sorted(step["run"].splitlines(), key=lambda s: "tar -xzf" not in s))
+
+
 WEAKEN: dict[str, Callable[[dict], object]] = {
     "画面の検査を消す": drop("npm audit"),
     "API の検査を消す": drop("uv audit"),
@@ -115,7 +121,7 @@ WEAKEN: dict[str, Callable[[dict], object]] = {
     "ほかの PostgreSQL を調べる": swap("postgres.json", "postgres:18", "postgres:17"),
     "自分のイメージを作らない": drop("docker build --tag audit-api"),
     "SHA-256 を確かめない": swap("sha256sum", "sha256sum --check --strict", "cat"),
-    "確かめる前に展開する": swap("sha256sum", "curl ", "tar -xzf x\ncurl "),
+    "確かめる前に展開する": unpack_first,
 }
 
 
