@@ -21,7 +21,8 @@ TEST_DB = "ecu_sec_test"
 
 # テスト用の JWT の鍵（本物の鍵ではない）。環境変数は .env より優先されるので、手元の .env の値に
 # テストが左右されない。設定を読む前（このファイルを読み込んだ時点）に入れる
-TEST_JWT_SECRET_KEY = "test-only-jwt-secret-key-0123456789abcdef"  # noqa: S105
+# 64バイト以上：HS512 で署名したトークンを断る確かめ（test_auth.py）で、鍵が短いという警告を出さない
+TEST_JWT_SECRET_KEY = "test-only-jwt-secret-key-" + "0123456789abcdef" * 3
 os.environ["JWT_SECRET_KEY"] = TEST_JWT_SECRET_KEY
 # API 用の DB ユーザー（SC3-27）。ロールは DB をまたいで共有なので、開発用の名前と分ける（R1）。
 # テストの API は接続先をテスト用の DB に差し替えるので、この値でつなぐのは test_db_roles.py だけ

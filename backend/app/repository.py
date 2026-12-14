@@ -342,7 +342,7 @@ class SqlRepository:
         query = select(User, Company).join(Company, Company.id == User.company_id)
         if company_id is not None:
             query = query.where(User.company_id == company_id)
-        rows = self.session.execute(query.order_by(User.company_id, User.id)).tuples()
+        rows = self.session.execute(query.order_by(User.company_id, User.id))
         return [(user, company) for user, company in rows]
 
     def companies(self, *, company_id: int | None) -> list[Company]:
@@ -371,7 +371,7 @@ class SqlRepository:
             select(
                 AssessmentEntry.assessment_id, AssessmentEntry.item_id, AssessmentEntry.status
             ).where(AssessmentEntry.assessment_id.in_(assessment_ids))
-        ).tuples()
+        )
         return {(assessment_id, item_id): status for assessment_id, item_id, status in rows}
 
     def ecus_with_supplier_by_name(self) -> list[tuple[Ecu, Company]]:
@@ -379,7 +379,7 @@ class SqlRepository:
             select(Ecu, Company)
             .join(Company, Company.id == Ecu.supplier_id)
             .order_by(Company.name, Ecu.part_no, Ecu.id)
-        ).tuples()
+        )
         return [(ecu, company) for ecu, company in rows]
 
     def open_version(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
@@ -460,7 +460,7 @@ class SqlRepository:
                 newest,
                 and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
             )
-        ).tuples()
+        )
         return dict(rows.all())
 
     def measure_item_ids(self) -> set[int]:
@@ -482,7 +482,7 @@ class SqlRepository:
                 ),
             )
             .order_by(MeasureItem.sort_order, MeasureItem.id)
-        ).tuples()
+        )
         return [(m, e) for m, e in rows]
 
     def entries(self, assessment_id: int) -> list[AssessmentEntry]:
@@ -538,7 +538,7 @@ class SqlRepository:
             )
             .where(Comment.assessment_id == assessment_id)
             .order_by(Comment.id)
-        ).tuples()
+        )
         return [(comment, name, read_by) for comment, name, read_by in rows]
 
     def measure_item_exists(self, item_id: int) -> bool:
@@ -632,7 +632,7 @@ class SqlRepository:
             )
             .where(Comment.author_id != user_id, CommentRead.comment_id.is_(None))
             .group_by(Assessment.ecu_id)
-        ).tuples()
+        )
         return dict(rows.all())
 
     def user_by_id(self, user_id: int) -> User | None:

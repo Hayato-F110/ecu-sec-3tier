@@ -94,15 +94,13 @@ def snapshot(s: Session) -> tuple:
         (c.id, c.assessment_id, c.item_id, c.parent_id, c.author_id, c.kind, c.body)
         for c in s.scalars(select(Comment).order_by(Comment.id))
     ]
-    reads = sorted(s.execute(select(CommentRead.user_id, CommentRead.comment_id)).tuples())
+    reads = sorted(s.execute(select(CommentRead.user_id, CommentRead.comment_id)))
     # 利用者と、版を保存した人も比べる（断られたユーザー管理で、何も変わらないこと。SC3-16）
     us = [
         (u.id, u.company_id, u.email, u.password_hash, u.role, u.is_active)
         for u in s.scalars(select(User).order_by(User.id))
     ]
-    editors = sorted(
-        s.execute(select(AssessmentEditor.assessment_id, AssessmentEditor.user_id)).tuples()
-    )
+    editors = sorted(s.execute(select(AssessmentEditor.assessment_id, AssessmentEditor.user_id)))
     # 会社・ECU・対策項目も比べる（断られた登録で、何も増えないこと。SC3-16 ②）
     masters = [
         (c.id, c.name, c.type) for c in s.scalars(select(Company).order_by(Company.id))
