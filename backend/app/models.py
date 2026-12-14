@@ -1,4 +1,4 @@
-"""10 のテーブルの定義（docs/spec.md「データ（テーブル）」）。
+"""11 のテーブルの定義（docs/spec.md「データ（テーブル）」）。
 
 DB の制約は二重の守り。同じ決まりを API でも守る（Phase 4 の DynamoDB には制約がないため）。
 決まりの一覧と、DB では守らず API で守るものは docs/test-plans/SC3-8.md。
@@ -115,6 +115,20 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class LoginAttempt(Base):
+    """ログインの続けての失敗の数と、止める期限（SC3-36）。users に入れないのは、
+    役割の変更・無効化などの操作と、同じ行の取り合いにしないため。"""
+
+    __tablename__ = "login_attempts"
+
+    user_id: Mapped[int] = mapped_column(
+        restrict("users.id"), primary_key=True, autoincrement=False
+    )
+    failures: Mapped[int] = mapped_column(Integer)
+    # 止めていないときは空
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Ecu(Base):

@@ -49,6 +49,7 @@
 | --- | --- |
 | companies | id, name, type（oem / supplier） |
 | users | id, company_id, email, password_hash, role, is_active |
+| login_attempts | user_id, failures, locked_until（ログインの続けての失敗の数と、止める期限。SC3-36） |
 | ecus | id, supplier_id, name, part_no, vehicle_model |
 | measure_items | id, code, title, description, sort_order |
 | assessments（申請の単位） | id, ecu_id, version, status, submitted_by, approved_by, submitted_at, approved_at, reject_reason, review_status, reviewed_by, reviewed_at |
@@ -86,6 +87,7 @@ stateDiagram-v2
 - 再申請では、申請者・申請日時を今の人・今の時刻に書き直す（2026-11-26 にオーナーが承認した設計案。SC3-25。前の申請者のままだと、再申請した本人が承認できてしまうため）
 - 2回目に差し戻したときは、理由を上書きして最後の理由だけを残す。差し戻した事実と日時は監査ログに残る。理由の本文は監査ログに入れない（2026-11-27 にオーナーが決めた。入力者が見るべきなのは最新の理由のため）
 - ログインの成功・失敗も監査ログに残す（`login_succeeded`・`login_failed`。いる利用者ならその番号、いなければ空）。入力されたメールアドレス・パスワード・トークンは残さない（2026-11-25 にオーナーが決めた。不正なログインの試みを後から調べるため）
+- ログインを続けて10回失敗した利用者は、10分のあいだ、正しいパスワードでもログインできない（2026-12-13 にオーナーが決めた。SC3-36。パスワードを順に試す攻撃を遅くするため。値の根拠は `docs/test-plans/SC3-36.md`）。照合の前に数え、成功したら 0 に戻す。止まっているときの応答は、ふつうの失敗と同じにする（その利用者がいることを明かさない）。止まったときは監査ログに `login_locked` を1行残す。受け取り済みのトークンは使える
 - パスワード（2026-11-25 にオーナーが決めた。SC3-16。NIST SP 800-63B-4 の 3.1.1.2 https://pages.nist.gov/800-63-4/sp800-63b.html が基準）：15文字以上、72バイトまで（切り詰めない）。文字の種類の決まりと定期的な変更は求めない。NFC にそろえてから、長さを数え、ハッシュにする。よく使われる値・サービスの名前・メールアドレス（と @ の前）・会社の名前と全体が同じなら、理由を示して断る。日本語だけだと24文字までで、NIST の「64文字以上を許す」推奨には届かない（残るリスク。2026-11-30 にオーナーが受け入れた）
 - 利用者の追加・役割変更・無効化・パスワードの変更（失敗も）を監査ログに残す。メールアドレス・パスワードは残さない。利用者は消さずに無効にする。自分自身の役割・無効化は変えられない（SC3-16）
 - 無効化・役割変更が先に確定したら、その人の待っていた操作（保存・申請・承認・差し戻し・確認・コメント）は通さない（401・403）。操作が先なら、無効化・役割変更のほうを待たせる。新しいパスワードは、今と違うものにする（どちらも 2026-12-01 の `/code-review` の指摘。SC3-16）
@@ -119,7 +121,7 @@ stateDiagram-v2
 
 | 操作 | action | target |
 | --- | --- | --- |
-| ログイン | `login_succeeded`・`login_failed` | `user:<番号>`（いない利用者なら `user:unknown` で、した人は空） |
+| ログイン | `login_succeeded`・`login_failed`・`login_locked`（続けて10回の失敗で止まったとき） | `user:<番号>`（いない利用者なら `user:unknown` で、した人は空） |
 | 下書きの保存 | `create_draft_version`（新しい版）・`save_draft`・`reopen_rejected`（差し戻しの版を下書きに戻す） | `assessment:<番号>` |
 | 申請・承認・差し戻し | `submit`・`approve`・`reject` | `assessment:<番号>` |
 | メーカーの確認 | `confirm`・`request_change` | `assessment:<番号>` |

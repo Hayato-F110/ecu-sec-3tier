@@ -45,6 +45,10 @@ const check = (name, fn) =>
     await fn(t);
   });
 
+// 失敗の確かめは、いない利用者で送る。a-editor で送ると、くり返し流したときに回数の制限（SC3-36）で
+// a-editor が10分止まり、ログインの確かめや画面の操作ができなくなる
+const NO_SUCH_USER = "no-such-user@example.com";
+
 const login = (email, password) =>
   fetch(`${BASE}/api/auth/login`, {
     method: "POST",
@@ -67,7 +71,7 @@ describe("nginx（frontend/nginx.conf）", () => {
   });
 
   check("ログインの API も中継する。違うパスワードは 401", async () => {
-    const r = await login("a-editor@example.com", "wrong password");
+    const r = await login(NO_SUCH_USER, "wrong password");
     assert.equal(r.status, 401);
     assert.ok(r.headers.get("content-security-policy")?.startsWith(CSP_START));
   });
@@ -139,7 +143,7 @@ const psql = (sql) =>
 // 相手を名前（api）で呼ぶので、接続元はネットワークの中のこのコンテナのアドレスになる。応答の番号を返す
 const CALL_API = [
   "import json, sys, urllib.error, urllib.request",
-  "body = json.dumps({'email': 'a-editor@example.com', 'password': 'wrong password'}).encode()",
+  `body = json.dumps({'email': '${NO_SUCH_USER}', 'password': 'wrong password'}).encode()`,
   "headers = {'Content-Type': 'application/json', 'X-Forwarded-For': sys.argv[1]}",
   "req = urllib.request.Request('http://api:8000/api/auth/login', body, headers)",
   "try:",
@@ -198,7 +202,7 @@ const loginWithForwardedFor = (base) =>
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Forwarded-For": FAKE_IP },
     body: JSON.stringify({
-      email: "a-editor@example.com",
+      email: NO_SUCH_USER,
       password: "wrong password",
     }),
   });

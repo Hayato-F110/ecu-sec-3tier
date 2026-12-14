@@ -28,6 +28,7 @@ from botocore.exceptions import ClientError
 from sqlalchemy import inspect
 
 from app.dynamo_tables import TableNames
+from app.login_limit import LOCK_TIME, MAX_FAILURES
 from app.models import (
     OPEN_STATUSES,
     Assessment,
@@ -46,6 +47,8 @@ _de = TypeDeserializer()
 
 # 取引に入れられる件数の上限（出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html）
 MAX_TRANSACTION_ITEMS = 100
+# ログインの失敗を数えるとき、同時の要求と重なってやり直す回数の上限（SC3-36）
+COUNT_RETRIES = 20
 
 
 def pad(n: int) -> str:
@@ -118,6 +121,11 @@ def company_key(company_id: int) -> tuple[str, str]:
 
 def user_key(user_id: int) -> tuple[str, str]:
     return f"USER#{user_id}", "META"
+
+
+def login_key(user_id: int) -> tuple[str, str]:
+    """ログインの失敗の数（SC3-36）。利用者の本体（META）とは別の項目にする"""
+    return f"USER#{user_id}", "LOGIN"
 
 
 def uniq_key(kind: str, value: str) -> tuple[str, str]:
@@ -232,6 +240,8 @@ class DynamoRepository:
         self._checked: dict[tuple[str, str], int] = {}
         # commit のあとに書く既読（何度書いても同じ。取引の件数の上限に入れない）
         self._reads: list[dict] = []
+        # commit のあとに、ログインの失敗の数を 0 に戻す利用者（SC3-36）
+        self._logins_to_clear: list[int] = []
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
@@ -422,6 +432,9 @@ class DynamoRepository:
             loaded.rev = 1 if loaded.rev == NEW else loaded.rev + 1
         if self._reads:
             self._write_reads()
+        for user_id in self._logins_to_clear:
+            self._update_login(user_id, "SET failures = :zero REMOVE locked_until", {":zero": 0})
+        self._logins_to_clear = []
         self._pending = []
         self._touched = {}
         self._checked = {}
@@ -548,6 +561,67 @@ class DynamoRepository:
         if user is None or (company_id is not None and user.company_id != company_id):
             return None
         return user
+
+    # ---- ログインの失敗の数（SC3-36） ----
+
+    def _update_login(
+        self, user_id: int, update: str, values: dict[str, Any], condition: str | None = None
+    ) -> bool:
+        """失敗の数の項目を、条件に合うときだけ書き換える（取引の外ですぐ書く）。書いたら True"""
+        pk, sk = login_key(user_id)
+        # 項目がないときに作る形でも、PostgreSQL の行と同じ欄（user_id）を持たせる
+        kwargs: dict[str, Any] = {
+            "TableName": self.names.main,
+            "Key": serialize({"PK": pk, "SK": sk}),
+            "UpdateExpression": update.replace("SET ", "SET user_id = :user, ", 1),
+            "ExpressionAttributeValues": serialize({":user": user_id, **values}),
+        }
+        if condition is not None:
+            kwargs["ConditionExpression"] = condition
+        try:
+            self.client.update_item(**kwargs)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return False
+        return True
+
+    def count_login_attempt(self, user_id: int, *, now: datetime) -> int | None:
+        """読んだ時の数と期限のままなら書く。ほかの要求が先に書いていれば、読み直してやり直す
+        （PostgreSQL の行のロックの代わり。DynamoDB の更新の式には場合分けがないため）"""
+        for _ in range(COUNT_RETRIES):
+            item = self._get(login_key(user_id)) or {}
+            before = int(item.get("failures", 0))
+            locked_until = item.get("locked_until")
+            if locked_until is not None and now < datetime.fromisoformat(locked_until):
+                return None
+            # 期限が過ぎていれば、1回目から数え直す
+            count = 1 if locked_until is not None else before + 1
+            values: dict[str, Any] = {":count": count}
+            if not item:
+                condition = "attribute_not_exists(PK)"
+            else:
+                condition = "failures = :before AND "
+                values[":before"] = before
+                if locked_until is None:
+                    condition += "attribute_not_exists(locked_until)"
+                else:
+                    condition += "locked_until = :old"
+                    values[":old"] = locked_until
+            if count >= MAX_FAILURES:
+                update = "SET failures = :count, locked_until = :until"
+                values[":until"] = _to_attr(now + LOCK_TIME)
+            else:
+                update = "SET failures = :count REMOVE locked_until"
+            if self._update_login(user_id, update, values, condition):
+                return count
+        # 同時の要求が多すぎて数えられない：数えずに照合へ進ませない（止めているときと同じ扱い）
+        return None
+
+    def clear_login_attempts(self, user_id: int) -> None:
+        # 監査ログの取引には入れない（同じ人の同時のログインが数を書いていると、取引ごと断られて
+        # 正しいログインが失敗するため）。取引のあと・この書き込みの前に止まっても、数が残るだけ
+        self._logins_to_clear.append(user_id)
 
     # ---- 監査ログ（別の表。L4） ----
 
