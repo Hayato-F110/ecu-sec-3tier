@@ -218,6 +218,28 @@ def test_確定に失敗しても_古い中身を覚え続けない(data):
     assert repo.max_version(first) == 3
 
 
+def test_ロックの間に新しい版が承認されたら_前の版へのコメントは断られる(data):
+    # コメントは版を書き換えないので、重なりを止めるのは ECU のロック（版の番号の条件）だけ
+    first = data.ecus[0]
+    mine, _ = data.new_repo()
+    mine.lock_ecu(first)
+    version = mine.latest_approved(first).id
+    mine.add_comment(
+        assessment_id=version, item_id=None, parent_id=None,
+        author_id=data.reader, kind="question", body="間に合わない質問",
+    )  # fmt: skip
+    other, _ = data.new_repo()
+    other.lock_ecu(first)
+    draft = other.open_version(first)
+    draft.status, draft.review_status = "approved", "unreviewed"
+    other.commit()
+    with pytest.raises(Conflict):
+        mine.commit()
+    after, _ = data.new_repo()
+    after.latest_approved(first)
+    assert len(after.comments_of_version(version, data.reader)) == 2
+
+
 def test_まだ書いていない版とコメントも見える(data):
     first = data.ecus[0]
     repo, _ = data.new_repo()
