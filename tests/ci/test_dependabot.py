@@ -122,10 +122,12 @@ def test_uv_の版は_Dockerfile_と_CI_で同じ() -> None:
     手で上げるときの食い違いを見る"""
     docker = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     [in_docker] = re.findall(r"^COPY --from=ghcr\.io/astral-sh/uv:(\S+) ", docker, re.MULTILINE)
-    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    # ci.yml と audit.yml（SC3-69）。.yaml も読む
+    flows = (ROOT / ".github" / "workflows").glob("*.y*ml")
     in_ci = [
         step["with"]["version"]
-        for job in ci["jobs"].values()
+        for flow in flows
+        for job in yaml.safe_load(flow.read_text(encoding="utf-8"))["jobs"].values()
         for step in job["steps"]
         if step.get("uses", "").startswith("astral-sh/setup-uv@")
     ]

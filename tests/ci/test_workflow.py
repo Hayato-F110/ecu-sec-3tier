@@ -20,6 +20,18 @@ WORKFLOWS = sorted(
 )
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 GATE = "ci-ok"
+# 流れるきっかけ（ワークフローの名前 → on の中身）。新しいワークフローは、ここに書くまで落ちる
+TRIGGERS = {
+    "ci": {"pull_request": None, "push": {"branches": ["main"]}},
+    # 脆弱性の検査（SC3-69）。main への push では流さない（PR で同じ中身を見ている）
+    "audit": {
+        "pull_request": None,
+        "schedule": [{"cron": "17 7 * * 1", "timezone": "Asia/Tokyo"}],
+        "workflow_dispatch": None,
+    },
+}
+# 集計の job（GATE）を置かないもの：マージの条件にしない（SC3-69 の D2）
+WITHOUT_GATE = {"audit"}
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 # 時間の上限を 30 分より長くしてよい仕事（名前 → 分）。DynamoDB Local で全部の API のテストを
 # 流すと手元で 26 分かかるため、別の仕事にして 45 分までとした
@@ -32,6 +44,7 @@ USES_WITH_VERSION = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$
 #   UPDATE_CI_EXPECTED=1 uv run pytest ../tests/ci
 # で作り直し、見本の差分もレビューする
 EXPECTED = Path(__file__).with_name("ci.expected.json")
+EXPECTED_OF = {"ci.yml": EXPECTED, "audit.yml": EXPECTED.with_name("audit.expected.json")}
 SCANNED = "always() && steps.report.outputs.scanned == 'true'"
 
 
@@ -62,14 +75,15 @@ def problems(flow: dict, text: str) -> list[str]:
     found: list[str] = []
     # YAML 1.1 では on が真偽値の True になる
     on = flow.get("on", flow.get(True))
-    if on != {"pull_request": None, "push": {"branches": ["main"]}}:
-        found.append("きっかけは、絞り込みなしの pull_request と main への push だけ")
+    title = flow.get("name")
+    if title not in TRIGGERS or on != TRIGGERS[title]:
+        found.append("きっかけは、ワークフローごとに決めたもの（TRIGGERS）だけ")
     if flow.get("permissions") != {"contents": "read"}:
         found.append("全体の権限は contents: read だけ")
     pr = "github.event_name == 'pull_request'"
     if flow.get("concurrency") != {
         # main は1回ごとに別の組にする（同じ組だと、待っている実行が次の実行に取り消される）
-        "group": f"ci-${{{{ {pr} && github.ref || github.run_id }}}}",
+        "group": f"{title}-${{{{ {pr} && github.ref || github.run_id }}}}",
         "cancel-in-progress": f"${{{{ {pr} }}}}",
     }:
         found.append("PR の古い実行だけを止める（main は止めない）")
@@ -95,11 +109,12 @@ def problems(flow: dict, text: str) -> list[str]:
             found.append(f"{name}：シェルの決まりを job で変えない")
         if name != GATE and "if" in job:
             found.append(f"{name}：job を条件で飛ばさない")
-    gate = flow["jobs"].get(GATE, {})
-    if sorted(gate.get("needs", [])) != sorted(n for n in flow["jobs"] if n != GATE):
-        found.append("集計の job は、ほかの全部の job を待つ")
-    if gate.get("if") != "always()":
-        found.append("集計の job は、ほかが落ちても必ず動く")
+    if title not in WITHOUT_GATE:
+        gate = flow["jobs"].get(GATE, {})
+        if sorted(gate.get("needs", [])) != sorted(n for n in flow["jobs"] if n != GATE):
+            found.append("集計の job は、ほかの全部の job を待つ")
+        if gate.get("if") != "always()":
+            found.append("集計の job は、ほかが落ちても必ず動く")
     for step in steps_of(flow):
         uses, label = step.get("uses"), step.get("name") or step.get("uses")
         if "run" in step and "${{" in step["run"]:
@@ -214,14 +229,15 @@ def test_loosening_is_found(name: str) -> None:
     assert problems(loose, text) != []
 
 
-def test_whole_workflow_is_the_expected_one() -> None:
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_whole_workflow_is_the_expected_one(path: Path) -> None:
     """検査を消す・弱める・足す変更は、見本の差分としても必ず現れる"""
-    flow = normalized(load(CI)[0])
+    flow, expected = normalized(load(path)[0]), EXPECTED_OF[path.name]
     if os.environ.get("UPDATE_CI_EXPECTED") == "1" and os.environ.get("CI") != "true":
-        EXPECTED.write_text(
+        expected.write_text(
             json.dumps(flow, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-    assert flow == json.loads(EXPECTED.read_text(encoding="utf-8"))
+    assert flow == json.loads(expected.read_text(encoding="utf-8"))
 
 
 REQUIRED_IN_COMPOSE = re.compile(r"\$\{(\w+):\?")
