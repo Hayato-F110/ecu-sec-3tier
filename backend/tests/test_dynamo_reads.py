@@ -133,16 +133,47 @@ def test_ECU_の一覧を1回開くとき_ECU_ごとの読み取りは1回(data)
 def test_未読の数は_その人の_その版の既読だけを引く(data):
     first, second, third = data.ecus
     repo, _ = data.new_repo()
-    version = repo.latest_approved(first).id
-    repo.mark_read(user_id=data.reader, assessment_id=version, up_to_id=data.comments[first][0])
+    for ecu_id, count in ((first, 1), (second, 2)):  # 1つ目は1件、2つ目は全部を読む
+        version = repo.latest_approved(ecu_id).id
+        last = data.comments[ecu_id][count - 1]
+        repo.mark_read(user_id=data.reader, assessment_id=version, up_to_id=last)
     repo.commit()
     repo, _ = data.new_repo()
-    assert open_matrix(repo, data.reader) == {first: 1, second: 2, third: 2}
+    assert open_matrix(repo, data.reader) == {first: 1, third: 2}
     # 1つの ECU だけを数えるとき（画面の未読の数）も同じ
     assert data.new_repo()[0].unread_counts(data.reader, [first]) == {first: 1}
     # ほかの人の既読は数えない。自分で書いたコメントは未読にしない
     assert data.new_repo()[0].unread_counts(data.other, data.ecus) == dict.fromkeys(data.ecus, 2)
     assert data.new_repo()[0].unread_counts(data.author, data.ecus) == {}
+
+
+def test_前の版の既読は_新しい版の未読から引かない(data):
+    first, second, third = data.ecus
+    repo, _ = data.new_repo()
+    old = repo.latest_approved(first)
+    repo.mark_read(
+        user_id=data.reader, assessment_id=old.id, up_to_id=data.comments[first][-1]
+    )  # fmt: skip
+    newer = repo.open_version(first)  # 版2の下書きを承認済みにし、質問を1つ付ける
+    newer.status, newer.review_status = "approved", "unreviewed"
+    repo.add_comment(
+        assessment_id=newer.id, item_id=None, parent_id=None,
+        author_id=data.author, kind="question", body="版2の質問",
+    )  # fmt: skip
+    repo.commit()
+    assert open_matrix(data.new_repo()[0], data.reader) == {first: 1, second: 2, third: 2}
+    assert data.new_repo()[0].unread_counts(data.reader, [first]) == {first: 1}
+
+
+def test_同じ取引の2回目のロックでは読み直さない(data):
+    # 下書きの保存（app/api/ecus.py の save_draft）は、ロックのあと lock=True でもう一度ロックする
+    first = data.ecus[0]
+    repo, client = data.new_repo()
+    repo.lock_ecu(first)
+    repo.open_version(first, lock=True)
+    repo.max_version(first)
+    queries = client.ecu_reads()
+    assert queries == [3]  # ロックの読み取り2回（ECU 本体）と、版とコメントの1回
 
 
 def add_in_other_request(data, ecu_id: int) -> None:

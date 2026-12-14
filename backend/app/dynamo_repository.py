@@ -242,7 +242,9 @@ class DynamoRepository:
 
     def _forget_reads(self) -> None:
         """同じ要求の中で使い回すために覚えた読み取り（SC3-85）を捨てる。確定・取り消しで全部、
-        ECU のロックでその ECU の分を捨てる（古い中身で「承認できるか」などを判断しないため）"""
+        ECU のロックでその ECU の分を捨てる（ロックの間に増えた版を見落とさないため）。
+        すでに読んだ版の中身は、読み直しても最初に読んだもののまま（_remember）。その間にほかの
+        要求が変えていれば、書き込みのときに版の番号（rev）の条件で断られる"""
         # ECU の番号 → 版とコメントの項目
         self._ecu_items: dict[int, list[dict]] = {}
         # 全社の ECU の一覧
@@ -713,10 +715,13 @@ class DynamoRepository:
         return ecu
 
     def lock_ecu(self, ecu_id: int) -> None:
-        self._ecu_items.pop(ecu_id, None)  # ロックの前に読んだ中身は使わない
         company_id = self._ecu_company(ecu_id)
         if company_id is None:
             return
+        # ロックの前に読んだ中身は使わない。この取引ですでにロックしていれば、そのあとに読んだ
+        # 中身なので捨てない（間にほかの要求が変えれば、確定がロックの条件で断られる）
+        if ecu_key(company_id, ecu_id) not in self._touched:
+            self._ecu_items.pop(ecu_id, None)
         self._touch(ecu_key(company_id, ecu_id), Ecu, lambda i: self._ecu_index(from_item(Ecu, i)))
 
     # ---- 版（ECU の区切りの中。入力と保存した人は版の項目の中。K4） ----
