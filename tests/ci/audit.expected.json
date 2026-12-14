@@ -1,0 +1,111 @@
+{
+  "name": "audit",
+  "True": {
+    "pull_request": null,
+    "schedule": [
+      {
+        "cron": "17 7 * * 1",
+        "timezone": "Asia/Tokyo"
+      }
+    ],
+    "workflow_dispatch": null
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
+  },
+  "defaults": {
+    "run": {
+      "shell": "bash"
+    }
+  },
+  "jobs": {
+    "frontend": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node",
+          "with": {
+            "node-version": "26",
+            "package-manager-cache": false
+          }
+        },
+        {
+          "name": "画面の依存（重大さが high 以上なら赤）",
+          "working-directory": "frontend",
+          "run": "npm audit --audit-level=high"
+        }
+      ]
+    },
+    "backend": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "astral-sh/setup-uv",
+          "with": {
+            "version": "0.13.9",
+            "python-version": "3.14",
+            "enable-cache": false,
+            "require-checksums": true
+          }
+        },
+        {
+          "name": "API の依存（既知の脆弱性が1件でもあれば赤）",
+          "working-directory": "backend",
+          "run": "uv audit --locked"
+        }
+      ]
+    },
+    "images": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Trivy を入れる（v0.77.0）",
+          "run": "curl --fail --silent --show-error --location --retry 3 --output trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz\necho \"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz\" | sha256sum --check --strict\nmkdir -p \"$RUNNER_TEMP/trivy\"\ntar -xzf trivy.tar.gz -C \"$RUNNER_TEMP/trivy\" trivy\necho \"$RUNNER_TEMP/trivy\" >> \"$GITHUB_PATH\"\n"
+        },
+        {
+          "name": "自分のイメージを作る",
+          "run": "docker build --tag audit-api backend\ndocker build --tag audit-web frontend\n"
+        },
+        {
+          "name": "API のイメージ",
+          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-api"
+        },
+        {
+          "name": "画面のイメージ",
+          "if": "${{ !cancelled() }}",
+          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-web"
+        },
+        {
+          "name": "PostgreSQL のイメージ（件数だけ）",
+          "if": "${{ !cancelled() }}",
+          "run": "trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json --output postgres.json postgres:18-alpine\njq -r '[.Results[]?.Vulnerabilities[]?.Severity] | \"- PostgreSQL のイメージ（直した版があるもの）：CRITICAL \\(map(select(. == \"CRITICAL\")) | length) 件、HIGH \\(map(select(. == \"HIGH\")) | length) 件\"' postgres.json | tee -a \"$GITHUB_STEP_SUMMARY\"\n"
+        }
+      ]
+    }
+  }
+}
