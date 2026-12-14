@@ -1,6 +1,6 @@
 # 引き継ぎ
 
-最終更新：2026-12-14 17:20 +0900（スプリント8・2日目。5時間の使用量が 94% になったので、保存して止めた。`/end-day` はまだ）
+最終更新：2026-12-14 17:13 +0900（スプリント8・2日目の `/end-day`。5時間の使用量が 94% になったので、保存して止めた）
 
 計画の Day 1〜18 は終わり、完了条件 1〜6 は確認済み。今はスプリント8（12/13〜12/15 23:00。ゴール「プロジェクトの完了 (2回目)」）で、残りの課題を進めている。
 
@@ -13,10 +13,10 @@
 
 | 課題 | 場所 | 残り |
 | --- | --- | --- |
-| SC3-55 | [PR #169](https://github.com/Hayato-F110/ecu-sec-3tier/pull/169) | 17:10 の時点で CI は api-dynamodb だけ実行中、ほかは緑。全部緑になったらオーナーが画面でマージ → 証拠の表 → 完了 |
+| SC3-55 | [PR #169](https://github.com/Hayato-F110/ecu-sec-3tier/pull/169) | CI は全部緑。オーナーが画面でマージ → 証拠の表 → 完了 |
 | SC3-36 | `feature/SC3-36-login-limit`（7fe9017） | レビュー1回目の指摘は直した。画面のテストは直したあとまだ流していない → 件数の更新 → `/code-review` 2回目（上限2回）→ 直しの守りを外す確かめ → 全テスト（両方の DB）→ 3層で確認 → PR |
 | SC3-90 | `feature/SC3-90-review-time`（af0915c） | 実装とテストは済み（Hook のテスト 401 件が通過）→ `/code-review`（2回まで）→ PR |
-| SC3-51 | `feature/SC3-51-save-conflict` | 実装とテストは済み → main の取り込みと件数の更新 → `docs/test-plans/SC3-22.md` の「DynamoDB で流さないテスト」に1件足す → `security-reviewer` と `/code-review`（2回まで）→ 全テスト → 3層で確認 → PR |
+| SC3-51 | `feature/SC3-51-save-conflict`（dbfb02f） | 実装とテストは済み → main の取り込みと件数の更新 → `docs/test-plans/SC3-22.md` の「DynamoDB で流さないテスト」に1件足す → `security-reviewer` と `/code-review`（2回まで）→ 全テスト → 3層で確認 → PR |
 | SC3-62・63 | `feature/SC3-62-keep-comments`（010f4fe） | 実装とテストは済み。守りを外しても落ちなかった所（下の「分かっている弱い点」）を調べる → main の取り込みと件数の更新 → `/code-review` 1回 → 3層のブラウザで3つの場面を確かめる → PR |
 | SC3-85 | `feature/SC3-85-read-once`（e540a37） | レビュー2回は済み。全テストは PostgreSQL が 1637 件通過・1 件飛ばし、DynamoDB は実行の途中（`tmp/s85/full2-ddb-1214.txt`）→ PR の説明（`tmp/pr-sc3-85.md`）に結果を書く → main の取り込みと件数の更新 → PR |
 | SC3-56 | まだ | 1ポイント。上限1時間。ログインした画面でリンクになるかの確かめはオーナーの作業 |
@@ -24,14 +24,13 @@
 
 ## 次にやること（使用量が戻ったら）
 
-1. 裏で流した確かめの結果を読む：SC3-85 の DynamoDB の全テスト、SC3-36 の DynamoDB の関係するテスト（`tmp/s36/fix1-green-ddb-1214.txt`）、SC3-51 と SC3-62 の守りを外す確かめ（`tmp/s51/mutate-1214.txt`・`tmp/s62/mutate-1214.txt`）
+1. 裏で流したテストの結果を読む：SC3-85 の DynamoDB の全テスト（`tmp/s85/full2-ddb-1214.txt`）と、SC3-36 の DynamoDB の関係するテスト（`tmp/s36/fix1-green-ddb-1214.txt`）。途中で切れていたら流し直す
 2. PR を出す：SC3-85 → SC3-90 → SC3-36 → SC3-51 → SC3-62・63
 3. 12/15：SC3-56・47、`/design-decisions`、`/retro`（`tmp/` と古い作業場所の片付けの承認を含む）
-4. 12/14 の `/end-day`（作業日誌がまだ。作業の始まりは 15:51）
 
 ## オーナーにお願いすること
 
-1. [PR #169](https://github.com/Hayato-F110/ecu-sec-3tier/pull/169) を、CI が全部緑になったら GitHub の画面でマージする
+1. [PR #169](https://github.com/Hayato-F110/ecu-sec-3tier/pull/169)（CI は全部緑）を、GitHub の画面でマージする
 2. `.github/workflows/` を変える PR（SC3-36・51・62と63・85・90）も、CI が緑になったら画面でマージする（PR を出したときに知らせる）
 3. `tmp/` と古い作業場所（`.claude/worktrees/`）、ブランチ `SC3-69-red` の片付けの承認（`/retro` で聞く）
 
