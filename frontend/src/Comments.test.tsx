@@ -170,7 +170,7 @@ describe("コメント", () => {
     fireEvent.change(await screen.findByLabelText("回答"), {
       target: { value: "別紙です" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "回答する" }));
+    fireEvent.click(screen.getByRole("button", { name: /^回答する/ }));
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     expect(posts(calls)[0]?.body).toEqual({
       kind: "answer",
@@ -351,7 +351,7 @@ describe("コメント（レビュー1回目の直し）", () => {
     const boxes = await screen.findAllByLabelText("回答");
     fireEvent.change(boxes[0]!, { target: { value: "1つ目の回答" } });
     fireEvent.change(boxes[1]!, { target: { value: "2つ目の書きかけ" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "回答する" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^回答する/ })[0]!);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByDisplayValue("2つ目の書きかけ")).toBeTruthy();
     fireEvent.click(await reloadButton());

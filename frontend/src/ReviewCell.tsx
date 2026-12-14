@@ -1,7 +1,13 @@
 import { useState } from "react";
 
-import { type ReviewIn, reviewEcu } from "./api";
+import { ApiError, type ReviewIn, reviewEcu } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import {
+  type PendingTexts,
+  type Slot,
+  slotKey,
+  usePendingTexts,
+} from "./pendingTexts";
 
 /** API と同じ上限（backend/app/schemas.py の EVIDENCE_MAX）。最後の判断は API */
 const REASON_MAX = 2000;
@@ -12,15 +18,23 @@ export const ReviewCell = ({
   ecuId,
   partNo,
   version,
+  store,
   onDone,
+  onGone,
 }: {
   token: string;
   ecuId: number;
   partNo: string;
   version: number;
+  /** 書きかけの理由の置き場（この行が消えても残る。SC3-62） */
+  store: PendingTexts;
   onDone: () => void;
+  /** 404 で断られた（この ECU は見られなくなった。SC3-63） */
+  onGone: (error: unknown) => void;
 }) => {
-  const [reason, setReason] = useState("");
+  const slot: Slot = { kind: "reason", ecuId, version };
+  const reason = usePendingTexts(store).get(slotKey(slot))?.body ?? "";
+  const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -29,9 +43,16 @@ export const ReviewCell = ({
     setError(null);
     try {
       await reviewEcu(token, ecuId, body);
-      // 成功したら、押せないまま読み直しを待つ（もう一度押させない）
+      // 成功したら、押せないまま読み直しを待つ（もう一度押させない）。
+      // 読み直しに失敗しても、送れたことは分かるようにする（SC3-63）
+      if (body.result === "change_requested") store.removeSent(slot, reason);
+      setSent(true);
       onDone();
     } catch (e: unknown) {
+      if (e instanceof ApiError && e.status === 404) {
+        onGone(e);
+        return;
+      }
       setError(e);
       setSending(false);
     }
@@ -43,6 +64,7 @@ export const ReviewCell = ({
         type="button"
         // 理由を書いたあとの押し間違いを防ぐ（確認は1つの版に1回だけで、取り消せない）
         disabled={sending || reason.trim() !== ""}
+        aria-label={`確認完了：${partNo}`}
         onClick={() => void send({ result: "confirmed", version })}
       >
         確認完了
@@ -54,11 +76,12 @@ export const ReviewCell = ({
         maxLength={REASON_MAX}
         rows={2}
         disabled={sending}
-        onChange={(e) => setReason(e.target.value)}
+        onChange={(e) => store.write(slot, e.target.value)}
       />
       <button
         type="button"
         disabled={sending || reason.trim() === ""}
+        aria-label={`修正依頼：${partNo}`}
         onClick={() =>
           void send({ result: "change_requested", version, reason })
         }
@@ -68,6 +91,7 @@ export const ReviewCell = ({
       {reason.trim() !== "" && (
         <p>確認完了にするときは、理由を消してください</p>
       )}
+      {sent && <p role="status">送りました</p>}
       {error !== null && <ErrorMessage error={error} />}
     </div>
   );
