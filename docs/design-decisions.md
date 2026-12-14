@@ -247,7 +247,7 @@
 
 - **採らなかったら何が起きるか**：画面のボタンを隠すだけだと、`POST /approve` を直接呼んで、申請していない下書きを承認済みにできる。承認待ちの版の中身を、承認者が見たあとに書き換えることもできる
 - **外すと落ちるテスト**：`backend/tests/test_api_workflow.py` の `test_submit_other_than_draft_is_409`・`test_approve_or_reject_other_than_pending_is_409`（計4件）。承認待ちの編集を許すと `backend/tests/test_api_ecus.py::test_save_on_pending_is_409_and_changes_nothing`
-- **守れていないこと**：ロックそのもの（2人が同時に押したとき1つだけ通る）は、外しても落ちるテストが**ない**（ロックを外しても `test_api_workflow.py` の86件がすべて通った）。2つの DB 接続で同時に呼ぶテストを SC3-55 で足す
+- **守れていないこと**：版の行のロックだけを外しても、落ちるテストはない（ECU の行のロックが守るため）。ECU のロックと、両方を外したときは `backend/tests/test_concurrent_approval.py` が落ちる（2026-12-14、SC3-55。それまでは、ロックを全部外してもテストが通っていた）
 - **車載ソフト開発に例えると**：診断セッションの状態遷移を、テスタの画面ではなく ECU 側で確かめる（テスタは何でも送れる）
 - **ISO/SAE 21434・TARA**：改ざん（Tampering）・権限の昇格への管理策
 

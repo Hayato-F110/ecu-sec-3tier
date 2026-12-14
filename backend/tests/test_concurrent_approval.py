@@ -1,7 +1,8 @@
 """承認・差し戻し・メーカーの確認を同時に送っても、1つだけが通る（SC3-55）。
 
 - PostgreSQL：ECU と版の行を先に押さえ、2つの要求がどちらも待つ形になってから放す。ロックを
-  外した実装でも、書き込みの所で待つので、「2つとも通る」という本当の壊れ方で落ちる
+  外した実装でも、書き込みの所で待つので、「2つとも通る」という本当の壊れ方で落ちる。
+  ECU の行だけを押さえる形も流す（版の行のロックが残っていても、ECU のロックを外すと落ちる）
 - DynamoDB：1つ目の要求が確定する直前に、2つ目の要求を最後まで進める
 テストの一覧：docs/test-plans/SC3-55.md
 """
@@ -37,22 +38,31 @@ def second_user(s: Session, like: User) -> User:
     return found
 
 
-def counts(s: Session, version: int) -> dict[str, int]:
-    """版の監査ログ（操作ごと）と、修正依頼のコメントの数"""
-    rows = s.execute(
-        select(AuditLog.action, func.count())
-        .where(AuditLog.target == f"assessment:{version}")
-        .group_by(AuditLog.action)
+def newest(s: Session) -> tuple[int, int]:
+    """監査ログとコメントの、いちばん新しい番号（あとで、増えた分だけを見るため）"""
+    return s.scalar(select(func.max(AuditLog.id))) or 0, s.scalar(select(func.max(Comment.id))) or 0
+
+
+def added(s: Session, before: tuple[int, int]) -> tuple[list, list]:
+    """増えた監査ログ（操作・対象・だれ）と、コメント（番号・版・だれ・本文）"""
+    logs = select(AuditLog.action, AuditLog.target, AuditLog.user_id)
+    comments = select(Comment.id, Comment.assessment_id, Comment.author_id, Comment.body)
+    return (
+        sorted(tuple(r) for r in s.execute(logs.where(AuditLog.id > before[0]))),
+        [tuple(r) for r in s.execute(comments.where(Comment.id > before[1]))],
     )
-    comments = select(func.count()).select_from(Comment)
-    comments = comments.where(Comment.assessment_id == version, Comment.kind == "change_request")
-    return {action: n for action, n in rows} | {"comments": s.scalar(comments) or 0}
 
 
 def send_both(
-    eng: Engine, ecu_id: int, version: int, users: list[int], requests: list[tuple[str, Any]]
+    eng: Engine,
+    ecu_id: int,
+    version: int | None,
+    users: list[int],
+    requests: list[tuple[str, Any]],
 ) -> int:
-    """2人が同時に送る。片方が 200、もう片方が 409 になることを確かめ、通った方の番号を返す"""
+    """2人が同時に送る。片方が 200、もう片方が 409 になることを確かめ、通った方の番号を返す。
+    version が None なら、ECU の行だけを押さえる"""
+    assert users[0] != users[1]
     client, maker = client_on(eng), sessionmaker(eng)
     with maker() as s:
         api = sql_api(client, s)
@@ -66,27 +76,41 @@ def send_both(
     threads = [threading.Thread(target=run, args=(n,)) for n in (0, 1)]
     with eng.connect() as holder:
         holder.execute(text("SELECT 1 FROM ecus WHERE id = :i FOR UPDATE"), {"i": ecu_id})
-        holder.execute(text("SELECT 1 FROM assessments WHERE id = :i FOR UPDATE"), {"i": version})
+        if version is not None:
+            lock = text("SELECT 1 FROM assessments WHERE id = :i FOR UPDATE")
+            holder.execute(lock, {"i": version})
         for t in threads:
             t.start()
-        wait_for_lock_waiters(eng, 2)
-        holder.rollback()
-    for t in threads:
-        t.join(timeout=30)
+        try:
+            wait_for_lock_waiters(eng, 2)
+        finally:
+            # 落ちるときも、2つの終わりを待つ（残った要求が、次のテストの版を変えないように）
+            holder.rollback()
+            for t in threads:
+                t.join(timeout=30)
     assert sorted(results.values()) == [200, 409], results
     return next(n for n, status in results.items() if status == 200)
 
 
+# 3つ目の値：版の行も押さえるか（押さえないのは、ECU の行のロックで待つことの確かめ）
 @pytest.mark.parametrize(
-    "actions", [("approve", "approve"), ("reject", "reject"), ("approve", "reject")]
+    ("first", "second", "hold_version"),
+    [
+        ("approve", "approve", True),
+        ("reject", "reject", True),
+        ("approve", "reject", True),
+        ("approve", "approve", False),
+    ],
 )
 def test_承認と差し戻しは1つだけが通る(
     concurrent_engine: Engine,  # noqa: F811
-    actions: tuple[str, str],
+    first: str,
+    second: str,
+    hold_version: bool,
 ) -> None:
     maker = sessionmaker(concurrent_engine)
     with maker() as s:
-        # 承認待ちの版を1つ使う（ダミーデータの中に3つ以上ある。1回の確かめで1つ使い切る）
+        # 承認待ちの版を1つ使い切る
         version = s.scalars(
             select(Assessment).where(Assessment.status == "pending").order_by(Assessment.id)
         ).first()
@@ -94,17 +118,21 @@ def test_承認と差し戻しは1つだけが通る(
         submitter = s.get(User, version.submitted_by)
         assert submitter is not None
         approver = s.scalars(
-            select(User).where(User.company_id == submitter.company_id, User.role == "approver")
+            select(User)
+            .where(User.company_id == submitter.company_id, User.role == "approver")
+            .order_by(User.id)
         ).first()
         assert approver is not None
         users = [approver.id, second_user(s, approver).id]
         s.commit()
         version_id, ecu_id = version.id, version.ecu_id
-        before = counts(s, version_id)
+        before = newest(s)
 
+    actions = (first, second)
     bodies = {"approve": lambda n: None, "reject": lambda n: {"reason": REASONS[n]}}
     requests = [(f"/api/ecus/{ecu_id}/{a}", bodies[a](n)) for n, a in enumerate(actions)]
-    won = send_both(concurrent_engine, ecu_id, version_id, users, requests)
+    held = version_id if hold_version else None
+    won = send_both(concurrent_engine, ecu_id, held, users, requests)
 
     with maker() as s:
         after = s.get(Assessment, version_id)
@@ -113,18 +141,28 @@ def test_承認と差し戻しは1つだけが通る(
             assert (after.status, after.approved_by) == ("approved", users[won])
         else:
             assert (after.status, after.reject_reason) == ("rejected", REASONS[won])
-        # 監査ログは、通った操作の1行だけが増える
-        expected = before | {actions[won]: before.get(actions[won], 0) + 1}
-        assert counts(s, version_id) == expected
+        # 監査ログは、通った人の通った操作の1行だけが増える
+        log = (actions[won], f"assessment:{version_id}", users[won])
+        assert added(s, before) == ([log], [])
 
 
 CONFIRM, CHANGE = "confirmed", "change_requested"
 
 
-@pytest.mark.parametrize("results", [(CONFIRM, CONFIRM), (CHANGE, CHANGE), (CONFIRM, CHANGE)])
+@pytest.mark.parametrize(
+    ("first", "second", "hold_version"),
+    [
+        (CONFIRM, CONFIRM, True),
+        (CHANGE, CHANGE, True),
+        (CONFIRM, CHANGE, True),
+        (CONFIRM, CONFIRM, False),
+    ],
+)
 def test_メーカーの確認は1つだけが通る(
     concurrent_engine: Engine,  # noqa: F811
-    results: tuple[str, str],
+    first: str,
+    second: str,
+    hold_version: bool,
 ) -> None:
     maker = sessionmaker(concurrent_engine)
     with maker() as s:
@@ -136,13 +174,14 @@ def test_メーカーの確認は1つだけが通る(
         ).first()
         assert version is not None
         version.review_status, version.reviewed_by, version.reviewed_at = "unreviewed", None, None
-        reviewer = s.scalars(select(User).where(User.role == "reviewer")).first()
+        reviewer = s.scalars(select(User).where(User.role == "reviewer").order_by(User.id)).first()
         assert reviewer is not None
         users = [reviewer.id, second_user(s, reviewer).id]
         s.commit()
         version_id, ecu_id, number = version.id, version.ecu_id, version.version
-        before = counts(s, version_id)
+        before = newest(s)
 
+    results = (first, second)
     requests = [
         (
             f"/api/matrix/ecus/{ecu_id}/review",
@@ -150,23 +189,23 @@ def test_メーカーの確認は1つだけが通る(
         )
         for n, r in enumerate(results)
     ]
-    won = send_both(concurrent_engine, ecu_id, version_id, users, requests)
+    held = version_id if hold_version else None
+    won = send_both(concurrent_engine, ecu_id, held, users, requests)
 
     with maker() as s:
         after = s.get(Assessment, version_id)
         assert after is not None
         assert (after.review_status, after.reviewed_by) == (results[won], users[won])
-        action = {CONFIRM: "confirm", CHANGE: "request_change"}[results[won]]
-        expected = before | {action: before.get(action, 0) + 1}
-        if results[won] == CHANGE:  # 修正依頼のコメントは、通った人の理由の1件だけ
-            expected["comments"] += 1
-            newest = s.scalars(
-                select(Comment.body)
-                .where(Comment.assessment_id == version_id, Comment.kind == "change_request")
-                .order_by(Comment.id.desc())
-            ).first()
-            assert newest == REASONS[won]
-        assert counts(s, version_id) == expected
+        logs, comments = added(s, before)
+        target, user = f"assessment:{version_id}", users[won]
+        if results[won] == CONFIRM:
+            assert (logs, comments) == ([("confirm", target, user)], [])
+        else:  # 修正依頼は、通った人の理由のコメント1件と、監査ログ2行
+            assert [c[1:] for c in comments] == [(version_id, user, REASONS[won])]
+            assert logs == [
+                ("comment_change_request", f"comment:{comments[0][0]}", user),
+                ("request_change", target, user),
+            ]
 
 
 # ---- DynamoDB ----
@@ -226,8 +265,9 @@ def dynamo_both(dynamo_tables, ecu_id: int, users: list[int], calls: list[Callab
     assert first.overtake is None  # 2人目が間に入った
 
 
-def dynamo_actions(repo: DynamoRepository) -> list[str]:
-    return [log.action for log, _, _ in repo.audit_logs_before(before_id=None, limit=10)]
+def dynamo_logs(repo: DynamoRepository) -> list[tuple[str, int | None]]:
+    rows = repo.audit_logs_before(before_id=None, limit=10)
+    return [(log.action, log.user_id) for log, _, _ in rows]
 
 
 def test_DynamoDB_でも承認は1つだけが通る(dynamo_tables) -> None:
@@ -236,7 +276,7 @@ def test_DynamoDB_でも承認は1つだけが通る(dynamo_tables) -> None:
     repo = DynamoRepository(*dynamo_tables)
     after = repo.latest_approved(ecu_id)
     assert after is not None and after.approved_by == users[1]
-    assert dynamo_actions(repo) == ["approve"]
+    assert dynamo_logs(repo) == [("approve", users[1])]
 
 
 def test_DynamoDB_でも承認と差し戻しは1つだけが通る(dynamo_tables) -> None:
@@ -250,7 +290,7 @@ def test_DynamoDB_でも承認と差し戻しは1つだけが通る(dynamo_table
     after = repo.open_version(ecu_id)
     assert after is not None and (after.status, after.reject_reason) == ("rejected", REASONS[1])
     assert repo.latest_approved(ecu_id) is None
-    assert dynamo_actions(repo) == ["reject"]
+    assert dynamo_logs(repo) == [("reject", users[1])]
 
 
 def test_DynamoDB_でもメーカーの確認は1つだけが通る(dynamo_tables) -> None:
@@ -271,4 +311,4 @@ def test_DynamoDB_でもメーカーの確認は1つだけが通る(dynamo_table
     assert (after.review_status, after.reviewed_by) == ("confirmed", users[1])
     # 断られた修正依頼のコメントも監査ログも残らない
     assert repo.comments_of_version(version_id, users[0]) == []
-    assert dynamo_actions(repo) == ["confirm"]
+    assert dynamo_logs(repo) == [("confirm", users[1])]
