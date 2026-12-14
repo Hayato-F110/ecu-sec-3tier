@@ -207,13 +207,17 @@ def test_確定と取り消しのあとは読み直す(data, finish):
 
 def test_確定に失敗しても_古い中身を覚え続けない(data):
     first = data.ecus[0]
-    repo, _ = data.new_repo()
+    repo, client = data.new_repo()
     repo.lock_ecu(first)
     assert repo.max_version(first) == 2
     add_in_other_request(data, first)
     repo.create_version(first, 3)  # 同じ番号の版が、先に作られている
     with pytest.raises(Conflict):
         repo.commit()
+    # 取り消し（rollback は全部を捨てる）の前でも、覚えた中身ではなく読み直す
+    [before] = client.ecu_reads()
+    repo.max_version(first)
+    assert client.ecu_reads() == [before + 1]
     repo.rollback()
     assert repo.max_version(first) == 3
 
