@@ -159,9 +159,10 @@ def ignore_problems(listed: object, today: datetime.date) -> list[str]:
         if not str(entry.get("statement") or "").strip():
             found.append(f"{name}：理由がない")
         until = entry.get("expired_at")
-        if not isinstance(until, datetime.date):
-            found.append(f"{name}：期限がない")
-        elif until < today:
+        # 時刻つき（datetime）も date の仲間なので、型そのものを見る
+        if type(until) is not datetime.date:
+            found.append(f"{name}：期限がない（年-月-日 で書く）")
+        elif until <= today:  # Trivy は期限の日の 0 時（UTC）から外さなくなる
             found.append(f"{name}：期限が過ぎた")
         if set(entry) - {"id", "statement", "expired_at", "paths", "purls"}:
             found.append(f"{name}：知らない欄がある")
@@ -174,7 +175,7 @@ def test_ignored_vulnerabilities_have_reason_and_deadline() -> None:
 
 
 TODAY = datetime.date(2026, 12, 14)
-GOOD = "{id: CVE-2026-1, statement: 使っていない, expired_at: 2026-12-14}"
+GOOD = "{id: CVE-2026-1, statement: 使っていない, expired_at: 2026-12-15}"
 
 
 def ignored(entry: str) -> list[str]:
@@ -191,20 +192,21 @@ def test_good_ignore_entry_passes() -> None:
         ("id: CVE-2026-1, ", "", "番号がない"),
         ("statement: 使っていない, ", "", "理由がない"),
         ("使っていない", "''", "理由がない"),
-        (", expired_at: 2026-12-14", "", "期限がない"),
-        ("2026-12-14", "いつか", "期限がない"),
-        ("2026-12-14", "2026-12-13", "期限が過ぎた"),
+        (", expired_at: 2026-12-15", "", "期限がない"),
+        ("2026-12-15", "いつか", "期限がない"),
+        ("2026-12-15", "2026-12-15T00:00:00Z", "期限がない"),
+        ("2026-12-15", "2026-12-14", "期限が過ぎた"),
         ("statement:", "note: x, statement:", "知らない欄がある"),
     ],
 )
 def test_bad_ignore_entry_is_found(old: str, new: str, reason: str) -> None:
     [problem] = ignored(GOOD.replace(old, new))
-    assert problem.endswith(reason)
+    assert reason in problem
 
 
 def test_no_other_place_changes_the_checks() -> None:
     """道具が自動で読む別の設定で、検査を緩めない"""
-    for name in (".trivyignore", "trivy.yaml"):
+    for name in (".trivyignore", "trivy.yaml", "uv.toml", "backend/uv.toml"):
         assert not (ROOT / name).exists(), name
     npmrc = (ROOT / "frontend" / ".npmrc").read_text(encoding="utf-8")
     assert not re.search(r"^\s*(audit|omit|production|only)", npmrc, re.MULTILINE)

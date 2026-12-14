@@ -83,7 +83,8 @@ jobs:
       - name: 画面のイメージ
         if: ${{ !cancelled() }} # API のイメージが赤でも調べる
         run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml --show-suppressed --exit-code 1 audit-web
-      # 外から取るイメージは、直すのが配布元なので赤にしない。件数だけを結果のまとめに出す
+      # 外から取るイメージは、直すのが配布元なので、脆弱性があっても赤にしない。件数だけを結果のまとめに出す。
+      # イメージが取れない・調べられないときは赤になる（0件と取り違えないため）
       - name: PostgreSQL のイメージ（件数だけ）
         if: ${{ !cancelled() }}
         run: |
