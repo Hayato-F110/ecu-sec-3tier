@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import { before, describe, it } from "node:test";
 import { composeConfig, fixedWebAddresses } from "../compose/config.mjs";
 
@@ -116,7 +117,6 @@ describe("nginx（frontend/nginx.conf）", () => {
 // 信じないアドレスに当たったところを接続元にする。左に書かれた嘘のアドレスは使わない。
 // 出典：https://uvicorn.dev/settings/ ・ https://uvicorn.dev/deployment/
 const FAKE_IP = "203.0.113.9"; // 説明用のアドレス（RFC 5737）。どこにも届かない
-const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 
 const docker = (args) =>
   execFileSync("docker", ["compose", ...args], {
@@ -135,6 +135,25 @@ const psql = (sql) =>
     `psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "${sql}"`,
   ]).trim();
 
+// API は PC に公開していない（SC3-41）ので、API のコンテナの中から、nginx を通さずに API を呼ぶ。
+// 相手を名前（api）で呼ぶので、接続元はネットワークの中のこのコンテナのアドレスになる。応答の番号を返す
+const CALL_API = [
+  "import json, sys, urllib.error, urllib.request",
+  "body = json.dumps({'email': 'a-editor@example.com', 'password': 'wrong password'}).encode()",
+  "headers = {'Content-Type': 'application/json', 'X-Forwarded-For': sys.argv[1]}",
+  "req = urllib.request.Request('http://api:8000/api/auth/login', body, headers)",
+  "try:",
+  "    print(urllib.request.urlopen(req, timeout=10).status)",
+  "except urllib.error.HTTPError as e:",
+  "    print(e.code)",
+].join("\n");
+const loginInsideApi = () =>
+  Number(docker(["exec", "-T", "api", "python", "-c", CALL_API, FAKE_IP]).trim());
+
+// PC から来た接続の接続元：ネットワークの入口（gateway）のアドレス。Docker Desktop では PC から来た接続が
+// すべてここに見える（docker-compose.yml の FORWARDED_ALLOW_IPS の説明）
+const gateway = () => composeConfig().networks.default.ipam.config[0].gateway;
+
 const lastAuditId = () =>
   Number(psql("SELECT coalesce(max(id), 0) FROM audit_logs"));
 const auditIpsAfter = (id) =>
@@ -144,8 +163,8 @@ const auditIpsAfter = (id) =>
     .split("\n")
     .filter((s) => s !== "");
 
-// 動いている web のコンテナの、つながっているすべてのネットワークの上のアドレス
-const webAddresses = (id) =>
+// 動いているコンテナの、つながっているすべてのネットワークの上のアドレス
+const addresses = (id) =>
   execFileSync(
     "docker",
     [
@@ -192,7 +211,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
       const nginx = [
         ...new Set([
           ...fixedWebAddresses(composeConfig()),
-          ...webAddresses(webId),
+          ...addresses(webId),
         ]),
       ];
       assert.ok(nginx.length > 0, "nginx のアドレスが分からないまま比べない");
@@ -208,14 +227,8 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
         "nginx から来た X-Forwarded-For を読んで、nginx の向こうの接続元を残す",
       );
 
-      // 「違う」だけでなく「正しい値」か：同じ PC から API を直接呼んだときの接続元と同じになる
-      // （Docker Desktop ではどちらもネットワークの入口のアドレス）
-      const before2 = lastAuditId();
-      const direct = await loginWithForwardedFor(API_BASE);
-      assert.equal(direct.status, 401);
-      const directIps = auditIpsAfter(before2);
-      assert.equal(directIps.length, 1, "ログインの失敗が1行だけ増える");
-      assert.equal(ips[0], directIps[0], "nginx 経由でも、直接呼んだときと同じ接続元が残る");
+      // 「違う」だけでなく「正しい値」か：PC から来た接続の接続元（ネットワークの入口）が残る
+      assert.equal(ips[0], gateway(), "nginx に届いた接続元が残る");
     },
   );
 
@@ -223,7 +236,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
   // 入力の中身は変わらず、監査ログに save_draft が1行増えるだけ。パスワードを渡したときだけ動く。
   // 注意：読んでから保存し直すまでの数秒の間に画面で同じ下書きを保存すると、その入力を古い値で上書きする。流す間は画面で保存しない
   checkDocker(
-    "nginx 経由で保存：監査ログの ip は嘘のアドレスでも nginx のアドレスでもなく、直接つないだときの接続元",
+    "nginx 経由で保存：監査ログの ip は嘘のアドレスでも nginx のアドレスでもなく、nginx に届いた接続元",
     async (t, webId) => {
       const password = process.env.SEED_USER_PASSWORD;
       if (!password) return t.skip("SEED_USER_PASSWORD が渡されていない");
@@ -257,22 +270,10 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
       const nginx = [
         ...new Set([
           ...fixedWebAddresses(composeConfig()),
-          ...webAddresses(webId),
+          ...addresses(webId),
         ]),
       ];
       assert.ok(nginx.length > 0, "nginx のアドレスが分からないまま比べない");
-      // 比べる相手：API を直接呼んだときの接続元。存在しない利用者で失敗させる
-      // （SC3-36 でログインの回数の制限が入っても、a-editor が締め出されないように）
-      const before0 = lastAuditId();
-      const directRes = await fetch(`${API_BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "no-such-user@example.com", password: "x" }),
-      });
-      assert.equal(directRes.status, 401);
-      const [direct] = auditIpsAfter(before0);
-      assert.ok(direct, "直接呼んだときの接続元が監査ログに残る");
-
       const before = lastAuditId();
       const put = await fetch(`${BASE}/api/ecus/${target.id}/draft`, {
         method: "PUT",
@@ -290,25 +291,48 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
         .split("\n")
         .filter((s) => s !== "");
       assert.equal(ip.length, 1, "保存の監査ログが1行だけ増える");
-      t.diagnostic(`保存の接続元：${ip[0]}（直接：${direct}、nginx：${nginx.join(", ")}）`);
+      t.diagnostic(`保存の接続元：${ip[0]}（入口：${gateway()}、nginx：${nginx.join(", ")}）`);
       assert.notEqual(ip[0], FAKE_IP, "左に書かれた嘘のアドレスを信じない");
       assert.ok(!nginx.includes(ip[0]), "nginx のアドレスではない");
-      assert.equal(ip[0], direct, "直接つないだときと同じ接続元（ブラウザ側）");
+      assert.equal(ip[0], gateway(), "nginx に届いた接続元（ブラウザ側）");
     },
   );
 
-  // 直しそのものではなく、信じる相手を広げすぎた設定（"*" や、入口を含む範囲）を見張る
+  // 信じる相手を広げすぎた設定のうち、"*" と、ほかのコンテナを含む範囲を見張る。
+  // 入口だけを足した設定は、ここでは見つからない。tests/compose（CI で流れる）が見張る
   checkDocker(
-    "API を直接呼んだとき（8000番）：X-Forwarded-For を信じない",
+    "nginx を通さずに API を呼んだとき（コンテナの中から）：X-Forwarded-For を信じない",
     async () => {
       const before = lastAuditId();
-      const r = await loginWithForwardedFor(API_BASE);
-      assert.equal(r.status, 401);
+      assert.equal(loginInsideApi(), 401);
       const ips = auditIpsAfter(before);
       assert.equal(ips.length, 1, "ログインの失敗が1行だけ増える");
+      const own = addresses(docker(["ps", "-q", "api"]).trim());
+      assert.ok(own.includes(ips[0]), `呼んだコンテナのアドレスが残る：${ips[0]}（${own.join(", ")}）`);
       assert.notEqual(ips[0], FAKE_IP, "nginx 以外から来たヘッダーは使わない");
     },
   );
+});
+
+// ---- SC3-41：API（8000番）には、PC から直接つながらない。入口は nginx だけ ----
+describe("API への直接の入口（SC3-41）", () => {
+  for (const host of ["127.0.0.1", "::1"])
+    check(`PC から ${host} の 8000番にはつながらない`, async () => {
+      const error = await new Promise((resolve) => {
+        const socket = net.connect({ host, port: 8000 });
+        socket.on("connect", () => {
+          socket.destroy();
+          resolve("つながった");
+        });
+        socket.on("error", (e) => resolve(e.code));
+        socket.setTimeout(5000, () => {
+          socket.destroy();
+          resolve("時間切れ");
+        });
+      });
+      // つながったら落とす。PC のほかのソフトが 8000番を使っているときも落ちる（止めてから流す）
+      assert.ok(["ECONNREFUSED", "EADDRNOTAVAIL"].includes(error), `8000番の結果：${error}`);
+    });
 });
 
 // ---- SC3-29：nginx は決めた Host 名（127.0.0.1・localhost）だけに応答する ----

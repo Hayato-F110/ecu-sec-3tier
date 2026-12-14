@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
-import { composeConfig, dbUserProblems, forwardedProblems, imageProblems, readConfig } from "./config.mjs";
+import { composeConfig, dbUserProblems, forwardedProblems, imageProblems, portProblems, readConfig } from "./config.mjs";
 
 describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS）", () => {
   it("nginx（web）の固定のアドレス1つだけで、ほかの書き方で上書きしていない", (t) => {
@@ -74,6 +74,61 @@ describe("API が中継のヘッダーを信じる相手（FORWARDED_ALLOW_IPS�
       const config = good();
       change(config);
       assert.notDeepEqual(forwardedProblems(config), []);
+    });
+});
+
+describe("PC に公開するポート（SC3-41）", () => {
+  it("画面と API の入口は nginx だけ（API は公開しない）。公開するものは 127.0.0.1 だけ", (t) => {
+    // "*"：どの profile のサービスも出す（profile を付けたサービスが公開しても見つけるため）
+    const read = readConfig({ read: () => composeConfig({ ...process.env, COMPOSE_PROFILES: "*" }) });
+    if (read.skip) return t.skip(read.skip);
+    assert.deepEqual(portProblems(read.config), []);
+  });
+
+  it("npm run dev の /api/ の中継先は、公開している入口（nginx の 8080番）", () => {
+    const vite = readFileSync(new URL("../../frontend/vite.config.ts", import.meta.url), "utf8");
+    assert.match(vite, /proxy: \{ "\/api\/": "http:\/\/127\.0\.0\.1:8080" \}/);
+  });
+
+  it("API だけを PC で動かす案内は、中継のヘッダー（X-Forwarded-For）を信じない指定を付ける", () => {
+    for (const path of ["docker-compose.yml", "backend/app/main.py"]) {
+      const text = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+      const lines = text.split("\n").filter((line) => line.includes("uv run uvicorn"));
+      assert.ok(lines.length > 0, `${path} に案内がない`);
+      for (const line of lines) assert.match(line, / --no-proxy-headers( |$)/, path);
+    }
+  });
+
+  // 見張りそのものの確かめ：1つずつ緩めると、必ず見つかる
+  const port = (published, target, host_ip = "127.0.0.1") => ({ published, target, host_ip });
+  const good = () => ({
+    services: {
+      db: { ports: [port("5432", 5432)] },
+      dynamodb: { ports: [port("8001", 8000)] },
+      migrate: {},
+      api: {},
+      web: { ports: [port("8080", 80)] },
+    },
+  });
+  const loosen = {
+    "API を公開する": (c) => (c.services.api.ports = [port("8000", 8000)]),
+    "API を空いた番号で公開する": (c) => (c.services.api.ports = [{ target: 8000 }]),
+    "API が PC のネットワークを使う": (c) => (c.services.api.network_mode = "host"),
+    "画面をほかの機械にも公開する": (c) => (c.services.web.ports = [{ published: "8080", target: 80 }]),
+    "画面の入口を足す": (c) => c.services.web.ports.push(port("8000", 80)),
+    "決めていないサービスが公開する": (c) => (c.services.proxy = { ports: [port("8000", 80)] }),
+    "画面のつなぎ先を間違える": (c) => (c.services.web.ports = [port("8080", 8081)]),
+    "画面の公開をなくす": (c) => delete c.services.web.ports,
+    "画面のサービスがない": (c) => delete c.services.web,
+  };
+  it("緩めていない見本は通る", () => {
+    assert.deepEqual(portProblems(good()), []);
+  });
+  for (const [name, change] of Object.entries(loosen))
+    it(`緩めると見つかる：${name}`, () => {
+      const config = good();
+      change(config);
+      assert.notDeepEqual(portProblems(config), []);
     });
 });
 

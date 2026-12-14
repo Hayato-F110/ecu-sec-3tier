@@ -131,3 +131,10 @@ def test_uv_の版は_Dockerfile_と_CI_で同じ() -> None:
     ]
     assert in_ci
     assert set(in_ci) == {in_docker}
+
+
+def test_dependabot_の題の先頭は依存の更新の課題のキーにする() -> None:
+    """仮の文字（SC3-TBD）のままだと、PR とコミットが Jira の課題につながらない（SC3-89）"""
+    updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
+    prefixes = {u["package-ecosystem"]: u["commit-message"]["prefix"] for u in updates}
+    assert prefixes == dict.fromkeys(prefixes, "SC3-89")
