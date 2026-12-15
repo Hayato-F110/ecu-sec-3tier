@@ -645,6 +645,19 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(reviewDecision({ ...base, entries: [...noTime, commit], prBody: TABLE, branchStart }).block, true);
       assert.equal(past(noTime, { prBody: TABLE }), true);
     });
+    // レビュー1回目の指摘1：git の時刻は秒で切り捨てる。09:00:00.800 のコミットは 09:00:00 になるので、
+    // 09:00:00.300 に出た結果を「コミットのあと」とみなすと、レビューのあとの直しを通してしまう
+    test("A6 結果がコミットと同じ秒の中なら、コミットのあとと数えない（git の時刻は秒で切り捨て）", () => {
+      const sameSecond = timed("2026-11-22T08:59:50Z", "2026-11-22T09:00:00.300Z");
+      // 最後のコミット（09:00:00）と同じ秒：表がなければ止める
+      assert.equal(past(sameSecond), true);
+      // ブランチの最初のコミットと同じ秒：表があっても、このブランチのレビューと数えない
+      assert.equal(past(sameSecond, { prBody: TABLE }), true);
+      assert.equal(reviewDecision({ ...base, entries: [...sameSecond, commit], prBody: TABLE, branchStart }).block, true);
+      // 次の秒に出た結果は数える
+      const nextSecond = timed("2026-11-22T08:59:50Z", "2026-11-22T09:00:01Z");
+      assert.equal(past(nextSecond), false);
+    });
   });
 
   // SC3-48：前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）

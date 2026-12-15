@@ -31,7 +31,9 @@
 // nori-adventure（NORI-78）から引き継いだ。テストは tests/hooks/。
 // レビューの時刻（SC3-90。2026-12-14 にオーナーが承認）：git のコミットの時刻とは、レビューの「結果」の時刻で
 // 比べる。「呼び出し」の時刻は Claude が書いた時刻なので、コミットと同じ返答で続けて呼ぶと、実行の順と逆になる
-// （12/13 の SC3-28 で、レビュー済みの PR を3回止めた）。ブランチの切り替えとは、どちらも呼び出しの時刻で比べる
+// （12/13 の SC3-28 で、レビュー済みの PR を3回止めた）。ブランチの切り替えとは、どちらも呼び出しの時刻で比べる。
+// 「結果」の時刻は Skill の道具が返った時刻。別の作業として動くレビュー（今の /code-review）では終わった時刻だが、
+// その場で手順を読み込む形なら読み込んだ時刻になり、レビューの途中のコミットを見分けられない（レビュー1回目の指摘2）
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
 // 表のコミットが最後のレビューのあとのコミットを全部覆っているか（オーナーが表を見て判断する）。
@@ -298,7 +300,9 @@ export const reviewDecision = ({
   const inWorktree = place.includes("/.claude/worktrees/");
   const start = Date.parse(branchStart ?? "");
   // 時刻の使い分け（SC3-90）：git の時刻とは結果の時刻、記録の中の切り替えとは呼び出しの時刻で比べる
-  const doneTime = (r) => r.doneAt;
+  // git の時刻は秒で切り捨てるので、結果が git の時刻の次の秒より前なら「あと」と数えない（レビュー1回目の指摘1。
+  // 09:00:00.800 のコミットは git では 09:00:00 になり、09:00:00.300 の結果のほうがあとに見えるため）
+  const afterGit = (r, gitTime) => r.doneAt >= gitTime + 1000;
   const callTime = (r) => Date.parse(r.entry?.timestamp ?? "");
   // どの会話の記録でも、PR の場所で最後に切り替えた時刻（引数なしの前の会話のレビューは、これより後だけ数える。レビュー2回目の1）
   const lastSwitchAt = Math.max(...[
@@ -309,16 +313,16 @@ export const reviewDecision = ({
   const pastReviews = pastEntries
     .flatMap((list) => reviewsAt(talkOnly(list), place, null, branch, root))
     // 対象のブランチを指したレビューは、記録のブランチ名より引数を使う（SC3-66・76）
-    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && doneTime(r) > start)
+    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && afterGit(r, start))
     .filter((r) => r.target !== null || !(callTime(r) <= lastSwitchAt));
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = within(commitPlace(command, cwd), place);
-  if (!commitsNow && pastReviews.some((r) => doneTime(r) > Date.parse(lastCommitAt ?? ""))) return { block: false, reason: "" };
+  if (!commitsNow && pastReviews.some((r) => afterGit(r, Date.parse(lastCommitAt ?? "")))) return { block: false, reason: "" };
   // 最後のレビューのあとに直した PR（2026-11-22 にオーナーが決めた。nori の NORI-83 の残り）：
   // このブランチの最初のコミット（branchStart）よりあとに、その場所でレビューを1回以上していて、PR の説明に
   // 「直しの証拠の表」があれば通す（オーナーが表で判断する）。前の PR のときのレビューは数えない（/code-review の指摘 1）。
   // branchStart が分からないときは、例外を使わない（安全な側）
-  const reviewedOnBranch = pastReviews.length > 0 || reviews.some((r) => doneTime(r) > start);
+  const reviewedOnBranch = pastReviews.length > 0 || reviews.some((r) => afterGit(r, start));
   if (reviewedOnBranch && hasFixEvidenceTable(prBody)) return { block: false, reason: "" };
   return {
     block: true,
