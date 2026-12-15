@@ -197,6 +197,36 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     expect(onDraftChange).toHaveBeenLastCalledWith(null);
   });
 
+  // レビュー1回目の指摘1：版が変わっていたら（申請・承認されて承認済みになった、次の版の下書きができた）、
+  // 古い版に打った入力を欄に戻さない（ログインの期限切れで預かった入力を戻すときと同じ決まり）
+  it.each([
+    [
+      "承認済みになった",
+      like(view(SECOND, ["先の人1", "元2"], "approved"), {}),
+    ],
+    [
+      "次の版の下書きができた",
+      like(view(SECOND, ["先の人1", "元2"]), {
+        assessment: like(real.assessment!, {
+          id: 8,
+          version: 3,
+          status: "draft",
+        }),
+      }),
+    ],
+  ])(
+    "版が変わっていたら（%s）、欄は今の値にし、保存できなかった入力を文で出す",
+    async (_, latest) => {
+      const { user } = await open([ok(BEFORE), conflict, ok(latest)]);
+      await type(user, "セキュアブート", "私");
+      await user.click(button());
+      expect(await screen.findByText(/保存できなかった入力/)).toBeTruthy();
+      expect(screen.getByText("セキュアブート：対応済み／私")).toBeTruthy();
+      expect(box("セキュアブート").value).toBe("先の人1");
+      expect(screen.queryByText(/あなたの入力は残しています/)).toBeNull();
+    },
+  );
+
   it("409 のあとの読み直しに失敗したら、409 の理由を出し、入力は残す", async () => {
     const { user } = await open([
       ok(BEFORE),
@@ -240,6 +270,31 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     await user.click(button());
     await screen.findByText("保存しました");
     expect(sent().map((b) => b.revision)).toEqual([FIRST, SECOND]);
+  });
+
+  // レビュー1回目の指摘2：戻した入力では始めた時の値が分からないので、「ほかの人も変えた」と言い切らない
+  it("預かった入力を戻したあとの 409 では、ほかの人が変えたとは言わず、今の値があなたの入力と違う項目として出す", async () => {
+    const now = view(SECOND, ["元1", "先の人2"]);
+    const { user } = await open([ok(now), conflict, ok(now)], {
+      base: BEFORE.assessment,
+      revision: FIRST,
+      rows: [
+        {
+          item_id: BEFORE.entries[0]!.item_id,
+          status: "done",
+          evidence: "私",
+          planned_date: "",
+        },
+      ],
+    });
+    await user.click(button());
+    expect(
+      await screen.findByText("セキュアブート：対応済み／元1"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/ほかの人も変えた項目/)).toBeNull();
+    expect(
+      screen.getByText(/今保存されている値が、あなたの入力と違う項目/),
+    ).toBeTruthy();
   });
 
   it("申請が 409 で読み直したあとは、新しい印で保存する", async () => {

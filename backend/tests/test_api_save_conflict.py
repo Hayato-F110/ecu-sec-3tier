@@ -234,6 +234,5 @@ def test_two_saves_at_the_same_time(concurrent_engine: Engine, part_no: str) -> 
                 t.join(timeout=30)
     assert sorted(results.values()) == [200, 409]
     won = next(n for n, code in results.items() if code == 200)
-    with maker() as s:
-        view = client.get(assessment_url(ecu_id), headers=headers).json()
+    view = client.get(assessment_url(ecu_id), headers=headers).json()
     assert {e["evidence"] for e in view["entries"]} == {f"{won + 1}人目"}

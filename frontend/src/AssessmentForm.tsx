@@ -115,9 +115,12 @@ const describeRow = (r: Row): string =>
     .join("／")}`;
 
 /** 保存の 409 のあとの知らせ。
- * kept：自分の入力は欄に残した（rows は、ほかの人も変えた行の今の値）。
- * lost：承認待ちになったので欄に残せない（rows は、保存できなかった自分の入力） */
-type Conflict = { kind: "kept" | "lost"; rows: string[] };
+ * kept：自分の入力は欄に残した（rows は、ほかの人も変えた行の今の値）。known は、入力を始めた時の
+ *   値が分かるか（預かった入力を戻したあとは分からないので、「ほかの人も変えた」と言い切らない）。
+ * lost：承認待ちになった・版が変わったので欄に残せない（rows は、保存できなかった自分の入力） */
+type Conflict =
+  | { kind: "kept"; known: boolean; rows: string[] }
+  | { kind: "lost"; rows: string[] };
 
 /** 版の状態ごとの説明。保存してよいかは API が決める（画面は知らせるだけ） */
 const Notice = ({
@@ -301,8 +304,19 @@ export const AssessmentForm = ({
       setConflict(null);
       return;
     }
-    if (latest.assessment?.status === "pending") {
-      // 承認待ちの版は書けないので、欄は今の値にし、自分の入力は写せるように文で出す
+    // 自分の入力を続けて使える版か：同じ版のまま、または保存で下書きができただけ（承認済み・版なし
+    // から下書き、差し戻しから同じ版の下書き）。申請・承認で版が変わっていたら、古い版に打った入力を
+    // 新しい版に書かない（預かった入力を戻すときの sameBase と同じ考え。レビュー1回目の指摘1）
+    const before = view.assessment;
+    const after = latest.assessment;
+    const sameLine =
+      sameBase(before, after) ||
+      (after?.status === "draft" &&
+        (before === null ||
+          before.status === "approved" ||
+          (before.status === "rejected" && before.id === after.id)));
+    if (after?.status === "pending" || !sameLine) {
+      // 書けない・別の版なので、欄は今の値にし、自分の入力は写せるように文で出す
       setConflict({ kind: "lost", rows: mine.map(describeRow) });
       return;
     }
@@ -310,13 +324,15 @@ export const AssessmentForm = ({
     setChanged(new Set(mine.map((r) => r.item_id)));
     // ほかの人も変えた行：今の値が、自分の入力とも、入力を始めた時の値とも違う。
     // 戻した入力（預かった時の印のまま）では始めた時の値が分からないので、自分の入力と違えば出す
-    const start = revision === view.revision ? rowsOf(view) : [];
+    const known = revision === view.revision;
+    const start = known ? rowsOf(view) : [];
     const textOf = (from: Row[], id: number) => {
       const row = from.find((r) => r.item_id === id);
       return row === undefined ? undefined : describeRow(row);
     };
     setConflict({
       kind: "kept",
+      known,
       rows: mine.flatMap((m) => {
         const text = textOf(now, m.item_id);
         return text === undefined ||
@@ -528,7 +544,9 @@ export const AssessmentForm = ({
       {conflict !== null && (
         <div role="status">
           {conflict.kind === "lost" ? (
-            <p>保存できなかった入力（承認待ちになったため、欄は今の値です）</p>
+            <p>
+              保存できなかった入力（承認待ちになった、または版が変わったため、欄は今の値です）
+            </p>
           ) : (
             <p>
               今の内容を読み直しました。あなたの入力は残しています（まだ保存していません）
@@ -536,7 +554,10 @@ export const AssessmentForm = ({
           )}
           {conflict.kind === "kept" && conflict.rows.length > 0 && (
             <p>
-              ほかの人も変えた項目の、今保存されている値（保存すると、あなたの入力に変わります）
+              {conflict.known
+                ? "ほかの人も変えた項目の、今保存されている値"
+                : "今保存されている値が、あなたの入力と違う項目"}
+              （保存すると、あなたの入力に変わります）
             </p>
           )}
           <ul>
