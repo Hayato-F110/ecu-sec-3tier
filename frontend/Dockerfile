@@ -13,5 +13,9 @@ RUN npm run build
 
 # 2段階目：配る。nginx 1.30（安定版、2026-11-23 に nginx.org で確かめた）
 FROM nginx:1.30.9-alpine
+# 元のイメージが作られたあとに直った OS の部品を、直った版に上げる（busybox の CVE-2026-140044 など。SC3-69）。
+# この結果は Docker に保存され、次のビルドで使い回される。あとで出た直しを手元に入れるには
+# `docker compose build --pull --no-cache web` で作り直す（検査の CI は毎回新しく作る）
+RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html

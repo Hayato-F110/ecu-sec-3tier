@@ -81,6 +81,7 @@
   - **最後の `/code-review` のあとに、その PR のコードを直すコミットがある PR：オーナーが決める**。Claude は「直しの証拠の表」と検査の結果を返答に載せて聞き、答えが来るまでマージしない（待つ間は次の課題を進める）。ほかの件への「おすすめ通り」は答えとみなさない。マージの操作は Claude がする
   - **それ以外の PR（文書だけの PR を含む）：Claude が決めて、聞かずにマージする**（2026-11-22 にオーナーが決めた）
   - どちらも、マージの前に次の条件を満たす：CI ができてからは CI が緑になってから。CI ができるまで（Day 11 まで）は、手元の検査（Hook のテスト・関係するテスト）が通り、その結果と、レビューの指摘の仕分け（最後の回のあとに直したなら、直しの証拠の表も）を PR に書いてからマージする。マージしたら、手元の main を `git pull --ff-only` で最新にし、マージ済みのブランチを片付ける
+  - 脆弱性の検査（`audit.yml`）の緑は、上の条件の「CI」に含めない（「CI」は `ci.yml` のこと）。赤なら、その PR が入れた脆弱性は直すまでマージせず、前からあるものは別の課題にする（2026-12-13 にオーナーが決めた。SC3-69）
 - **コードを変える PR は、出す前に Claude が自分で `/code-review` を呼ぶ**。対象は `backend/`・`frontend/`・`infra/`・`tests/`・`tools/`・`.claude/hooks/`・`.github/workflows/` を変える PR。指摘は「直す／直さない（理由）」に仕分けて PR の説明に書く。**回数は PR の中身で決める**（ポイントでは決めない。このプロジェクトのストーリーはすべて5ポイントで、ポイントでは差がつかないため。2026-11-22 にオーナーが決めた）：
   - 文書だけの PR：なし
   - コードを変える PR：1回
@@ -111,6 +112,7 @@
 - CI の決まり（`.github/workflows/`）と結果のまとめ（`tools/ci/`）：`cd backend && uv run pytest ../tests/ci`、`uv run ruff check . ../tools ../tests/ci ../tests/docs`・`uv run ruff format --check . ../tools ../tests/ci ../tests/docs`
 - 品質保証の論証（`docs/assurance/`）のリンク・テストの名前・コミット：`cd backend && uv run pytest ../tests/docs`
 - CI：PR と main への push で `.github/workflows/ci.yml` が全部を流す。テストを足したら、リポジトリの直下で `uv run --project backend python tools/ci/counts.py` を流し（先に `frontend/` で `npm ci`）、`--min-tests`・`--require` の件数を2つのファイルに書く（SC3-70。hooks・compose・infra・terraform の件数は手で直す）
+- 脆弱性の検査（SC3-69）：PR・月曜の朝・手での起動で `.github/workflows/audit.yml` が流れる。赤のときの扱いは「だれがマージを決めるか」。イメージの脆弱性を外すときは、`tools/ci/trivyignore.yaml` に番号・理由・期限を書く
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、API 用の DB ユーザーの作成と権限の付け直し `uv run python -m app.db_roles`（Alembic のあと。持ち主の接続で流す。表を足したら `app/db_roles.py` の `GRANTS` にも書く。SC3-27）、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
 - 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
