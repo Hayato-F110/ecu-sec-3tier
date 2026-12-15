@@ -1,0 +1,93 @@
+# 使っている部品に、公開された脆弱性がないかを調べる（SC3-69）。
+# マージの条件にはしない。赤のときは、この PR が入れたものなら直し、前からあるものなら別の課題にする
+# （新しい脆弱性が公開されただけで、関係のない PR が全部止まらないように。docs/test-plans/SC3-69.md の D2）。
+# 設定の決まりは tests/ci/test_audit.py と test_workflow.py が見張る。
+name: audit
+
+on:
+  pull_request: # PR を出した・更新したとき
+  schedule: # 変更がなくても、新しく公開された脆弱性に気づくため週1回
+    - cron: "17 7 * * 1" # 月曜 7:17（毎時0分は混んで遅れやすいので、ずらす）
+      timezone: "Asia/Tokyo"
+  workflow_dispatch: # 手で起動する
+
+permissions:
+  contents: read # リポジトリを読むだけ。ほかの権限は全部なし
+
+concurrency:
+  # PR は同じ PR の実行を1つの組にして古い実行を止め、週1回と手での起動は1回ごとに別の組にする
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # 途中（パイプの前）の失敗も失敗にする（bash -eo pipefail になる）
+
+jobs:
+  frontend: # 画面の依存（開発用も含む）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # 取り出しに使った認証の情報を、あとの手順に残さない
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false # 前の実行の保存物を使わない
+      - name: 画面の依存（重大さが high 以上なら赤）
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+  backend: # API の依存（開発用も含む）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # ci.yml・Dockerfile と同じ版
+          python-version: "3.14"
+          enable-cache: false
+          require-checksums: true # 取ってきた uv が、知っているハッシュと合わなければ失敗にする
+      - name: API の依存（既知の脆弱性が1件でもあれば赤）
+        working-directory: backend
+        run: uv audit --locked
+
+  images: # コンテナのイメージの中の部品（OS の部品など）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub 用の部品（trivy-action）は使わない。2026年3月にタグが悪いものへ差し替えられたため、
+      # 実行ファイルを直に取り、決めた SHA-256 と合わなければ止める（GHSA-69fq-xp46-6x23）。
+      # 版を上げるときは、版と SHA-256 を一緒に直す（Dependabot は見張らない）
+      - name: Trivy を入れる（v0.77.0）
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output trivy.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/trivy"
+          tar -xzf trivy.tar.gz -C "$RUNNER_TEMP/trivy" trivy
+          echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
+      - name: API のイメージを作る
+        run: docker build --tag audit-api backend
+      - name: 画面のイメージを作る
+        if: ${{ !cancelled() }} # API のイメージが作れなくても、画面は調べる
+        run: docker build --tag audit-web frontend
+      # 直した版のある high 以上があれば赤。外すものは tools/ci/trivyignore.yaml に、理由と期限を付けて書く
+      - name: API のイメージ
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-api
+      - name: 画面のイメージ
+        if: ${{ !cancelled() }} # API のイメージが赤でも調べる
+        run: trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile tools/ci/trivyignore.yaml --show-suppressed --exit-code 1 audit-web
+      # 外から取るイメージは、直すのが配布元なので、脆弱性があっても赤にしない。件数だけを結果のまとめに出す。
+      # イメージが取れない・調べられないときは赤になる（0件と取り違えないため）
+      - name: PostgreSQL のイメージ（件数だけ）
+        if: ${{ !cancelled() }}
+        run: |
+          trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json --output postgres.json postgres:18-alpine
+          jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | "- PostgreSQL のイメージ（直した版があるもの）：CRITICAL \(map(select(. == "CRITICAL")) | length) 件、HIGH \(map(select(. == "HIGH")) | length) 件"' postgres.json | tee -a "$GITHUB_STEP_SUMMARY"

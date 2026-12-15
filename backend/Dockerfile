@@ -5,6 +5,10 @@ FROM python:3.14-slim
 # uv は版を固定して入れる（公式：「pin to a specific uv version」）
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /bin/
 
+# 依存は uv で入れるので、元のイメージの pip は使わない。残すと、pip の中の部品の一覧に
+# 古い setuptools（CVE-2025-47273）があり、脆弱性の検査で見つかる（SC3-69）
+RUN python -m pip uninstall --yes --root-user-action=ignore pip
+
 # 起動を速くするため事前にコンパイル／キャッシュを使うときの警告を消す／開発用の依存は入れない／
 # Python は image のものを使う（uv にダウンロードさせない）
 ENV UV_COMPILE_BYTECODE=1 \
