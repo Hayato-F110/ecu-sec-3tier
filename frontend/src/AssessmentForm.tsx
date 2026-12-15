@@ -292,6 +292,9 @@ export const AssessmentForm = ({
     setChanged(new Set());
     setRestored(false);
     setSkipped(false);
+    // 409 のお知らせは、出した時の版についてのもの。版を出し直したら消す（409 のあとは
+    // showAfterConflict が出し直す。レビュー2回目の指摘2）
+    setConflict(null);
   };
 
   /** 保存の 409 のあと：今の版を読み直して出す。自分が変えた行は捨てない（SC3-51） */
@@ -306,15 +309,17 @@ export const AssessmentForm = ({
     }
     // 自分の入力を続けて使える版か：同じ版のまま、または保存で下書きができただけ（承認済み・版なし
     // から下書き、差し戻しから同じ版の下書き）。申請・承認で版が変わっていたら、古い版に打った入力を
-    // 新しい版に書かない（預かった入力を戻すときの sameBase と同じ考え。レビュー1回目の指摘1）
+    // 新しい版に書かない（預かった入力を戻すときの sameBase と同じ考え。レビュー1回目の指摘1）。
+    // 承認済み・版なしからの下書きは、版の番号が1つだけ進んだときだけ続きとみなす（間にほかの版の
+    // 申請・承認があれば、読んでいない版なので。新しい版は「いちばん大きい版＋1」。レビュー2回目の指摘1）
     const before = view.assessment;
     const after = latest.assessment;
     const sameLine =
       sameBase(before, after) ||
       (after?.status === "draft" &&
-        (before === null ||
-          before.status === "approved" ||
-          (before.status === "rejected" && before.id === after.id)));
+        (((before === null || before.status === "approved") &&
+          after.version === (before?.version ?? 0) + 1) ||
+          (before?.status === "rejected" && before.id === after.id)));
     if (after?.status === "pending" || !sameLine) {
       // 書けない・別の版なので、欄は今の値にし、自分の入力は写せるように文で出す
       setConflict({ kind: "lost", rows: mine.map(describeRow) });

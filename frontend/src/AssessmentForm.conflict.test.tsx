@@ -227,6 +227,53 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     },
   );
 
+  // レビュー2回目の指摘1：承認済みの版から入力を始めたとき、間にほかの版の承認があって下書きが
+  // 2つ以上先の版なら、読んでいない版なので入力を戻さない。1つ先（自分が読んだ版の続き）なら戻す
+  const approvedBefore = view(FIRST, ["元1", "元2"], "approved");
+  const draftOf = (version: number) =>
+    like(view(SECOND, ["先の人1", "元2"]), {
+      assessment: like(real.assessment!, { id: 9, version, status: "draft" }),
+    });
+
+  it("承認済みの版から始めて、2つ先の版の下書きができていたら、入力を欄に戻さず文で出す", async () => {
+    const { user } = await open([ok(approvedBefore), conflict, ok(draftOf(4))]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(/保存できなかった入力/)).toBeTruthy();
+    expect(screen.getByText("セキュアブート：対応済み／私")).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("先の人1");
+  });
+
+  it("承認済みの版から始めて、次の版の下書きができていたら、入力を欄に残す", async () => {
+    const { user } = await open([ok(approvedBefore), conflict, ok(draftOf(3))]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(DETAIL)).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+    expect(screen.queryByText(/保存できなかった入力/)).toBeNull();
+  });
+
+  // レビュー2回目の指摘2：お知らせは出した時の版についてのもの。申請で版を出し直したら残さない
+  it("409 のお知らせは、そのあと申請が通ったら消す", async () => {
+    const { user } = await open([
+      ok(BEFORE),
+      conflict,
+      ok(draftOf(3)),
+      ok(
+        like(draftOf(3), {
+          assessment: { ...draftOf(3).assessment!, status: "pending" },
+        }),
+      ),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(/保存できなかった入力/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "承認申請" }));
+    await screen.findByText("版 3：承認待ち");
+    expect(screen.queryByText(/保存できなかった入力/)).toBeNull();
+    expect(screen.queryByText("セキュアブート：対応済み／私")).toBeNull();
+  });
+
   it("409 のあとの読み直しに失敗したら、409 の理由を出し、入力は残す", async () => {
     const { user } = await open([
       ok(BEFORE),
