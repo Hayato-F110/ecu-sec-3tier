@@ -170,7 +170,7 @@ const start = async (email: string) => {
 
 const reasonBox = (ecuId = 1) =>
   screen.findByLabelText<HTMLTextAreaElement>(
-    `DMY-A00${ecuId} の修正依頼の理由`,
+    `架空電装 A 社 DMY-A00${ecuId} の修正依頼の理由`,
   );
 const questionBox = () => screen.findByLabelText<HTMLTextAreaElement>("質問");
 const answerBoxes = () =>
@@ -414,26 +414,36 @@ describe("コメントの画面の軽い指摘（SC3-63）", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
   });
 
-  it("質問が 404 で断られたら、前に読んだコメントを消して、理由を出す", async () => {
-    await start(OEM);
-    await openComments();
-    write(await questionBox(), "鍵の保管は？");
-    server.sendStatus = 404;
-    fireEvent.click(screen.getByRole("button", { name: "質問する" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "見つかりません",
-    );
-    expect(screen.queryByText("試験の結果の資料はどれですか")).toBeNull();
-    expect(screen.queryByText("ECU1（DMY-A001）")).toBeNull();
-    expect(screen.getByRole("button", { name: READ_COMMENTS })).toBeTruthy();
-  });
+  // 読み直しと同じく、403 も 404 も「見られなくなった」として扱う（レビュー1回目の指摘2）
+  const HIDDEN = { 403: "この操作の権限がありません", 404: "見つかりません" };
 
-  it.each([200, 502])(
-    "確認が 404 で断られたら、その行を消し、理由を出す（読み直しは %d）",
-    async (readStatus) => {
+  it.each([403, 404] as const)(
+    "質問が %d で断られたら、前に読んだコメントを消して、理由を出す",
+    async (status) => {
+      await start(OEM);
+      await openComments();
+      write(await questionBox(), "鍵の保管は？");
+      server.sendStatus = status;
+      fireEvent.click(screen.getByRole("button", { name: "質問する" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        HIDDEN[status],
+      );
+      expect(screen.queryByText("試験の結果の資料はどれですか")).toBeNull();
+      expect(screen.queryByText("ECU1（DMY-A001）")).toBeNull();
+      expect(screen.getByRole("button", { name: READ_COMMENTS })).toBeTruthy();
+    },
+  );
+
+  it.each([
+    [403, 200],
+    [404, 200],
+    [404, 502],
+  ] as const)(
+    "確認が %d で断られたら、その行を消し、理由を出す（読み直しは %d）",
+    async (status, readStatus) => {
       await start(OEM);
       await reasonBox();
-      server.sendStatus = 404;
+      server.sendStatus = status;
       server.rows = [rowOf(2)];
       server.readStatus = readStatus;
       const reads = server.matrixReads;
@@ -442,7 +452,7 @@ describe("コメントの画面の軽い指摘（SC3-63）", () => {
       await waitFor(() => expect(screen.queryByText("DMY-A001")).toBeNull());
       expect(screen.getByText("DMY-A002")).toBeTruthy();
       expect(screen.getAllByRole("alert").map((a) => a.textContent)).toContain(
-        "見つかりません",
+        HIDDEN[status],
       );
       // 読み直したら、前の理由は消す
       server.readStatus = 200;
@@ -451,7 +461,7 @@ describe("コメントの画面の軽い指摘（SC3-63）", () => {
     },
   );
 
-  it("404 でない失敗では、読んだ内容と書きかけを残す", async () => {
+  it("403・404 でない失敗では、読んだ内容と書きかけを残す", async () => {
     await start(OEM);
     await openComments();
     write(await questionBox(), "鍵の保管は？");
@@ -477,9 +487,34 @@ describe("コメントの画面の軽い指摘（SC3-63）", () => {
       });
       expect(found.map((e) => e.textContent)).toEqual([visible, visible]);
       expect(found.map((e) => e.getAttribute("aria-label"))).toEqual([
-        `${visible}：DMY-A001`,
-        `${visible}：DMY-A002`,
+        `${visible}：架空電装 A 社 DMY-A001`,
+        `${visible}：架空電装 A 社 DMY-A002`,
       ]);
+    }
+  });
+
+  // レビュー1回目の指摘1：品番は会社ごとにしか重ならない決まりなので、会社名も名前に入れる
+  it("別の会社の同じ品番の行も、ボタンとリンクの名前が違う", async () => {
+    server.rows = [
+      rowOf(1),
+      like(rowOf(2), {
+        supplier_id: 200,
+        supplier_name: "架空電装 B 社",
+        part_no: "DMY-A001",
+      }),
+    ];
+    await start(OEM);
+    await reasonBox();
+    const table = within(screen.getByRole("table"));
+    for (const [role, visible] of [
+      ["button", "確認完了"],
+      ["button", "修正依頼"],
+      ["link", "コメント"],
+    ] as const) {
+      const names = table
+        .getAllByRole(role, { name: new RegExp(`^${visible}`) })
+        .map((e) => e.getAttribute("aria-label"));
+      expect(new Set(names).size).toBe(2);
     }
   });
 
