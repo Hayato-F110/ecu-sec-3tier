@@ -203,12 +203,17 @@ def test_save_between_two_reads_of_one_response_is_not_hidden(
     assert save(api, ecu, seen).status_code == 409
 
 
-def test_two_saves_at_the_same_time(concurrent_engine: Engine) -> None:  # noqa: F811
+# 承認済みだけの ECU（どちらの保存も新しい版を作る。版の番号の一意の制約も2つ目を断る）と、
+# 下書きのある ECU（どちらの保存も同じ下書きを上書きする。印を比べる前のロックだけが守る）。
+# 下書きの場合は 2026-12-15 に足した：ECU と版の行のロックを両方外しても、
+# 承認済みだけの ECU では落ちなかったため
+@pytest.mark.parametrize("part_no", [APPROVED_ONLY, DRAFT])
+def test_two_saves_at_the_same_time(concurrent_engine: Engine, part_no: str) -> None:  # noqa: F811
     """同じ印の2つの保存が同時に来ても、通るのは1つだけ（印は、ECU をロックしたあとに比べる）"""
     client, maker = client_on(concurrent_engine), sessionmaker(concurrent_engine)
     with maker() as s:
         api = sql_api(client, s)
-        ecu_id = s.scalars(select(Ecu.id).where(Ecu.part_no == "DMY-A001")).one()
+        ecu_id = s.scalars(select(Ecu.id).where(Ecu.part_no == part_no)).one()
         headers, seen = api.headers(A_EDITOR), read(api, ecu_id)
         bodies = [full_body(s, "done", f"{n}人目") | {"revision": seen} for n in (1, 2)]
     results: dict[int, int] = {}
