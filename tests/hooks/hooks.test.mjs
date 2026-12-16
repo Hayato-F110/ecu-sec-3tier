@@ -38,6 +38,7 @@ import {
   findLongForeground,
 } from "../../.claude/hooks/guard-long-foreground.mjs";
 import { findSkippedCheck } from "../../.claude/hooks/guard-no-verify.mjs";
+import { isStashAway, stashDecision } from "../../.claude/hooks/guard-settings-stash.mjs";
 import { findEnglishLines } from "../../.claude/hooks/japanese-reply.mjs";
 import { findUndefinedTerms } from "../../.claude/hooks/plain-terms.mjs";
 import {
@@ -234,6 +235,31 @@ describe("guard-no-verify", () => {
   });
   test("コミットの文の中の言葉では止めない", () => {
     assert.equal(findSkippedCheck('git commit -m "--no-verify を使わない"'), null);
+  });
+});
+
+describe("guard-settings-stash", () => {
+  const changed = [" M .claude/settings.json"];
+  test("退避する git stash を見分ける", () => {
+    for (const c of ["git stash", "git stash push -u", "git stash save x", "git stash -u", "git stash -p",
+      "git -C ../x stash push", "git status && git stash"]) {
+      assert.equal(isStashAway(c), true, c);
+    }
+  });
+  test("退避しない操作は stash と見なさない", () => {
+    for (const c of ["git stash list", "git stash show -p", "git stash apply abc", "git stash pop",
+      "git status", 'git commit -m "git stash を使わない"']) {
+      assert.equal(isStashAway(c), false, c);
+    }
+  });
+  test(".claude/ に未コミットの変更があれば止める", () => {
+    assert.notEqual(stashDecision("git stash push -u", changed), null);
+  });
+  test(".claude/ に変更がなければ通す", () => {
+    assert.equal(stashDecision("git stash push -u", []), null);
+  });
+  test("退避しない操作は、変更があっても通す", () => {
+    assert.equal(stashDecision("git stash list", changed), null);
   });
 });
 
@@ -1413,6 +1439,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "PreToolUse Bash|PowerShell guard-long-foreground.mjs",
       "PreToolUse Bash|PowerShell guard-merge-head.mjs",
       "PreToolUse Bash|PowerShell guard-no-verify.mjs",
+      "PreToolUse Bash|PowerShell guard-settings-stash.mjs",
       "PreToolUse Bash|PowerShell review-before-pr.mjs",
       "PreToolUse Edit|Write|MultiEdit|Bash|PowerShell guard-aws-cost.mjs",
       "PreToolUse Read|Edit|Write|MultiEdit|Grep|Glob|Bash|PowerShell protect-secrets.mjs",

@@ -66,6 +66,9 @@
 - 会社の情報・実在の ECU の情報を、リポジトリにも AI サービスにも入れない。ダミーデータは架空の会社名・品番だけを使う
 - 人の名前を、リポジトリ・コミット・PR・Jira に書かない（「オーナー」と書く）。例外：外の部品のライセンスが求める著作権の表示（2026-11-30 にオーナーが決めた。SC3-16）
 - 既定の動作（公開・非公開、権限など）は、実行する前に確かめる
+- Jira のサイトの本当の名前を、リポジトリのファイルに書かない（`<サイト名>` と書く）
+- gh のログインの権限を広げない。`.github/workflows/` を変える PR は、オーナーが GitHub の画面でマージする
+- `.claude/` に未コミットの変更があるときは `git stash` を使わない（設定を退避すると、その間 deny などが外れる）。仕組み：Hook `guard-settings-stash`
 - Jira の MCP は**作成・更新まで**。削除系（`executeDestructive`。スプリントの作成・開始・終了も含む）は使わない（deny）。まとめて作る前に1件で試す、作る前に同じ要約の課題がないか確かめる、間違えた課題は削除せず「完了」＋ラベルで閉じる
 
 ## 進め方（1ストーリーの進め方・ブランチ・コミット・PR）
@@ -116,12 +119,12 @@
 - 脆弱性の検査（SC3-69）：PR・月曜の朝・手での起動で `.github/workflows/audit.yml` が流れる。赤のときの扱いは「だれがマージを決めるか」。イメージの脆弱性を外すときは、`tools/ci/trivyignore.yaml` に番号・理由・期限を書く
 - API：`cd backend && uv run pytest`、静的解析 `uv run ruff check .`・`uv run ruff format --check .`。テストは同じ PostgreSQL に `ecu_sec_test`・`ecu_sec_test_migrations`・`ecu_sec_test_concurrent`（同時の操作。終わりに消す）を作り直して流す（開発用の `ecu_sec` には触らない。DB が起動している必要がある）
 - DB：テーブルの作成・更新 `cd backend && uv run alembic upgrade head`、API 用の DB ユーザーの作成と権限の付け直し `uv run python -m app.db_roles`（Alembic のあと。持ち主の接続で流す。表を足したら `app/db_roles.py` の `GRANTS` にも書く。SC3-27）、ダミーデータ `uv run python -m app.seed`（データがあれば何もしない）。テーブルを変えたら `uv run alembic revision --autogenerate -m "説明"` で変更履歴を作り、中身を読んでから使う
-- 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`
+- 画面：`cd frontend && npm test`（Vitest。`fetch` を差し替えて API の応答を作る）、`npm run lint`（ESLint と Prettier）、`npm run build`（型の検査とビルド）。依存を入れるのは `npm ci`。Vitest は PowerShell で大文字の `C:\…` に `Set-Location` してから流す（小文字の `c:` だと「current suite」の誤りが出る）
 - 画面のコンテナ（nginx）：`node --test tests/web/`（3層が動いているときだけ確かめ、止まっていれば飛ばす。`nginx.conf` を変えたら `docker compose up -d --build web` のあとに流す）
 - 画面を開く：`docker compose up -d --build` のあと `http://127.0.0.1:8080` でログイン（メールアドレスは `a-editor@example.com`・`oem-reviewer@example.com` など、パスワードは `.env` の `SEED_USER_PASSWORD`）。`.env` には `JWT_SECRET_KEY`（32バイト以上）が必須。データがすでにある DB にパスワードを入れるのは `docker compose run --rm migrate python -m app.seed --set-passwords`（API のコンテナは持ち主のパスワードを持たないため。SC3-27）。`.env` には API 用の DB ユーザー（`POSTGRES_APP_USER`・`POSTGRES_APP_PASSWORD`）も必須
 - 画面のコンテナのテストで、ログインして呼ぶ確かめも流すには、`SEED_USER_PASSWORD` を環境変数で渡す（渡さなければその確かめだけ飛ばす）
 - インフラ：`terraform -chdir=infra/classic fmt -check`・`validate`・`test`（AWS につながない偽のプロバイダで設定の値を確かめる）・`plan`、`node --test tests/infra/`（書いてはいけない書き方の検査）。terraform は winget で入れたので、Git Bash の検索パスにない（PowerShell から置き場所を指定して呼ぶ）。CI は `infra` の仕事で fmt・validate・test・`tests/infra` を流す（SC3-71。テストを足したら `terraform.xml`・`infra.xml` の `--min-tests` を上げる）。画面と API の入口の部品（SC3-23）は `terraform -chdir=infra/modules/web_front init -backend=false`・`fmt -check`・`validate`・`test` を別に流す（部品の中身のテストは部品のフォルダにある。CI は `terraform-web-front.xml`）。部品の lock file は従来型と同じ版にそろえる（`tests/infra` で確かめる）。Windows では `terraform test -filter` のパスが合わず 0 件で「成功」になることがあるので、`-filter` は使わない
-- サーバーレス（SC3-22）：`terraform -chdir=infra/serverless fmt -check -recursive`・`validate`・`test`（CI は `terraform-serverless.xml`）。Lambda に送るファイルは `uv run --project backend python infra/serverless/build.py`（コミットごとに `infra/serverless/build/<コミット>/` を作る。前のフォルダは消さない）。plan には `lambda_build_dir` と、オーナーの PC の IP の `allowed_cidr`（環境変数 `TF_VAR_allowed_cidr`。ファイルに書かない）を渡す。画面は CloudFront の住所（出力 `web_url`）で開き、API Gateway を直に呼ぶと 403 になる（SC3-23）。API のテストを DynamoDB でも流すのは `docker compose --profile dynamodb up -d dynamodb` のあと `cd backend && uv run pytest --db-backend dynamodb`（PostgreSQL も要る。API を呼ぶごとに中身を写し合う）
+- サーバーレス（SC3-22）：`terraform -chdir=infra/serverless fmt -check -recursive`・`validate`・`test`（CI は `terraform-serverless.xml`）。Lambda に送るファイルは `uv run --project backend python infra/serverless/build.py`（コミットごとに `infra/serverless/build/<コミット>/` を作る。前のフォルダは消さない）。plan には `lambda_build_dir` と、オーナーの PC の IP の `allowed_cidr`（環境変数 `TF_VAR_allowed_cidr`。ファイルに書かない。IP は Claude が取り、表示もオーナーへの質問もしない）を渡す。画面は CloudFront の住所（出力 `web_url`）で開き、API Gateway を直に呼ぶと 403 になる（SC3-23）。API のテストを DynamoDB でも流すのは `docker compose --profile dynamodb up -d dynamodb` のあと `cd backend && uv run pytest --db-backend dynamodb`（PostgreSQL も要る。API を呼ぶごとに中身を写し合う）
 - 3層の起動：`docker compose up -d`（止めるのは `docker compose down`。`-v` はデータを消すので確認が要る）
 - pytest・docker compose のビルド・terraform の plan/apply/destroy は長い処理なので、`run_in_background: true` で動かす（Hook `guard-long-foreground` が止める）。検査の出力をパイプ（`|`）につながない
 
@@ -133,6 +136,7 @@
 - オーナーは車載ソフト開発のエンジニア（C言語、ISO/SAE 21434・UN-R155・TARA に詳しい。Web・クラウド・CI/CD は学びながら）。**練習の目的は「オーナーが説明できるようになること」**なので、書くだけでなく設計の理由も説明する。新しい概念は、C言語や車載ソフト開発（ECU、診断、セキュアブート、鍵管理など）に例えて短く説明する
 - **一般的でない用語を使わない**。言いかえられない用語（IDOR、JWT、ALB など）は、その返答・文書で初めて出すときに、かっこで一言の意味を添える。通じなかった用語は `.claude/hooks/plain-terms.json` に足す。仕組み：Hook `plain-terms`
 - サーバー・CI・Terraform・設定の変更は、各行の意味を1行で説明する
+- オーナーに渡すコマンドに見本の文字（`<値>` など）を置かず、値は `.env` から読む形にする。渡すスクリプトは文字コード 932 で実際に流してから渡す
 - エラーは、原因の仮説と確かめ方を示してから直す
 - **開いて確かめるファイル・URL は、クリックできるリンクにする**。仕組み：Hook `link-paths`（プロジェクトの中のファイルだけ。URL とプロジェクトの外は見ない）
 - **決めてほしいことには、おすすめと理由を必ず添える**（おすすめを先頭に「おすすめ：…。理由：…」）
