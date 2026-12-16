@@ -38,7 +38,7 @@ import {
   findLongForeground,
 } from "../../.claude/hooks/guard-long-foreground.mjs";
 import { findSkippedCheck } from "../../.claude/hooks/guard-no-verify.mjs";
-import { isStashAway, stashDecision } from "../../.claude/hooks/guard-settings-stash.mjs";
+import { findStash, isStashAway, stashDecision } from "../../.claude/hooks/guard-settings-stash.mjs";
 import { findEnglishLines } from "../../.claude/hooks/japanese-reply.mjs";
 import { findUndefinedTerms } from "../../.claude/hooks/plain-terms.mjs";
 import {
@@ -260,6 +260,65 @@ describe("guard-settings-stash", () => {
   });
   test("退避しない操作は、変更があっても通す", () => {
     assert.equal(stashDecision("git stash list", changed), null);
+  });
+  // ここから SC3-94 のレビュー1回目の指摘
+  test("指摘4：場所つきの git・かっこ・git の前の値つきの指定でも、退避の stash を見分ける", () => {
+    for (const c of ["/usr/bin/git stash", '"C:\\Program Files\\Git\\bin\\git.exe" stash', "(git stash -u)",
+      "echo $(git stash)", "{ git stash; }", "git --git-dir x stash", "git --work-tree x stash push"]) {
+      assert.equal(isStashAway(c), true, c);
+    }
+    assert.equal(isStashAway("git --git-dir stash list"), false);
+  });
+  test("指摘3：stash が働く場所（-C の値・直前の cd）を取り出す", () => {
+    assert.equal(findStash("git -C ../x stash push").dir, "../x");
+    assert.equal(findStash("cd ../y && git stash").dir, "../y");
+    assert.equal(findStash("git stash").dir, null);
+    assert.equal(findStash("git stash list"), null);
+  });
+  test("指摘2：-a・--all は、変更が見えなくても止める（Git の対象外の設定も退避するため）", () => {
+    for (const c of ["git stash -a", "git stash --all", "git stash push --all -m x"]) {
+      assert.notEqual(stashDecision(c, []), null, c);
+    }
+  });
+  describe("実際に動かす", () => {
+    const hook = fileURLToPath(new URL("../../.claude/hooks/guard-settings-stash.mjs", import.meta.url));
+    const work = mkdtempSync(path.join(os.tmpdir(), "sc3-94-"));
+    after(() => rmSync(work, { recursive: true, force: true }));
+    const git = (dir, ...args) =>
+      spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        encoding: "utf8",
+      });
+    const dirty = path.join(work, "dirty");
+    const clean = path.join(work, "clean");
+    for (const dir of [dirty, clean]) {
+      mkdirSync(path.join(dir, ".claude"), { recursive: true });
+      mkdirSync(path.join(dir, "backend"), { recursive: true });
+      writeFileSync(path.join(dir, ".claude", "settings.json"), "{}\n");
+      writeFileSync(path.join(dir, "backend", "a.txt"), "a\n");
+      git(dir, "init", "-q");
+      git(dir, "add", ".");
+      git(dir, "commit", "-q", "-m", "init");
+    }
+    writeFileSync(path.join(dirty, ".claude", "settings.json"), '{"changed":true}\n');
+    const run = (cwd, command, raw) =>
+      spawnSync(process.execPath, [hook], {
+        input: raw ?? JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+        encoding: "utf8",
+      }).status;
+    test("指摘1：作業の場所がサブフォルダでも、.claude/ の変更を見つけて止める", () => {
+      assert.equal(run(path.join(dirty, "backend"), "git stash"), 2);
+    });
+    test("指摘3：-C・cd で別の場所の stash を呼ぶと、その場所の変更で止める", () => {
+      assert.equal(run(clean, `git -C ${dirty.replace(/\\/g, "/")} stash`), 2);
+      assert.equal(run(clean, `cd ${dirty.replace(/\\/g, "/")} && git stash`), 2);
+    });
+    test("変更のない場所では通す", () => {
+      assert.equal(run(clean, "git stash"), 0);
+      assert.equal(run(path.join(clean, "backend"), "git stash"), 0);
+    });
+    test("指摘5：入力が読めないなど Hook が失敗したら、止める側に倒す", () => {
+      assert.equal(run(clean, "", "{not json"), 2);
+    });
   });
 });
 
@@ -1454,6 +1513,13 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
       "Stop  wait-needs-next.mjs",
       "SubagentStop  save-agent-report.mjs",
     ]);
+  });
+  test("守りの Hook は、失敗・時間切れのときも止める側に倒す（onFailure: block）", () => {
+    const hooks = entries.flatMap((e) => e.hooks);
+    for (const name of ["protect-secrets.mjs", "guard-aws-cost.mjs", "guard-settings-stash.mjs"]) {
+      const h = hooks.find((x) => x.args?.[0]?.endsWith(name));
+      assert.equal(h?.onFailure, "block", name);
+    }
   });
   test("外すと決めた Hook が残っていない", () => {
     for (const name of ["guard-cite-sources.mjs", "japanese-reminder.mjs"]) {
