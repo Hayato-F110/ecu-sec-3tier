@@ -730,6 +730,17 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(now("review-first"), true);
       assert.equal(now("commit-first"), false);
     });
+    test("A7 失敗したコミットの呼び出し（検査が落ちた・Hook に止められた）は、レビューを古くしない（レビュー2回目の指摘2）", () => {
+      const failedCommit = commitAt("2026-11-22T12:00:30Z");
+      const failedResult = line("2026-11-22T12:00:31Z", { type: "tool_result", tool_use_id: failedCommit.message.content[0].id, is_error: true, content: "ruff: 1 error" });
+      const okResult = { ...failedResult, message: { content: [{ ...failedResult.message.content[0], is_error: false }] } };
+      const reviewed = [call("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z")];
+      assert.equal(decide([[...reviewed, failedCommit, failedResult]]), false);
+      // 成功したコミットなら、今までどおり止める
+      assert.equal(decide([[...reviewed, failedCommit, okResult]]), true);
+      // 結果のないコミットの呼び出し（記録が途中で切れた）は、した側に倒す（止める）
+      assert.equal(decide([[...reviewed, failedCommit]]), true);
+    });
     test("C3 切り替えとレビューが別の記録で同じ時刻なら、数えずに止める", () => {
       const reviewed = [call("r", "2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
       assert.equal(decide([reviewed, [switchAt("2026-11-22T12:05:00Z")]]), true);

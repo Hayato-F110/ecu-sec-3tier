@@ -206,14 +206,22 @@ const switchesAt = (entries, place, startCwd) => {
   return found;
 };
 
-/** PR の場所でのコミットの呼び出しの、記録の中の順の一覧 */
-const commitsAt = (entries, place, startCwd) => {
+/**
+ * PR の場所でのコミットの呼び出しの、記録の中の順の一覧。skipFailed なら、結果がエラーの呼び出し（検査が落ちて && で
+ * 止まった、Hook に止められた）は数えない。結果のない呼び出しは数える（した側に倒す。SC3-91 のレビュー2回目の指摘2）
+ */
+const commitsAt = (entries, place, startCwd, skipFailed = false) => {
+  const failed = new Set();
+  for (const e of entries) {
+    for (const c of contentOf(e)) if (c?.type === "tool_result" && c.is_error === true) failed.add(c.tool_use_id);
+  }
   const found = [];
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
     contentOf(entry).forEach((c, j) => {
       if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) return;
+      if (skipFailed && failed.has(c.id)) return;
       if (within(commitPlace(c.input?.command, here), place)) found.push(pos(i, j));
     });
   });
@@ -332,7 +340,7 @@ export const reviewDecision = ({
       // 同じ記録の切り替えは reviewsAt が記録の順で見ているので、下の時刻の比べには使わない
       // 数えるのは、レビューのあと、その場所で次に切り替えるまでのコミットだけ。切り替えたあとのコミットは別のブランチの
       // ものかもしれない（ブランチ名つきのレビューは切り替えても残る）。戻ってからのコミットは git の時刻で見る（レビュー1回目の指摘1）
-      const commits = commitsAt(list, place, null);
+      const commits = commitsAt(list, place, null, true);
       const switches = switchesAt(list, place, null).map((s) => s.i);
       const staleBy = (r) => commits.some((c) => c > r.i && !switches.some((s) => s > r.i && s < c));
       // ほかの記録の切り替えとは時刻で比べる。同じ時刻なら捨てる（止める側。レビュー2回目の1）
