@@ -349,7 +349,10 @@ export const reviewDecision = ({
  * 角かっこ付きにするのは、GitHub for Jira のアプリが Jira の課題へのリンクにするため（SC3-56）
  */
 export const jiraKeyDecision = ({ command, prBody, jiraKey }) => {
-  if (!isPrCreate(command)) return { block: false, reason: "" };
+  // 引用（"…"・'…'）の中の gh pr create は見ない（git grep "x|gh pr create" などの読み取りを止めない。レビュー1回目の指摘1）。
+  // レビューの確かめ（isPrCreate）は変えない（緩めない）
+  const outside = stripQuoted(command).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+  if (!isPrCreate(outside)) return { block: false, reason: "" };
   const first = String(prBody ?? "").replace(/^\uFEFF/, "").split(/\r?\n/)[0].trimEnd();
   const key = String.raw`\[${String(jiraKey).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\d+\]`;
   if (new RegExp(String.raw`^Jira の課題[：:]\s*${key}(\s*[・、,]\s*${key})*$`).test(first)) return { block: false, reason: "" };

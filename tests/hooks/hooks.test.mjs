@@ -1193,8 +1193,20 @@ describe("review-before-pr：PR の説明の1行目に Jira の課題（SC3-93�
       "gh pr edit 1 --body-file tmp/pr.md",
       "gh pr view 1",
       'echo "gh pr create --fill"',
+      // 引用の中の ; | のあとの gh pr create（レビュー1回目の指摘1）
+      'git grep -n "foo\\|gh pr create" HEAD -- tests',
+      'echo "a; gh pr create --fill"',
+      "rg 'x|gh pr create' .claude",
     ])
       assert.equal(jiraKeyDecision({ command, prBody: "", jiraKey: "SC3" }).block, false, command);
+  });
+  test("C2 引用の外の gh pr create は、引用の説明を付けても見る", () => {
+    for (const command of [
+      'gh pr create --title "a; b" --body "本文"',
+      'cd "C:/w/repo" && gh pr create --body-file tmp/pr.md',
+      'echo "x" && gh pr create --fill',
+    ])
+      assert.equal(jiraKeyDecision({ command, prBody: "", jiraKey: "SC3" }).block, true, command);
   });
 });
 
