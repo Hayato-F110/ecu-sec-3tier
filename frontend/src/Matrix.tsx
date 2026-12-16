@@ -12,6 +12,8 @@ import {
   STATUS_LABELS,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import { LeftTexts } from "./LeftTexts";
+import { type PendingTexts, useStore } from "./pendingTexts";
 import { ReviewCell } from "./ReviewCell";
 
 /** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるか・どの行が条件に
@@ -20,11 +22,15 @@ import { ReviewCell } from "./ReviewCell";
 export const Matrix = ({
   token,
   role = "",
+  pending,
 }: {
   token: string;
   /** ログインした人の役割。確認のボタンを出し分けるだけで、できるかどうかは API が決める */
   role?: string;
+  /** 書きかけの理由の置き場。上の部品が持つ（絞り込み・ページの移動・期限切れでも残る。SC3-62） */
+  pending?: PendingTexts;
 }) => {
+  const store = useStore(pending);
   const [supplier, setSupplier] = useState(""); // "" は「すべて」
   const [review, setReview] = useState<"" | ReviewStatus>("");
   const [item, setItem] = useState<"" | EntryStatus>("");
@@ -48,6 +54,8 @@ export const Matrix = ({
   }>({ token, list: [] });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
+  // 確認が 404 で断られた理由。その行は消えるので、表の上に出す（SC3-63）
+  const [goneError, setGoneError] = useState<unknown>(null);
 
   useEffect(() => {
     let active = true; // ログインした人・条件が変わったとき、前の応答で上書きしない
@@ -89,6 +97,7 @@ export const Matrix = ({
   // 条件を変えたら、前の CSV の失敗の表示を消す（レビュー1回目の4）
   const changeFilter = (apply: () => void) => {
     setExportError(null);
+    setGoneError(null);
     apply();
   };
 
@@ -105,9 +114,30 @@ export const Matrix = ({
       .finally(() => setExporting(false));
   };
 
+  // 読み直す。前の 404 の理由は消す
+  const refresh = () => {
+    setGoneError(null);
+    setReload((n) => n + 1);
+  };
+  // 見られなくなった ECU の行を先に消してから読み直す（読み直しに失敗しても、行を残さない）
+  const onGone = (ecuId: number, e: unknown) => {
+    refresh();
+    setGoneError(e);
+    setLoaded(
+      (prev) =>
+        prev && {
+          ...prev,
+          view: {
+            ...prev.view,
+            rows: prev.view.rows.filter((r) => r.ecu_id !== ecuId),
+          },
+        },
+    );
+  };
+
   // 失敗したときも読み直せるようにする（ブラウザの再読み込みはログアウトになるため）
   const retry = (
-    <button type="button" onClick={() => setReload((n) => n + 1)}>
+    <button type="button" onClick={refresh}>
       最新の表を表示
     </button>
   );
@@ -183,6 +213,7 @@ export const Matrix = ({
       </div>
       {error !== null && <ErrorMessage error={error} />}
       {exportError !== null && <ErrorMessage error={exportError} />}
+      {goneError !== null && <ErrorMessage error={goneError} />}
       {!fresh ? (
         // 今の条件の表をまだ読めていない（取り直しの間・失敗）。前の条件の行は出さない
         error === null && <p>読み込み中…</p>
@@ -205,52 +236,71 @@ export const Matrix = ({
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.ecu_id}>
-                <td>{r.supplier_name}</td>
-                <td>{r.part_no}</td>
-                <td>{r.ecu_name}</td>
-                <td>{r.vehicle_model}</td>
-                {r.version === null ? (
-                  <td colSpan={3 + r.cells.length}>承認済みの版なし</td>
-                ) : (
-                  <>
-                    <td>{`版 ${r.version}`}</td>
-                    <td>
-                      {r.review_status === null
-                        ? ""
-                        : (REVIEW_LABELS[r.review_status] ?? r.review_status)}
-                    </td>
-                    <td>
-                      <Link to={`/matrix/ecus/${r.ecu_id}`}>
-                        {r.unread_count > 0
-                          ? `コメント（未読 ${r.unread_count}）`
-                          : "コメント"}
-                      </Link>
-                      {role === "reviewer" &&
-                        r.review_status === "unreviewed" && (
+            {rows.map((r) => {
+              const comments =
+                r.unread_count > 0
+                  ? `コメント（未読 ${r.unread_count}）`
+                  : "コメント";
+              const canReview =
+                role === "reviewer" && r.review_status === "unreviewed";
+              return (
+                <tr key={r.ecu_id}>
+                  <td>{r.supplier_name}</td>
+                  <td>{r.part_no}</td>
+                  <td>{r.ecu_name}</td>
+                  <td>{r.vehicle_model}</td>
+                  {r.version === null ? (
+                    <td colSpan={3 + r.cells.length}>承認済みの版なし</td>
+                  ) : (
+                    <>
+                      <td>{`版 ${r.version}`}</td>
+                      <td>
+                        {r.review_status === null
+                          ? ""
+                          : (REVIEW_LABELS[r.review_status] ?? r.review_status)}
+                      </td>
+                      <td>
+                        <Link
+                          to={`/matrix/ecus/${r.ecu_id}`}
+                          aria-label={`${comments}：${r.supplier_name} ${r.part_no}`}
+                        >
+                          {comments}
+                        </Link>
+                        {canReview && (
                           // 版が変わったら作り直す（前の版に書いた理由を、新しい版に送らない）
                           <ReviewCell
                             key={`${r.ecu_id}:${r.version}`}
                             token={token}
                             ecuId={r.ecu_id}
-                            partNo={r.part_no}
+                            name={`${r.supplier_name} ${r.part_no}`}
                             version={r.version}
-                            onDone={() => setReload((n) => n + 1)}
+                            store={store}
+                            onDone={refresh}
+                            onGone={(e) => onGone(r.ecu_id, e)}
                           />
                         )}
-                    </td>
-                    {r.cells.map((c) => (
-                      <td key={c.item_id}>
-                        {c.status === null
-                          ? "未入力"
-                          : (STATUS_LABELS[c.status] ?? c.status)}
+                        <LeftTexts
+                          store={store}
+                          latest={r.version}
+                          isLeft={({ slot }) =>
+                            slot.kind === "reason" &&
+                            slot.ecuId === r.ecu_id &&
+                            !(canReview && slot.version === r.version)
+                          }
+                        />
                       </td>
-                    ))}
-                  </>
-                )}
-              </tr>
-            ))}
+                      {r.cells.map((c) => (
+                        <td key={c.item_id}>
+                          {c.status === null
+                            ? "未入力"
+                            : (STATUS_LABELS[c.status] ?? c.status)}
+                        </td>
+                      ))}
+                    </>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

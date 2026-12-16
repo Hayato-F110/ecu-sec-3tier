@@ -266,7 +266,7 @@ describe("画面 B2：メーカーは承認済みの版を選んで、その版�
     await screen.findByRole("alert");
     // 出ているのは前の版のまま。回答の欄は出さず、選ぶ欄も出ている版を示す
     expect(screen.getByText("前の版への質問")).toBeTruthy();
-    expect(screen.queryByRole("textbox", { name: "回答" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^回答/ })).toBeNull();
     expect(
       (screen.getByRole("combobox", { name: "版" }) as HTMLSelectElement).value,
     ).toBe("1");
@@ -292,10 +292,10 @@ describe("画面 B2：メーカーは承認済みの版を選んで、その版�
     stubRoutes(routes);
     render(<Comments token="t" ecuId={3} role="approver" />);
     await screen.findByText("最新の版への質問");
-    expect(screen.getByRole("textbox", { name: "回答" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /^回答/ })).toBeTruthy();
     await user.selectOptions(screen.getByRole("combobox", { name: "版" }), "1");
     await screen.findByText("前の版への質問");
-    expect(screen.queryByRole("textbox", { name: "回答" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^回答/ })).toBeNull();
   });
 
   it("承認済みの版が1つだけなら、版を選ぶ欄を出さない", async () => {

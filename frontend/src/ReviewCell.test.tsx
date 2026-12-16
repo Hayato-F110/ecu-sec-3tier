@@ -72,23 +72,27 @@ describe("マトリクスの確認", () => {
     stubApi();
     show("reviewer");
     await screen.findByText("DMY-A001");
-    expect(screen.getAllByRole("button", { name: "確認完了" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "修正依頼" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^確認完了/ })).toHaveLength(
+      1,
+    );
+    expect(screen.getAllByRole("button", { name: /^修正依頼/ })).toHaveLength(
+      1,
+    );
   });
 
   it("システム管理者には、確認のボタンを出さない", async () => {
     stubApi();
     show("sys_admin");
     await screen.findByText("DMY-A001");
-    expect(screen.queryByRole("button", { name: "確認完了" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "修正依頼" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^確認完了/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^修正依頼/ })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("確認完了は、見ている版の番号を送り、読み直す", async () => {
     const calls = stubApi();
     show("reviewer");
-    fireEvent.click(await screen.findByRole("button", { name: "確認完了" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^確認完了/ }));
     await waitFor(() =>
       expect(calls.filter((c) => c.method === "GET")).toHaveLength(2),
     );
@@ -105,9 +109,11 @@ describe("マトリクスの確認", () => {
     const calls = stubApi();
     show("reviewer");
     const button = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "修正依頼",
+      name: /^修正依頼/,
     });
-    const reason = screen.getByLabelText("DMY-A001 の修正依頼の理由");
+    const reason = screen.getByLabelText(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: " 　" } });
     expect(button.disabled).toBe(true);
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
@@ -123,12 +129,11 @@ describe("マトリクスの確認", () => {
   it("断られたら理由を出し、書いた理由も表も消さない", async () => {
     stubApi(409);
     show("reviewer");
-    const reason =
-      await screen.findByLabelText<HTMLTextAreaElement>(
-        "DMY-A001 の修正依頼の理由",
-      );
+    const reason = await screen.findByLabelText<HTMLTextAreaElement>(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
-    fireEvent.click(screen.getByRole("button", { name: "修正依頼" }));
+    fireEvent.click(screen.getByRole("button", { name: /^修正依頼/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "新しい版が承認されました。見直してください",
     );
@@ -150,7 +155,7 @@ describe("マトリクスの確認", () => {
     );
     show("reviewer");
     const button = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "確認完了",
+      name: /^確認完了/,
     });
     fireEvent.click(button);
     expect(button.disabled).toBe(true);
@@ -164,9 +169,11 @@ describe("マトリクスの確認", () => {
     const calls = stubApi();
     show("reviewer");
     const button = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "確認完了",
+      name: /^確認完了/,
     });
-    const reason = screen.getByLabelText("DMY-A001 の修正依頼の理由");
+    const reason = screen.getByLabelText(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
@@ -182,7 +189,7 @@ describe("マトリクスの確認", () => {
     stubApi(409);
     show("reviewer");
     const button = await screen.findByRole<HTMLButtonElement>("button", {
-      name: "確認完了",
+      name: /^確認完了/,
     });
     fireEvent.click(button);
     await screen.findByRole("alert");
@@ -208,10 +215,10 @@ describe("マトリクスの確認", () => {
     );
     show("reviewer");
     fireEvent.change(
-      await screen.findByLabelText("DMY-A002 の修正依頼の理由"),
+      await screen.findByLabelText("架空電装 A 社 DMY-A002 の修正依頼の理由"),
       { target: { value: "書きかけの理由" } },
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "確認完了" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^確認完了/ })[0]!);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByDisplayValue("書きかけの理由")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
@@ -233,10 +240,10 @@ describe("マトリクスの確認", () => {
     );
     show("reviewer");
     fireEvent.change(
-      await screen.findByLabelText("DMY-A001 の修正依頼の理由"),
+      await screen.findByLabelText("架空電装 A 社 DMY-A001 の修正依頼の理由"),
       { target: { value: "版3についての理由" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "修正依頼" }));
+    fireEvent.click(screen.getByRole("button", { name: /^修正依頼/ }));
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "最新の表を表示" }));
     expect(await screen.findByText("版 4")).toBeTruthy();
