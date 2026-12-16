@@ -89,7 +89,7 @@ export const AssessmentPage = ({
   const [approvals, setApprovals] = useState(0);
   const restore =
     kept !== null && kept.ecuId === id && sameEmail(kept.email, email)
-      ? { base: kept.base, rows: kept.rows }
+      ? { base: kept.base, revision: kept.revision, rows: kept.rows }
       : undefined;
   return (
     <>

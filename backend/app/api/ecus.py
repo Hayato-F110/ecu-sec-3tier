@@ -7,7 +7,10 @@
 - 保存と状態の変更は監査ログに残す
 """
 
+import hashlib
 import ipaddress
+import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -25,6 +28,7 @@ from app.deps import (
 )
 from app.models import (
     Assessment,
+    AssessmentEntry,
     Ecu,
     User,
 )
@@ -121,10 +125,31 @@ def entries_of(repo: Repository, assessment: Assessment | None) -> list[EntryOut
     ]
 
 
+def revision_of(
+    ecu_id: int,
+    assessment: Assessment | None,
+    entries: Sequence[EntryOut | AssessmentEntry],
+) -> str:
+    """中身の印（SC3-51）。版の番号・状態・入力の全部から計算するチェックサム。
+    画面が読んだ時の印と、保存するときの印が違えば、間にほかの人が書き換えている。
+    取得の応答では、応答に入れる入力そのものを渡す（読み直すと、その間の保存で
+    「古い入力と新しい印」の組になり、上書きを見逃す）"""
+    content: list = [ecu_id]
+    if assessment is not None:
+        rows = sorted(
+            [e.item_id, e.status, e.evidence, e.planned_date and e.planned_date.isoformat()]
+            for e in entries
+            if e.status is not None  # まだ入力のない項目（EntryOut だけ）
+        )
+        content += [assessment.id, assessment.version, assessment.status, rows]
+    return hashlib.sha256(json.dumps(content).encode()).hexdigest()
+
+
 def view_of(
-    repo: Repository, assessment: Assessment | None, user: User | None = None
+    repo: Repository, ecu: Ecu, assessment: Assessment | None, user: User | None = None
 ) -> AssessmentView:
     rejectable = can_reject(repo, assessment, user)
+    entries = entries_of(repo, assessment)
     return AssessmentView(
         assessment=None
         if assessment is None
@@ -138,8 +163,9 @@ def view_of(
         # （差し戻しはできるままにし、入力者に足してもらう。SC3-53）
         can_approve=assessment is not None and rejectable and is_complete(repo, assessment),
         can_reject=rejectable,
-        entries=entries_of(repo, assessment),
-        approved_versions=[] if assessment is None else approved_versions(repo, assessment.ecu_id),
+        entries=entries,
+        approved_versions=[] if assessment is None else approved_versions(repo, ecu.id),
+        revision=revision_of(ecu.id, assessment, entries),
     )
 
 
@@ -186,7 +212,7 @@ def list_ecus(user: SupplierUser, repo: Repo) -> list[EcuSummary]:
 @router.get("/{ecu_id}/assessment", response_model=AssessmentView)
 def get_assessment(ecu: OwnEcu, user: SupplierUser, repo: Repo) -> AssessmentView:
     """作業中の版があればそれ、なければ最新の承認済みの版。"""
-    return view_of(repo, open_version(repo, ecu.id) or latest_approved(repo, ecu.id), user)
+    return view_of(repo, ecu, open_version(repo, ecu.id) or latest_approved(repo, ecu.id), user)
 
 
 # 版の番号（DB の整数の上限まで。0 以下・大きすぎる値・数でない値は 422）
@@ -210,7 +236,8 @@ def save_draft(
     repo: Repo,
     request: Request,
 ) -> AssessmentView:
-    """下書きを保存する。送らなかった項目は前の値のまま。"""
+    """下書きを保存する。送らなかった項目は前の値のまま。
+    本文の revision は、読んだ時の応答の印（今の中身と違えば 409）"""
     ecu, user = target
     # 同じ ECU への同時の保存を1つずつにする（版の番号の重複を防ぐ）
     repo.lock_ecu(ecu.id)
@@ -227,6 +254,15 @@ def save_draft(
     current = open_version(repo, ecu.id, lock=True)
     if current is not None and current.status == "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認待ちの版は編集できません")
+    # 読んだ時と中身が違えば、書かずに断る（先に保存した人の値を知らずに上書きしない。SC3-51）。
+    # ECU をロックしたあとに比べるので、同時に来た保存も1つだけが通る
+    base = current or latest_approved(repo, ecu.id)
+    saved = [] if base is None else repo.entries(base.id)
+    if body.revision != revision_of(ecu.id, base, saved):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="ほかの人が先に保存しました。今の内容を確かめてから、もう一度保存してください",
+        )
 
     # 版を作る・書き込む・確定するまでの全体で、DB の制約の違反（同時の保存など）を 409 にする
     try:
@@ -237,7 +273,7 @@ def save_draft(
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの保存と重なりました。やり直してください"
         ) from exc
-    return view_of(repo, draft, user)
+    return view_of(repo, ecu, draft, user)
 
 
 def write_draft(
@@ -350,7 +386,7 @@ def submit(
     current.submitted_by = user.id
     current.submitted_at = datetime.now(UTC)
     commit_with_log(repo, user, "submit", current, request)
-    return view_of(repo, current, user)
+    return view_of(repo, ecu, current, user)
 
 
 @router.post("/{ecu_id}/approve", response_model=AssessmentView)
@@ -370,7 +406,7 @@ def approve(
     current.approved_at = datetime.now(UTC)
     current.review_status = "unreviewed"
     commit_with_log(repo, user, "approve", current, request)
-    return view_of(repo, current, user)
+    return view_of(repo, ecu, current, user)
 
 
 @router.post("/{ecu_id}/reject", response_model=AssessmentView)
@@ -382,4 +418,4 @@ def reject(body: RejectIn, target: Approver, repo: Repo, request: Request) -> As
     current.status = "rejected"
     current.reject_reason = body.reason
     commit_with_log(repo, user, "reject", current, request)
-    return view_of(repo, current, user)
+    return view_of(repo, ecu, current, user)
