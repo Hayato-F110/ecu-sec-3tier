@@ -1205,6 +1205,8 @@ describe("review-before-pr：PR の説明の1行目に Jira の課題（SC3-93�
       'gh pr create --title "a; b" --body "本文"',
       'cd "C:/w/repo" && gh pr create --body-file tmp/pr.md',
       'echo "x" && gh pr create --fill',
+      // PowerShell の、\ で終わる引用の場所（\" を逃がしとみなすと、引用が後ろまで続いて素通りする。レビュー2回目の指摘1）
+      'cd "C:\\Users\\x\\repo\\" && gh pr create --title "t" --body-file tmp/pr.md',
     ])
       assert.equal(jiraKeyDecision({ command, prBody: "", jiraKey: "SC3" }).block, true, command);
   });

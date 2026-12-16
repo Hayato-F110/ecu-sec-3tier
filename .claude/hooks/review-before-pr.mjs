@@ -350,8 +350,9 @@ export const reviewDecision = ({
  */
 export const jiraKeyDecision = ({ command, prBody, jiraKey }) => {
   // 引用（"…"・'…'）の中の gh pr create は見ない（git grep "x|gh pr create" などの読み取りを止めない。レビュー1回目の指摘1）。
-  // レビューの確かめ（isPrCreate）は変えない（緩めない）
-  const outside = stripQuoted(command).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+  // レビューの確かめ（isPrCreate）は変えない（緩めない）。\" を逃がしとみなさない：PowerShell では \ で終わる場所
+  // （"C:\repo\"）で引用が閉じるため。bash の "a\"b" は早く閉じたとみなし、止めすぎる側に倒れる（レビュー2回目の指摘1）
+  const outside = stripQuoted(command).replace(/"[^"]*"|'[^']*'/g, '""');
   if (!isPrCreate(outside)) return { block: false, reason: "" };
   const first = String(prBody ?? "").replace(/^\uFEFF/, "").split(/\r?\n/)[0].trimEnd();
   const key = String.raw`\[${String(jiraKey).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\d+\]`;
