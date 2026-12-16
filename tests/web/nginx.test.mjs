@@ -265,7 +265,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
             planned_date,
           }));
         if (view.assessment?.status === "draft" && entries.length > 0) {
-          target = { id: ecu.id, entries };
+          target = { id: ecu.id, entries, revision: view.revision };
           break;
         }
       }
@@ -286,7 +286,10 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
           "Content-Type": "application/json",
           "X-Forwarded-For": FAKE_IP,
         },
-        body: JSON.stringify({ entries: target.entries }),
+        body: JSON.stringify({
+          entries: target.entries,
+          revision: target.revision,
+        }),
       });
       assert.equal(put.status, 200);
       const ip = psql(

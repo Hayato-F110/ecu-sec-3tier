@@ -57,7 +57,7 @@ describe("API を呼ぶ関数", () => {
         planned_date: null,
       },
     ];
-    await saveDraft("5", 12, entries);
+    await saveDraft("5", 12, entries, "a".repeat(64));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [
       string,
       RequestInit,
@@ -67,7 +67,10 @@ describe("API を呼ぶ関数", () => {
     expect(new Headers(init.headers).get("Content-Type")).toBe(
       "application/json",
     );
-    expect(JSON.parse(init.body as string)).toEqual({ entries });
+    expect(JSON.parse(init.body as string)).toEqual({
+      entries,
+      revision: "a".repeat(64),
+    });
   });
 
   it("422 は、項目ごとの msg を持つ ApiError になる", async () => {

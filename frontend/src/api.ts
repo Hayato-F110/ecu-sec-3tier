@@ -45,6 +45,8 @@ export type AssessmentView = {
     reject_reason?: string | null;
   } | null;
   entries: EntryOut[];
+  /** 中身の印（SC3-51）。保存のときにそのまま送り返す。違えば、ほかの人が先に保存した（409） */
+  revision: string;
   /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API（SC3-14 の決めたこと5、SC3-53） */
   can_approve?: boolean;
   can_reject?: boolean;
@@ -308,11 +310,17 @@ export const downloadMatrixCsv = async (
 export const getAssessment = (token: string, ecuId: number) =>
   request<AssessmentView>(token, `/api/ecus/${ecuId}/assessment`);
 
-export const saveDraft = (token: string, ecuId: number, entries: EntryIn[]) =>
+/** 下書きの保存。revision は、入力を読んだ時の応答の印（SC3-51） */
+export const saveDraft = (
+  token: string,
+  ecuId: number,
+  entries: EntryIn[],
+  revision: string,
+) =>
   request<AssessmentView>(token, `/api/ecus/${ecuId}/draft`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ entries }),
+    body: JSON.stringify({ entries, revision }),
   });
 
 /** 承認申請（入力者）・承認・差し戻し（承認者）。記録する人はログインした本人で、本文で送らない（SC3-14） */

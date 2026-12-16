@@ -158,6 +158,7 @@ describe("対策状況の入力", () => {
           planned_date: "2027-01-10",
         },
       ],
+      revision: base.revision,
     });
   });
 
@@ -686,6 +687,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
     stubFetch(
       { status: 200, body: view() },
       { status: 409, body: { detail: "ほかの操作と重なりました" } },
+      { status: 200, body: view() }, // 409 のあとの読み直し（SC3-51）
       {
         status: 200,
         body: view({ assessment: { id: 7, version: 2, status: "pending" } }),
@@ -983,6 +985,7 @@ describe("読むだけの入力の画面：レビューの直し（SC3-54）", (
         role="approver"
         restore={{
           base: draft.assessment,
+          revision: draft.revision,
           rows: [
             {
               item_id: draft.entries[0]!.item_id,

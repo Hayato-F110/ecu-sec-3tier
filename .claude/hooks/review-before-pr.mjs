@@ -9,6 +9,8 @@
 // 前の会話のレビュー（SC3-48。2026-11-30 にオーナーが承認）：同じフォルダの、ほかの会話の記録にあるレビューも数える。会話を
 // またぐと記録の行の順では比べられないので、最後のコミットの時刻を git から読み、それより後のレビューがあれば通す。
 // 同じ場所でもブランチが違うレビューは数えない。作業場所（.claude/worktrees/）は、記録のブランチ名が実際とずれるので場所だけで見る。
+// PR の説明の1行目（SC3-93。2026-12-16 にオーナーが承認）：レビューの確かめの前に、説明の1行目に「Jira の課題：[SC3-数字]」が
+// あるかを見て、なければ止める。コードを変えない PR も対象（jiraKeyDecision）。
 // 差分が取れないとき（origin/main がないなど）は止めずに通し、通したことを Claude に知らせる（Hook の故障で PR を止めない）。
 // 場所の比べ方（SC3-73。2026-12-04 にオーナーが承認）：レビューもコミットも「PR の場所と同じか、その下のフォルダ」を
 // その場所のものとみなす（backend/ で呼んだレビュー・cd frontend && git commit も数える）。名前の先頭が同じ別の
@@ -341,6 +343,31 @@ export const reviewDecision = ({
 };
 
 /**
+ * PR の説明の1行目に Jira の課題があるか（SC3-93。2026-12-16 にオーナーが承認）。gh pr create のすべてが対象で、
+ * コードを変えない PR も止める。1行目は「Jira の課題：[SC3-数字]」。課題が2つ以上なら「・」「、」「,」で続けてよい。
+ * コロンは全角・半角のどちらでもよく、先頭の BOM・行末の空白・CRLF は問わない。説明がない・読めないときも止める。
+ * 角かっこ付きにするのは、GitHub for Jira のアプリが Jira の課題へのリンクにするため（SC3-56）
+ */
+export const jiraKeyDecision = ({ command, prBody, jiraKey }) => {
+  // 引用（"…"・'…'）の中の gh pr create は見ない（git grep "x|gh pr create" などの読み取りを止めない。レビュー1回目の指摘1）。
+  // レビューの確かめ（isPrCreate）は変えない（緩めない）。\" を逃がしとみなさない：PowerShell では \ で終わる場所
+  // （"C:\repo\"）で引用が閉じるため。bash の "a\"b" は早く閉じたとみなし、止めすぎる側に倒れる（レビュー2回目の指摘1）
+  const outside = stripQuoted(command).replace(/"[^"]*"|'[^']*'/g, '""');
+  if (!isPrCreate(outside)) return { block: false, reason: "" };
+  const first = String(prBody ?? "").replace(/^\uFEFF/, "").split(/\r?\n/)[0].trimEnd();
+  const key = String.raw`\[${String(jiraKey).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\d+\]`;
+  if (new RegExp(String.raw`^Jira の課題[：:]\s*${key}(\s*[・、,]\s*${key})*$`).test(first)) return { block: false, reason: "" };
+  return {
+    block: true,
+    reason:
+      `止めました（SC3-93）：PR の説明の1行目に「Jira の課題：[${jiraKey}-数字]」がありません（CLAUDE.md「進め方」。` +
+      "角かっこ付きで書くと、GitHub for Jira のアプリが Jira の課題へのリンクにします）。\n" +
+      `説明をファイルに書き、1行目を「Jira の課題：[${jiraKey}-93]」の形にして、--body-file で渡してください。` +
+      `課題が2つ以上なら「Jira の課題：[${jiraKey}-62]・[${jiraKey}-63]」。\n`,
+  };
+};
+
+/**
  * PR の説明に「直しの証拠の表」があるか：見出し「直しの証拠の表」のあとに、「コミット」と「落ちるテスト」の列がある表があり、
  * 中身の行が1つ以上あること
  */
@@ -419,6 +446,16 @@ const main = async () => {
   const command = String(input.tool_input?.command ?? "");
   if (!isPrCreate(command)) return;
   const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+  // 説明のファイルは、小文字にしていない場所から読む（prPlace の dir は比べるために小文字にしてある）
+  const bodyDir = resolveIn(cwd, leadingDir(stripQuoted(command)) ?? ".");
+  const prBody = prBodyOf(command, bodyDir);
+  // 先に、説明の1行目の Jira の課題を見る（SC3-93）。課題キーの頭は project.json から読む
+  const jiraKey = JSON.parse(readFileSync(new URL("./project.json", import.meta.url), "utf8")).jiraKey;
+  const keyCheck = jiraKeyDecision({ command, prBody, jiraKey });
+  if (keyCheck.block) {
+    process.stderr.write(keyCheck.reason);
+    process.exit(BLOCK);
+  }
   const { dir, head } = prPlace(command, cwd);
   let diffFiles = null;
   try {
@@ -434,8 +471,6 @@ const main = async () => {
   }
   const transcript = typeof input.transcript_path === "string" ? input.transcript_path : null;
   const entries = transcript === null ? [] : readEntries(transcript);
-  // 説明のファイルは、小文字にしていない場所から読む（prPlace の dir は比べるために小文字にしてある）
-  const bodyDir = resolveIn(cwd, leadingDir(stripQuoted(command)) ?? ".");
   // このブランチの最初と最後のコミットの時刻。最初は、前の PR のときのレビューを数えないため。
   // マージは、git が自動で作る中身と違う（衝突を直したなど）ときだけ、最後のコミットに数える。確かめられないときは数える
   const git = (...args) => {
@@ -462,7 +497,7 @@ const main = async () => {
     cwd,
     entries,
     diffFiles,
-    prBody: prBodyOf(command, bodyDir),
+    prBody,
     branchStart,
     pastEntries,
     branch,

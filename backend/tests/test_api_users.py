@@ -63,8 +63,9 @@ NEW = {"email": "new-user@example.com", "password": NEW_PASSWORD, "role": "edito
 
 
 def full_body(api: Api) -> dict:
-    # ダミーデータの版は全部の項目が入力済みなので、1項目の保存でも申請できる
-    return draft_body(api.session)
+    # ダミーデータの版は全部の項目が入力済みなので、1項目の保存でも申請できる。
+    # 中身の印（SC3-51）は ECU ごとに違うので外し、Api.put に保存先の印を付けさせる
+    return {"entries": draft_body(api.session)["entries"]}
 
 
 def patch(api: Api, target: str | int, body: object, email: str = A_ADMIN):

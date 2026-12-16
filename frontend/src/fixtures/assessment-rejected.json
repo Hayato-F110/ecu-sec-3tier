@@ -87,6 +87,7 @@
       "planned_date": "2027-05-06"
     }
   ],
+  "revision": "0000000000000000000000000000000000000000000000000000000000000000",
   "can_approve": false,
   "can_reject": false,
   "approved_versions": [1]
