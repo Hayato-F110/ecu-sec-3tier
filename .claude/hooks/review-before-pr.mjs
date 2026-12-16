@@ -185,16 +185,23 @@ const inRepo = (here, root) => {
   return here.startsWith(`${root}/`) && !`${here.slice(root.length)}/`.includes("/tmp/");
 };
 
+/**
+ * 記録の中の順：何行目か × 1000 ＋ 行の中の何番目の呼び出しか。1つの行に「レビュー → コミット」が並んでも順を比べられる
+ * （SC3-91 のレビュー1回目の指摘2）
+ */
+const pos = (i, j) => i * 1000 + j;
+const contentOf = (entry) => (Array.isArray(entry?.message?.content) ? entry.message.content : []);
+
 /** PR の場所でのブランチの切り替え（i は記録の中の順、t は時刻） */
 const switchesAt = (entries, place, startCwd) => {
   const found = [];
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
-    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
-      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
-      if (switchPlaces(c.input?.command, here).some((p) => within(p, place))) found.push({ i, t: Date.parse(entry?.timestamp ?? "") });
-    }
+    contentOf(entry).forEach((c, j) => {
+      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) return;
+      if (switchPlaces(c.input?.command, here).some((p) => within(p, place))) found.push({ i: pos(i, j), t: Date.parse(entry?.timestamp ?? "") });
+    });
   });
   return found;
 };
@@ -205,10 +212,10 @@ const commitsAt = (entries, place, startCwd) => {
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
-    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
-      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
-      if (within(commitPlace(c.input?.command, here), place)) found.push(i);
-    }
+    contentOf(entry).forEach((c, j) => {
+      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) return;
+      if (within(commitPlace(c.input?.command, here), place)) found.push(pos(i, j));
+    });
   });
   return found;
 };
@@ -239,16 +246,16 @@ const reviewsAt = (entries, place, startCwd, branch = null, repoRoot = null) => 
   let here = startCwd;
   entries.forEach((entry, i) => {
     if (typeof entry?.cwd === "string") here = entry.cwd;
-    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
-      if (c?.type !== "tool_use") continue;
-      if (c.name !== "Skill" || !isReview(c.input) || results.get(c.id)?.failed !== false) continue;
+    contentOf(entry).forEach((c, j) => {
+      if (c?.type !== "tool_use") return;
+      if (c.name !== "Skill" || !isReview(c.input) || results.get(c.id)?.failed !== false) return;
       const target = reviewTarget(c.input?.args);
       const at = norm(here ?? ".");
       const named = branch !== null && target === branch && (inRepo(at, repoRoot) || within(at, place));
       if (target !== null ? named : within(at, place)) {
-        found.push({ i, entry, target, doneAt: Date.parse(results.get(c.id).at) });
+        found.push({ i: pos(i, j), entry, target, doneAt: Date.parse(results.get(c.id).at) });
       }
-    }
+    });
   });
   return found.filter((r) => r.target !== null || r.i > lastSwitch);
 };
@@ -323,13 +330,17 @@ export const reviewDecision = ({
       // 同じ記録の中は、記録の順で比べる（SC3-91。2026-12-16 にオーナーが承認）。レビューの呼び出しより後に、PR の場所での
       // コミットの呼び出しがあれば、そのレビューは最後のコミットを見ていない（呼び出し < コミット < 結果 の順も含む）。
       // 同じ記録の切り替えは reviewsAt が記録の順で見ているので、下の時刻の比べには使わない
-      const lastCommitInList = Math.max(-1, ...commitsAt(list, place, null));
+      // 数えるのは、レビューのあと、その場所で次に切り替えるまでのコミットだけ。切り替えたあとのコミットは別のブランチの
+      // ものかもしれない（ブランチ名つきのレビューは切り替えても残る）。戻ってからのコミットは git の時刻で見る（レビュー1回目の指摘1）
+      const commits = commitsAt(list, place, null);
+      const switches = switchesAt(list, place, null).map((s) => s.i);
+      const staleBy = (r) => commits.some((c) => c > r.i && !switches.some((s) => s > r.i && s < c));
       // ほかの記録の切り替えとは時刻で比べる。同じ時刻なら捨てる（止める側。レビュー2回目の1）
       const otherSwitchAt = Math.max(-Infinity, ...switchTimesOf.filter((_, j) => j !== k + 1).flat());
       // 「最後のコミットのあと」の判定だけに使う。表の例外の「このブランチでレビューした」には、あとにコミットがあっても数える
       return reviewsAt(list, place, null, branch, root)
         .filter((r) => r.target !== null || !(callTime(r) <= otherSwitchAt))
-        .map((r) => ({ ...r, commitAfter: r.i < lastCommitInList }));
+        .map((r) => ({ ...r, commitAfter: staleBy(r) }));
     })
     // 対象のブランチを指したレビューは、記録のブランチ名より引数を使う（SC3-66・76）
     .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && afterGit(r, start));

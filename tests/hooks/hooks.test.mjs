@@ -707,6 +707,29 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       const list = [call("r", "2026-11-22T12:05:00Z"), switchAt("2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
       assert.equal(decide([list]), true);
     });
+    test("A5 ブランチ名つきのレビューのあと、別のブランチへ切り替えてしたコミットは、そのレビューを古くしない（レビュー1回目の指摘1）", () => {
+      const named = (id, at) =>
+        line(at, { type: "tool_use", id, name: "Skill", input: { skill: "code-review", args: `origin/main...${BRANCH}` } });
+      const toOther = line("2026-11-22T12:00:20Z", { type: "tool_use", id: "so", name: "Bash", input: { command: "git switch feature/SC3-98-y" } });
+      const list = [named("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z"), toOther, commitAt("2026-11-22T12:00:30Z")];
+      assert.equal(decide([list]), false);
+      // 切り替えずに同じ場所でコミットしたら、今までどおり止める
+      assert.equal(decide([[named("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z"), commitAt("2026-11-22T12:00:30Z")]]), true);
+    });
+    test("A6 1つの記録の行に「レビューの呼び出し → コミット」が並ぶと、止める（レビュー1回目の指摘2）", () => {
+      const both = (at, order) => {
+        const review = { type: "tool_use", id: "r", name: "Skill", input: { skill: "code-review" } };
+        const commitUse = { type: "tool_use", id: "c", name: "Bash", input: { command: 'git commit -m "x"' } };
+        return { cwd: CWD, gitBranch: BRANCH, timestamp: at, message: { content: order === "review-first" ? [review, commitUse] : [commitUse, review] } };
+      };
+      assert.equal(decide([[both("2026-11-22T12:00:01Z", "review-first"), result("r", "2026-11-22T12:00:10Z")]]), true);
+      // 逆の並び（コミット → レビュー）なら通す
+      assert.equal(decide([[both("2026-11-22T12:00:01Z", "commit-first"), result("r", "2026-11-22T12:00:10Z")]]), false);
+      // 今の会話の記録でも同じ
+      const now = (order) => reviewDecision({ ...base, entries: [both("2026-11-22T12:00:01Z", order), result("r", "2026-11-22T12:00:10Z")] }).block;
+      assert.equal(now("review-first"), true);
+      assert.equal(now("commit-first"), false);
+    });
     test("C3 切り替えとレビューが別の記録で同じ時刻なら、数えずに止める", () => {
       const reviewed = [call("r", "2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
       assert.equal(decide([reviewed, [switchAt("2026-11-22T12:05:00Z")]]), true);
