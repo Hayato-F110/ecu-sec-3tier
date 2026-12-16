@@ -34,6 +34,10 @@
 // （12/13 の SC3-28 で、レビュー済みの PR を3回止めた）。ブランチの切り替えとは、どちらも呼び出しの時刻で比べる。
 // 「結果」の時刻は Skill の道具が返った時刻。別の作業として動くレビュー（今の /code-review）では終わった時刻だが、
 // その場で手順を読み込む形なら読み込んだ時刻になり、レビューの途中のコミットを見分けられない（レビュー1回目の指摘2）
+// 記録の中の順（SC3-91。2026-12-16 にオーナーが承認）：同じ記録の中では、時刻でなく記録の順で比べる。レビューの呼び出しの
+// あとに PR の場所でのコミットの呼び出しがあれば、そのレビューは最後のコミットを見ていない（前の会話の記録でも）。
+// 同じ記録の切り替えとレビューも記録の順（同じ時刻でも、切り替え → レビューなら数える）。ほかの記録とは時刻で比べる。
+// 裏で動く形・読み込む形のレビューのあとのコミットは止める（止めすぎ。呼び直すか、直しの証拠の表で通る）
 // 見ないもの：指摘を仕分けて PR の説明に書いたか（人が見る）、merge・pull で足したコミット（レビュー済みのほかの PR）、
 // 何回目のレビューのあとに表を書いたか（Hook には見分けられない。表は最後の回のあとだけ書く決まり。CLAUDE.md）、
 // 表のコミットが最後のレビューのあとのコミットを全部覆っているか（オーナーが表を見て判断する）。
@@ -195,6 +199,20 @@ const switchesAt = (entries, place, startCwd) => {
   return found;
 };
 
+/** PR の場所でのコミットの呼び出しの、記録の中の順の一覧 */
+const commitsAt = (entries, place, startCwd) => {
+  const found = [];
+  let here = startCwd;
+  entries.forEach((entry, i) => {
+    if (typeof entry?.cwd === "string") here = entry.cwd;
+    for (const c of Array.isArray(entry?.message?.content) ? entry.message.content : []) {
+      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
+      if (within(commitPlace(c.input?.command, here), place)) found.push(i);
+    }
+  });
+  return found;
+};
+
 /**
  * 会話の行だけにする。記録には、同じ呼び出しを写した行（type が api-request-blob。時刻も場所もない）があり、数えると
  * レビューとコミットの順が入れ替わる（SC3-48 のレビュー2回目。実際の記録4つで確かめた）
@@ -284,15 +302,7 @@ export const reviewDecision = ({
   const code = diffFiles.filter(isCodeFile);
   if (code.length === 0) return { block: false, reason: "" };
 
-  let lastCwd = cwd;
-  let lastCommit = -1;
-  entries.forEach((e, i) => {
-    if (typeof e?.cwd === "string") lastCwd = e.cwd;
-    for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) {
-      if (c?.type !== "tool_use" || (c.name !== "Bash" && c.name !== "PowerShell")) continue;
-      if (within(commitPlace(c.input?.command, lastCwd), place)) lastCommit = i;
-    }
-  });
+  const lastCommit = Math.max(-1, ...commitsAt(entries, place, cwd));
   const reviews = reviewsAt(entries, place, cwd, branch, root);
   const ok = lastCommit >= 0 ? reviews.some((r) => r.i > lastCommit) : reviews.length > 0;
   if (ok) return { block: false, reason: "" };
@@ -304,20 +314,28 @@ export const reviewDecision = ({
   // 09:00:00.800 のコミットは git では 09:00:00 になり、09:00:00.300 の結果のほうがあとに見えるため）
   const afterGit = (r, gitTime) => r.doneAt >= gitTime + 1000;
   const callTime = (r) => Date.parse(r.entry?.timestamp ?? "");
-  // どの会話の記録でも、PR の場所で最後に切り替えた時刻（引数なしの前の会話のレビューは、これより後だけ数える。レビュー2回目の1）
-  const lastSwitchAt = Math.max(...[
-    -Infinity,
-    ...switchesAt(entries, place, cwd).map((s) => s.t),
-    ...pastEntries.flatMap((list) => switchesAt(talkOnly(list), place, null).map((s) => s.t)),
-  ].filter(Number.isFinite)); // 時刻のない行は比べられないので除く（除かないと NaN になり、絞り込みが効かない）
-  const pastReviews = pastEntries
-    .flatMap((list) => reviewsAt(talkOnly(list), place, null, branch, root))
+  // 記録ごとの、PR の場所での切り替えの時刻（時刻のない行は比べられないので除く。除かないと NaN になり、絞り込みが効かない）
+  const switchTimes = (list, startCwd) => switchesAt(list, place, startCwd).map((s) => s.t).filter(Number.isFinite);
+  const pastLists = pastEntries.map(talkOnly);
+  const switchTimesOf = [switchTimes(entries, cwd), ...pastLists.map((list) => switchTimes(list, null))];
+  const pastReviews = pastLists
+    .flatMap((list, k) => {
+      // 同じ記録の中は、記録の順で比べる（SC3-91。2026-12-16 にオーナーが承認）。レビューの呼び出しより後に、PR の場所での
+      // コミットの呼び出しがあれば、そのレビューは最後のコミットを見ていない（呼び出し < コミット < 結果 の順も含む）。
+      // 同じ記録の切り替えは reviewsAt が記録の順で見ているので、下の時刻の比べには使わない
+      const lastCommitInList = Math.max(-1, ...commitsAt(list, place, null));
+      // ほかの記録の切り替えとは時刻で比べる。同じ時刻なら捨てる（止める側。レビュー2回目の1）
+      const otherSwitchAt = Math.max(-Infinity, ...switchTimesOf.filter((_, j) => j !== k + 1).flat());
+      // 「最後のコミットのあと」の判定だけに使う。表の例外の「このブランチでレビューした」には、あとにコミットがあっても数える
+      return reviewsAt(list, place, null, branch, root)
+        .filter((r) => r.target !== null || !(callTime(r) <= otherSwitchAt))
+        .map((r) => ({ ...r, commitAfter: r.i < lastCommitInList }));
+    })
     // 対象のブランチを指したレビューは、記録のブランチ名より引数を使う（SC3-66・76）
-    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && afterGit(r, start))
-    .filter((r) => r.target !== null || !(callTime(r) <= lastSwitchAt));
+    .filter((r) => branch !== null && (r.target !== null || inWorktree || r.entry.gitBranch === branch) && afterGit(r, start));
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = within(commitPlace(command, cwd), place);
-  if (!commitsNow && pastReviews.some((r) => afterGit(r, Date.parse(lastCommitAt ?? "")))) return { block: false, reason: "" };
+  if (!commitsNow && pastReviews.some((r) => !r.commitAfter && afterGit(r, Date.parse(lastCommitAt ?? "")))) return { block: false, reason: "" };
   // 最後のレビューのあとに直した PR（2026-11-22 にオーナーが決めた。nori の NORI-83 の残り）：
   // このブランチの最初のコミット（branchStart）よりあとに、その場所でレビューを1回以上していて、PR の説明に
   // 「直しの証拠の表」があれば通す（オーナーが表で判断する）。前の PR のときのレビューは数えない（/code-review の指摘 1）。
