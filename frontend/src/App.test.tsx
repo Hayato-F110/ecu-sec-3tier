@@ -738,7 +738,11 @@ describe("預かった入力の戻し方（SC3-38 のレビュー1回目）", ()
         token="tok"
         ecuId={1}
         role="editor"
-        restore={{ base: BEFORE.assessment as never, rows: [] }}
+        restore={{
+          base: BEFORE.assessment as never,
+          revision: "0".repeat(64),
+          rows: [],
+        }}
         onRestored={onRestored}
       />,
     );
