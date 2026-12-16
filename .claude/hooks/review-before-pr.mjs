@@ -340,6 +340,9 @@ export const reviewDecision = ({
   };
 };
 
+/** PR の説明の1行目に Jira の課題があるか（SC3-93）。実装の前の置き場所（今の動き＝何も止めない） */
+export const jiraKeyDecision = () => ({ block: false, reason: "" });
+
 /**
  * PR の説明に「直しの証拠の表」があるか：見出し「直しの証拠の表」のあとに、「コミット」と「落ちるテスト」の列がある表があり、
  * 中身の行が1つ以上あること

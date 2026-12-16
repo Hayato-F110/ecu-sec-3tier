@@ -48,6 +48,7 @@ import {
 import {
   hasFixEvidenceTable,
   isCodeFile,
+  jiraKeyDecision,
   pastTranscripts,
   prBodyOf,
   reviewDecision,
@@ -1020,11 +1021,12 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false }] } },
       ].map((e) => JSON.stringify(e)).join("\n") + "\n{壊れた行\n";
-    const run = (cwd = `${work}repo`) =>
+    // PR の説明は、1行目に Jira の課題がある見本を渡す（SC3-93。ないと、レビューの確かめの前に止まる）
+    const run = (cwd = `${work}repo`, body = `${work}body.md`) =>
       spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
         input: JSON.stringify({
           tool_name: "Bash",
-          tool_input: { command: "gh pr create --fill" },
+          tool_input: { command: `gh pr create --body-file ${body}` },
           cwd,
           transcript_path: `${work}log/now.jsonl`,
         }),
@@ -1034,6 +1036,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     test("記録のファイル2つ：前の会話でレビュー済みなら通り、なければ止まる", () => {
       mkdirSync(`${work}repo/backend`, { recursive: true });
       mkdirSync(`${work}log`, { recursive: true });
+      writeFileSync(`${work}body.md`, "Jira の課題：[SC3-1]\n\n## 何を変えたか\n");
       git("init", "-q", "-b", "main");
       git("commit", "-q", "--allow-empty", "-m", "0");
       git("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -1109,6 +1112,22 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(at("2026-11-22T14:00:00Z", "commit", "-q", "--no-edit"), 0);
       assert.equal(run(), 2);
     });
+    test("SC3-93 B1：レビュー済みでも、説明の1行目に Jira の課題がなければ止まる（終了コード 2）", () => {
+      writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T23:00:00Z"));
+      assert.equal(run(), 0);
+      writeFileSync(`${work}body-nokey.md`, "## 何を変えたか\n\nJira の課題：[SC3-1]\n");
+      const r = spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
+        input: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: `gh pr create --body-file ${work}body-nokey.md` },
+          cwd: `${work}repo`,
+          transcript_path: `${work}log/now.jsonl`,
+        }),
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /Jira の課題：\[SC3-/);
+    });
     test("読む記録は、ブランチの始まりより後に変わった、今の会話でない jsonl だけ", () => {
       const dir = `${work}pick`;
       mkdirSync(`${dir}/sub.jsonl`, { recursive: true });
@@ -1121,6 +1140,61 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.deepEqual(pastTranscripts(`${dir}/now.jsonl`, null), []);
       assert.deepEqual(pastTranscripts(`${work}ない/now.jsonl`, branchStart), []);
     });
+  });
+});
+
+describe("review-before-pr：PR の説明の1行目に Jira の課題（SC3-93）", () => {
+  const blocks = (prBody, command = "gh pr create --body-file tmp/pr.md") =>
+    jiraKeyDecision({ command, prBody, jiraKey: "SC3" }).block;
+
+  test("A1 1行目が「Jira の課題：[SC3-93]」なら通す", () => {
+    assert.equal(blocks("Jira の課題：[SC3-93]\n\n## 何を変えたか\n"), false);
+  });
+  test("A2 課題の行がなければ止める", () => {
+    assert.equal(blocks("## 何を変えたか\n\n本文\n"), true);
+  });
+  test("A3 課題の行が2行目にだけあれば止める", () => {
+    assert.equal(blocks("## 何を変えたか\nJira の課題：[SC3-93]\n"), true);
+    assert.equal(blocks("\nJira の課題：[SC3-93]\n"), true);
+  });
+  test("A4 角かっこがなければ止める", () => {
+    assert.equal(blocks("Jira の課題：SC3-93\n"), true);
+    assert.equal(blocks("Jira の課題：[SC3-]\n"), true);
+  });
+  test("A5 課題を2つ以上続けても通す", () => {
+    assert.equal(blocks("Jira の課題：[SC3-62]・[SC3-63]\n"), false);
+  });
+  test("A6 ほかのプロジェクトのキーは止める", () => {
+    assert.equal(blocks("Jira の課題：[NORI-1]\n"), true);
+    assert.equal(blocks("Jira の課題：[SC3-62]・[NORI-1]\n"), true);
+    assert.equal(blocks("Jira の課題：[XSC3-1]\n"), true);
+  });
+  test("A7 半角のコロン・先頭の BOM・CRLF・行末の空白でも通す", () => {
+    assert.equal(blocks("Jira の課題:[SC3-93]\n"), false);
+    assert.equal(blocks("﻿Jira の課題：[SC3-93]\r\n本文\r\n"), false);
+    assert.equal(blocks("Jira の課題：[SC3-93]  \n"), false);
+  });
+  test("A8 説明がない（--fill）・読めない（空）なら止める", () => {
+    assert.equal(blocks("", "gh pr create --fill"), true);
+    assert.equal(blocks("", "gh pr create --body-file tmp/ない.md"), true);
+  });
+  test("A9 文書だけの PR でも止める（差分を見ずに決める）", () => {
+    // jiraKeyDecision は差分を受け取らない。コードを変えるかに関係なく、説明だけで決まる
+    assert.equal(blocks("docs だけを直した\n"), true);
+  });
+  test("A10 止めたときの文に、正しい1行目の見本と --body-file がある", () => {
+    const d = jiraKeyDecision({ command: "gh pr create --fill", prBody: "", jiraKey: "SC3" });
+    assert.match(d.reason, /Jira の課題：\[SC3-数字\]/);
+    assert.match(d.reason, /--body-file/);
+  });
+  test("C1 gh pr create でない命令・引用の中の gh pr create は見ない", () => {
+    for (const command of [
+      "gh pr merge 1 --merge",
+      "gh pr edit 1 --body-file tmp/pr.md",
+      "gh pr view 1",
+      'echo "gh pr create --fill"',
+    ])
+      assert.equal(jiraKeyDecision({ command, prBody: "", jiraKey: "SC3" }).block, false, command);
   });
 });
 
