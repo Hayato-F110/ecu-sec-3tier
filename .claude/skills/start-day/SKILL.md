@@ -2,6 +2,7 @@
 name: start-day
 description: 1日の作業を始める。引き継ぎ（docs/handoff.md）・devlog・Jira・docs/schedule.md から、今日のゴール（計画書 第4章のその日の完了条件）と作業の順番を示し、最初の作業に入る
 disable-model-invocation: true
+model: sonnet
 argument-hint: "[確認だけ]"
 ---
 

@@ -771,6 +771,93 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
+  // SC3-91：前の会話の記録でも、記録の中の順で比べる。一覧は docs/test-plans/SC3-91.md
+  describe("レビューの途中のコミット・同じ時刻の切り替え（SC3-91）", () => {
+    const BRANCH = "feature/SC3-99-x";
+    const line = (timestamp, content, cwd = CWD) => ({ cwd, gitBranch: BRANCH, timestamp, message: { content: [content] } });
+    const call = (id, at) => line(at, { type: "tool_use", id, name: "Skill", input: { skill: "code-review" } });
+    const result = (id, at) => line(at, { type: "tool_result", tool_use_id: id, is_error: false, content: "ok" });
+    const commitAt = (at, cwd = CWD) => line(at, { type: "tool_use", id: `c${at}`, name: "Bash", input: { command: 'git commit -m "x"' } }, cwd);
+    const switchAt = (at) => line(at, { type: "tool_use", id: `s${at}`, name: "Bash", input: { command: `git switch ${BRANCH}` } });
+    // git の最後のコミットは 12:00:02（記録のコミットの呼び出しの1秒後に実行された）
+    const decide = (lists, extra = {}) =>
+      reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit: "2026-11-22T12:00:02Z", pastEntries: lists, ...extra }).block;
+
+    test("A1 レビューの呼び出し → コミット → レビューの結果の順なら、レビュー済みと数えず止める", () => {
+      const list = [call("r", "2026-11-22T12:00:00Z"), commitAt("2026-11-22T12:00:01Z"), result("r", "2026-11-22T12:00:10Z")];
+      assert.equal(decide([list]), true);
+    });
+    test("A2 コミット → レビューの呼び出し → 結果（SC3-28 の形）なら通す", () => {
+      const list = [commitAt("2026-11-22T12:00:01Z"), call("r", "2026-11-22T12:00:01Z"), result("r", "2026-11-22T12:00:10Z")];
+      assert.equal(decide([list]), false);
+    });
+    test("A3 A1 のあとに、もう1回レビューしたら通す", () => {
+      const list = [
+        call("r", "2026-11-22T12:00:00Z"),
+        commitAt("2026-11-22T12:00:01Z"),
+        result("r", "2026-11-22T12:00:10Z"),
+        call("r2", "2026-11-22T12:01:00Z"),
+        result("r2", "2026-11-22T12:01:05Z"),
+      ];
+      assert.equal(decide([list]), false);
+    });
+    test("A4 間のコミットがほかの場所なら、レビューを数える", () => {
+      const list = [call("r", "2026-11-22T12:00:00Z"), commitAt("2026-11-22T12:00:01Z", "C:/w/other"), result("r", "2026-11-22T12:00:10Z")];
+      assert.equal(decide([list]), false);
+    });
+    test("B1 裏で動く形のレビュー（結果が始めた時刻）のあとにコミットしたら、表がなければ止める", () => {
+      const list = [call("r", "2026-11-22T11:59:00Z"), result("r", "2026-11-22T11:59:00.500Z"), commitAt("2026-11-22T12:00:01Z")];
+      assert.equal(decide([list]), true);
+      assert.equal(decide([list], { prBody: TABLE }), false);
+    });
+    test("C1 同じ記録で、切り替えとレビューの呼び出しが同じ時刻、順は切り替えが先なら、数えて通す", () => {
+      const list = [switchAt("2026-11-22T12:05:00Z"), call("r", "2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
+      assert.equal(decide([list]), false);
+    });
+    test("C2 同じ時刻で、順がレビューが先（レビュー → 切り替え）なら、数えずに止める", () => {
+      const list = [call("r", "2026-11-22T12:05:00Z"), switchAt("2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
+      assert.equal(decide([list]), true);
+    });
+    test("A5 ブランチ名つきのレビューのあと、別のブランチへ切り替えてしたコミットは、そのレビューを古くしない（レビュー1回目の指摘1）", () => {
+      const named = (id, at) =>
+        line(at, { type: "tool_use", id, name: "Skill", input: { skill: "code-review", args: `origin/main...${BRANCH}` } });
+      const toOther = line("2026-11-22T12:00:20Z", { type: "tool_use", id: "so", name: "Bash", input: { command: "git switch feature/SC3-98-y" } });
+      const list = [named("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z"), toOther, commitAt("2026-11-22T12:00:30Z")];
+      assert.equal(decide([list]), false);
+      // 切り替えずに同じ場所でコミットしたら、今までどおり止める
+      assert.equal(decide([[named("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z"), commitAt("2026-11-22T12:00:30Z")]]), true);
+    });
+    test("A6 1つの記録の行に「レビューの呼び出し → コミット」が並ぶと、止める（レビュー1回目の指摘2）", () => {
+      const both = (at, order) => {
+        const review = { type: "tool_use", id: "r", name: "Skill", input: { skill: "code-review" } };
+        const commitUse = { type: "tool_use", id: "c", name: "Bash", input: { command: 'git commit -m "x"' } };
+        return { cwd: CWD, gitBranch: BRANCH, timestamp: at, message: { content: order === "review-first" ? [review, commitUse] : [commitUse, review] } };
+      };
+      assert.equal(decide([[both("2026-11-22T12:00:01Z", "review-first"), result("r", "2026-11-22T12:00:10Z")]]), true);
+      // 逆の並び（コミット → レビュー）なら通す
+      assert.equal(decide([[both("2026-11-22T12:00:01Z", "commit-first"), result("r", "2026-11-22T12:00:10Z")]]), false);
+      // 今の会話の記録でも同じ
+      const now = (order) => reviewDecision({ ...base, entries: [both("2026-11-22T12:00:01Z", order), result("r", "2026-11-22T12:00:10Z")] }).block;
+      assert.equal(now("review-first"), true);
+      assert.equal(now("commit-first"), false);
+    });
+    test("A7 失敗したコミットの呼び出し（検査が落ちた・Hook に止められた）は、レビューを古くしない（レビュー2回目の指摘2）", () => {
+      const failedCommit = commitAt("2026-11-22T12:00:30Z");
+      const failedResult = line("2026-11-22T12:00:31Z", { type: "tool_result", tool_use_id: failedCommit.message.content[0].id, is_error: true, content: "ruff: 1 error" });
+      const okResult = { ...failedResult, message: { content: [{ ...failedResult.message.content[0], is_error: false }] } };
+      const reviewed = [call("r", "2026-11-22T12:00:03Z"), result("r", "2026-11-22T12:00:10Z")];
+      assert.equal(decide([[...reviewed, failedCommit, failedResult]]), false);
+      // 成功したコミットなら、今までどおり止める
+      assert.equal(decide([[...reviewed, failedCommit, okResult]]), true);
+      // 結果のないコミットの呼び出し（記録が途中で切れた）は、した側に倒す（止める）
+      assert.equal(decide([[...reviewed, failedCommit]]), true);
+    });
+    test("C3 切り替えとレビューが別の記録で同じ時刻なら、数えずに止める", () => {
+      const reviewed = [call("r", "2026-11-22T12:05:00Z"), result("r", "2026-11-22T12:05:05Z")];
+      assert.equal(decide([reviewed, [switchAt("2026-11-22T12:05:00Z")]]), true);
+    });
+  });
+
   // SC3-48：前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）
   describe("前の会話のレビュー（SC3-48）", () => {
     const BRANCH = "feature/SC3-99-x";
