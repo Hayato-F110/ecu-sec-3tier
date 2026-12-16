@@ -37,6 +37,7 @@ const PENDING: AssessmentView = {
   can_approve: true,
   can_reject: true,
   approved_versions: [1, 2],
+  revision: "0".repeat(64),
 };
 
 const V2: VersionView = {

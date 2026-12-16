@@ -94,6 +94,7 @@ describe("API の実際の応答で：対策状況の入力", () => {
           planned_date: null,
         },
       ],
+      revision: none.revision,
     });
   });
 

@@ -600,6 +600,66 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     assert.equal(prBodyOf("gh pr create --fill", CWD), "");
   });
 
+  // SC3-90：git の時刻（実行した時刻）とは、レビューの結果の時刻で比べる。呼び出しの時刻は「書いた時刻」で、
+  // コミットと同じ返答で続けて呼ぶと、実行の順と逆になる。一覧は docs/test-plans/SC3-90.md
+  describe("コミットと同じ返答で呼んだレビュー（SC3-90）", () => {
+    const BRANCH = "feature/SC3-99-x";
+    const timed = (called, done) => {
+      const [call, result] = review("same", called);
+      return [call, { ...result, timestamp: done }].map((e) => ({ ...e, gitBranch: BRANCH }));
+    };
+    // ブランチの最初のコミットは 09:00:00。SC3-28 では、呼び出しがその2秒前だった
+    const sameReply = timed("2026-11-22T08:59:58Z", "2026-11-22T09:00:05Z");
+    const past = (entries, extra = {}) =>
+      reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit: branchStart, pastEntries: [entries], ...extra }).block;
+
+    test("A1 呼び出しが最初のコミットの2秒前でも、結果がそのあとなら、レビュー済みと数える（SC3-28 の形）", () => {
+      const entries = [commit, ...sameReply, commit];
+      assert.equal(reviewDecision({ ...base, entries, prBody: TABLE, branchStart }).block, false);
+      // 表がなければ、今までどおり止める
+      assert.equal(reviewDecision({ ...base, entries, branchStart }).block, true);
+    });
+    test("A2 前の会話でも、結果が最後のコミットのあとなら、表がなくても通す", () => {
+      assert.equal(past(sameReply), false);
+    });
+    test("A3 結果もコミットより前なら、数えない", () => {
+      const before = timed("2026-11-22T08:59:50Z", "2026-11-22T08:59:58Z");
+      assert.equal(reviewDecision({ ...base, entries: [...before, commit], prBody: TABLE, branchStart }).block, true);
+      assert.equal(past(before, { prBody: TABLE }), true);
+    });
+    test("A4 レビューのすぐあとに同じ返答でブランチを切り替えたら、結果が切り替えの呼び出しよりあとでも数えない", () => {
+      const reviewed = timed("2026-11-22T12:00:00Z", "2026-11-22T12:00:05Z");
+      const sw = {
+        cwd: CWD,
+        gitBranch: BRANCH,
+        timestamp: "2026-11-22T12:00:01Z",
+        message: { content: [{ type: "tool_use", id: "s", name: "Bash", input: { command: "git switch feature/SC3-98-y" } }] },
+      };
+      assert.equal(past(reviewed), false);
+      // 切り替えが今の会話にあっても、前の会話にあっても同じ
+      assert.equal(past(reviewed, { entries: [sw] }), true);
+      assert.equal(past(reviewed, { pastEntries: [reviewed, [sw]] }), true);
+    });
+    test("A5 結果の時刻が分からないレビューは数えない", () => {
+      const noTime = timed("2026-11-22T10:00:00Z", undefined);
+      assert.equal(reviewDecision({ ...base, entries: [...noTime, commit], prBody: TABLE, branchStart }).block, true);
+      assert.equal(past(noTime, { prBody: TABLE }), true);
+    });
+    // レビュー1回目の指摘1：git の時刻は秒で切り捨てる。09:00:00.800 のコミットは 09:00:00 になるので、
+    // 09:00:00.300 に出た結果を「コミットのあと」とみなすと、レビューのあとの直しを通してしまう
+    test("A6 結果がコミットと同じ秒の中なら、コミットのあとと数えない（git の時刻は秒で切り捨て）", () => {
+      const sameSecond = timed("2026-11-22T08:59:50Z", "2026-11-22T09:00:00.300Z");
+      // 最後のコミット（09:00:00）と同じ秒：表がなければ止める
+      assert.equal(past(sameSecond), true);
+      // ブランチの最初のコミットと同じ秒：表があっても、このブランチのレビューと数えない
+      assert.equal(past(sameSecond, { prBody: TABLE }), true);
+      assert.equal(reviewDecision({ ...base, entries: [...sameSecond, commit], prBody: TABLE, branchStart }).block, true);
+      // 次の秒に出た結果は数える
+      const nextSecond = timed("2026-11-22T08:59:50Z", "2026-11-22T09:00:01Z");
+      assert.equal(past(nextSecond), false);
+    });
+  });
+
   // SC3-48：前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）
   describe("前の会話のレビュー（SC3-48）", () => {
     const BRANCH = "feature/SC3-99-x";

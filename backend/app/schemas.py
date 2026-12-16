@@ -77,6 +77,8 @@ class DraftIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     entries: Annotated[list[EntryIn], Field(min_length=1)]
+    # 読んだ時の応答の印。必須（付け忘れを通すと、知らせなく上書きするため。SC3-51）
+    revision: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
     @model_validator(mode="after")
     def no_duplicate_items(self) -> DraftIn:
@@ -224,6 +226,8 @@ class EntryOut(BaseModel):
 class AssessmentView(BaseModel):
     assessment: AssessmentOut | None
     entries: list[EntryOut]
+    # 中身の印（SC3-51）。画面は値の意味を読まず、保存のときにそのまま送り返す
+    revision: str
     # ログインした人がこの版を差し戻せるか（承認者で、申請者・保存した人でなく、承認待ち）と、
     # 承認できるか（それに加えて全項目が入力済み。SC3-53）。
     # 画面はこの欄でボタンを出し分ける（決まりを API の1か所に置く）

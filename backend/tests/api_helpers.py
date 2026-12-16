@@ -19,6 +19,17 @@ from app.models import Ecu, User
 from app.seed import seed
 
 
+def with_revision(client: Any, path: str, body: object, headers: dict) -> object:
+    """下書きの保存の本文に、今の中身の印を足す（画面が、読んだ応答の印を送るのと同じ。SC3-51）。
+    印を書いた本文・読めない ECU はそのまま（印の誤りは test_api_save_conflict.py で確かめる）"""
+    if not path.endswith("/draft") or not isinstance(body, dict) or "revision" in body:
+        return body
+    res = client.get(path.removesuffix("draft") + "assessment", headers=headers)
+    # 読めない人（他社・権限なし）にも、形は正しい印を付ける。形の誤り（422）で先に断られない
+    revision = res.json().get("revision") if res.status_code == 200 else "0" * 64
+    return body | {"revision": revision}
+
+
 @dataclass
 class Api:
     """テストから API を呼ぶ道具。email を渡すと、その人のトークンを付ける。"""
@@ -49,7 +60,9 @@ class Api:
         return self.client.get(path, headers=headers or self.headers(email))
 
     def put(self, path: str, body: object, email: str | None = None, headers: dict | None = None):
-        return self.client.put(path, json=body, headers=headers or self.headers(email))
+        headers = headers or self.headers(email)
+        body = with_revision(self.client, path, body, headers)
+        return self.client.put(path, json=body, headers=headers)
 
     def post(
         self,

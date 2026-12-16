@@ -12,7 +12,7 @@ from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Assessment, AssessmentEntry, AuditLog, Company, Ecu, MeasureItem, User
-from tests.api_helpers import Api, sql_api
+from tests.api_helpers import Api, sql_api, with_revision
 from tests.permissions_table import (
     A_ADMIN,
     B_ADMIN,
@@ -496,9 +496,14 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
     assert next(c["status"] for c in row["cells"] if c["item_id"] == new_item) is None
     url = f"/api/ecus/{ecu_id}"
     partial = {"entries": [e for e in body["entries"] if e["item_id"] != new_item]}
-    assert client.put(f"{url}/draft", json=partial, headers=editor).status_code == 200
+
+    def save(entries: dict) -> int:
+        sent = with_revision(client, f"{url}/draft", entries, editor)
+        return client.put(f"{url}/draft", json=sent, headers=editor).status_code
+
+    assert save(partial) == 200
     assert client.post(f"{url}/submit", headers=editor).status_code == 409
-    assert client.put(f"{url}/draft", json=body, headers=editor).status_code == 200
+    assert save(body) == 200
     assert client.post(f"{url}/submit", headers=editor).status_code == 200
     # 登録が先に確定していれば、承認は 409 で承認待ちのまま。差し戻しはできる（SC3-53）
     late = {"code": "LATE", "title": "後", "description": "x", "sort_order": 901}
@@ -528,7 +533,11 @@ def test_registration_and_other_work_do_not_block_each_other(
         lambda i: client.post(COMPANIES, json={"name": f"同時{i}"}, headers=h[OEM_ADMIN]),
         lambda i: client.post(ECUS, json=ecu | {"part_no": f"P{i}"}, headers=h[OEM_ADMIN]),
         lambda i: client.post(ITEMS, json=ITEM | {"code": f"S{i}"}, headers=h[OEM_ADMIN]),
-        lambda i: client.put(f"{url}/draft", json=draft, headers=h[A_EDITOR]),
+        lambda i: client.put(
+            f"{url}/draft",
+            json=with_revision(client, f"{url}/draft", draft, h[A_EDITOR]),
+            headers=h[A_EDITOR],
+        ),
         lambda i: client.post(f"{url}/submit", headers=h[A_EDITOR]),
         lambda i: client.post(f"{url}/approve", headers=h[A_APPROVER]),
         lambda i: client.post(f"{url}/comments", json=question, headers=h[OEM_REVIEWER]),
