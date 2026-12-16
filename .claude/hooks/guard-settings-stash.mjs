@@ -21,32 +21,55 @@ const stripQuoted = (command) =>
 
 const isGit = (token) => /(?:^|[\\/])git(?:\.exe)?$/i.test(token);
 
+const isAbsolute = (p) => /^(?:[A-Za-z]:)?[\\/]/.test(p);
+/** 場所をつなぐ（あとが絶対の場所なら、あとだけ） */
+const joinDir = (base, next) => (base === null || isAbsolute(next) ? next : `${base}/${next}`);
+// コマンドの区切り。単独の & （裏に回す）も区切る。2>&1・&> の & は区切らない
+const SEPARATORS = /;|&&|\|\||\||\n|\(|\)|\{|\}|`|\$\(|(?<![>&])&(?![&>])/;
+
+/** 1つの git の呼び出し（tokens[at] が git）が退避の stash なら { all, unknown, dir }、そうでなければ null */
+const stashAt = (tokens, at, cdDir) => {
+  let dir = cdDir;
+  let unknown = false;
+  let i = at + 1;
+  while (i < tokens.length && tokens[i].startsWith("-")) {
+    const opt = tokens[i];
+    if (opt === "-C" && tokens[i + 1]) dir = joinDir(dir, tokens[i + 1]);
+    // --git-dir・--work-tree があると、どこの .claude/ かを決められない
+    if (/^--(git-dir|work-tree)(=|$)/.test(opt)) unknown = true;
+    i += GIT_OPTS_WITH_VALUE.has(opt) ? 2 : 1;
+  }
+  if (tokens[i] !== "stash") return null;
+  // 引数なしの git stash も、NOT_STASH_AWAY にないので退避とみなす
+  if (NOT_STASH_AWAY.has(tokens[i + 1])) return null;
+  // --all は省略形（--al・--a）も git が受け付ける
+  const all = tokens.slice(i + 1).some((t) => /^--a(?:l(?:l)?)?$/.test(t) || /^-[A-Za-z]*a[A-Za-z]*$/.test(t));
+  return { all, unknown, dir };
+};
+
 /**
- * 変更を退避する git stash なら { all, dir }、そうでなければ null。
- * all：-a・--all がある。dir：stash が働く場所（git -C の値か、同じコマンドの中の直前の cd の先）。なければ null
+ * 変更を退避する git stash があれば { all, unknown, dirs, dir }、なければ null。1つのコマンドの中の stash を全部見る。
+ * all：-a・--all がある。unknown：--git-dir・--work-tree で場所を決められない。
+ * dirs：各 stash が働く場所（git -C の値・同じコマンドの中の直前の cd の先。なければ null）。dir は最初のもの
  */
 export const findStash = (command) => {
   if (typeof command !== "string") return null;
   let cdDir = null;
-  for (const segment of stripQuoted(command).split(/;|&&|\|\||\||\n|\(|\)|\{|\}|`|\$\(/)) {
+  const found = [];
+  for (const segment of stripQuoted(command).split(SEPARATORS)) {
     const tokens = segment.trim().split(/\s+/).filter(Boolean);
-    if (/^(cd|Set-Location|pushd)$/i.test(tokens[0] ?? "") && tokens[1]) cdDir = tokens[1];
+    if (/^(cd|Set-Location|pushd)$/i.test(tokens[0] ?? "") && tokens[1]) cdDir = joinDir(cdDir, tokens[1]);
     const at = tokens.findIndex(isGit);
-    if (at === -1) continue;
-    let dir = cdDir;
-    let i = at + 1;
-    while (i < tokens.length && tokens[i].startsWith("-")) {
-      if (tokens[i] === "-C") dir = tokens[i + 1] ?? dir;
-      i += GIT_OPTS_WITH_VALUE.has(tokens[i]) ? 2 : 1;
-    }
-    if (tokens[i] !== "stash") continue;
-    // 引数なしの git stash も、NOT_STASH_AWAY にないので退避とみなす
-    if (NOT_STASH_AWAY.has(tokens[i + 1])) continue;
-    const rest = tokens.slice(i + 1);
-    const all = rest.some((t) => t === "--all" || /^-[A-Za-z]*a[A-Za-z]*$/.test(t));
-    return { all, dir };
+    const stash = at === -1 ? null : stashAt(tokens, at, cdDir);
+    if (stash) found.push(stash);
   }
-  return null;
+  if (found.length === 0) return null;
+  return {
+    all: found.some((s) => s.all),
+    unknown: found.some((s) => s.unknown),
+    dirs: [...new Set(found.map((s) => s.dir))],
+    dir: found[0].dir,
+  };
 };
 
 /** 変更を退避する git stash か */
@@ -60,6 +83,9 @@ export const stashDecision = (command, changes) => {
   const why = "設定（.claude/settings.json・settings.local.json）を退避すると、その間 deny などの決まりが外れます。";
   if (stash.all) {
     return `${head}${why}-a・--all は Git の対象外の設定も退避するので、変更の有無にかかわらず止めます。\n`;
+  }
+  if (stash.unknown) {
+    return `${head}${why}--git-dir・--work-tree があると、どこの .claude/ かを決められないので止めます。\n`;
   }
   if (changes.length === 0) return null;
   return `${head}${why}変更：${changes.slice(0, 5).join(" / ")}。先にコミットするか、作業場所を分けてください。\n`;
@@ -79,13 +105,14 @@ const main = async () => {
   if (stash === null) return;
   const base = input.cwd || process.cwd();
   // ":/.claude" はリポジトリの一番上からの場所（作業の場所がサブフォルダでも .claude/ を見る）
-  const status = spawnSync("git", ["status", "--porcelain", "--", ":/.claude"], {
-    cwd: stash.dir ? path.resolve(base, stash.dir) : base,
-    encoding: "utf8",
+  const changes = stash.dirs.flatMap((dir) => {
+    const status = spawnSync("git", ["status", "--porcelain", "--", ":/.claude"], {
+      cwd: dir ? path.resolve(base, dir) : base,
+      encoding: "utf8",
+    });
+    // git が読めないとき（場所がない・リポジトリでない）は、安全のほうに倒して止める
+    return status.status === 0 ? status.stdout.split("\n").filter(Boolean) : ["（git status が読めなかった）"];
   });
-  // git が読めないとき（場所がない・リポジトリでない）は、安全のほうに倒して止める
-  const changes =
-    status.status === 0 ? status.stdout.split("\n").filter(Boolean) : ["（git status が読めなかった）"];
   const reason = stashDecision(command, changes);
   if (reason === null) return;
   process.stderr.write(reason);

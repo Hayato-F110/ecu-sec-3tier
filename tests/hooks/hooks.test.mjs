@@ -280,6 +280,31 @@ describe("guard-settings-stash", () => {
       assert.notEqual(stashDecision(c, []), null, c);
     }
   });
+  // ここから SC3-94 のレビュー2回目の指摘
+  test("2回目の指摘1：1つのコマンドに stash が2つあれば、あとの -a も見る", () => {
+    assert.notEqual(stashDecision("git stash; git stash -a", []), null);
+  });
+  test("2回目の指摘3：-C は直前の cd の先から読み、いくつあればつなぐ", () => {
+    assert.equal(findStash("cd a && git -C b stash").dir, "a/b");
+    assert.equal(findStash("git -C a -C b stash").dir, "a/b");
+    assert.equal(findStash("cd a && git -C C:/x stash").dir, "C:/x");
+  });
+  test("2回目の指摘3：--git-dir・--work-tree は場所を決められないので、いつも止める", () => {
+    for (const c of ["git --git-dir=../x/.git --work-tree=../x stash", "git --work-tree ../x stash", "git --git-dir x stash"]) {
+      assert.notEqual(stashDecision(c, []), null, c);
+    }
+  });
+  test("2回目の指摘4：& で裏に回した次の git stash も見る", () => {
+    assert.equal(isStashAway("git status & git stash"), true);
+    assert.equal(isStashAway("echo x &git stash"), true);
+    assert.equal(isStashAway("git status 2>&1 && git log"), false);
+  });
+  test("2回目の指摘5：--all の省略形（--al・--a）も -a とみなす", () => {
+    for (const c of ["git stash push --al", "git stash --a"]) {
+      assert.notEqual(stashDecision(c, []), null, c);
+    }
+    assert.equal(stashDecision("git stash push --keep-index", []), null);
+  });
   describe("実際に動かす", () => {
     const hook = fileURLToPath(new URL("../../.claude/hooks/guard-settings-stash.mjs", import.meta.url));
     const work = mkdtempSync(path.join(os.tmpdir(), "sc3-94-"));
