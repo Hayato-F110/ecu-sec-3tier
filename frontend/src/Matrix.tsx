@@ -262,7 +262,7 @@ export const Matrix = ({
                       <td>
                         <Link
                           to={`/matrix/ecus/${r.ecu_id}`}
-                          aria-label={`${comments}：${r.part_no}`}
+                          aria-label={`${comments}：${r.supplier_name} ${r.part_no}`}
                         >
                           {comments}
                         </Link>
@@ -272,7 +272,7 @@ export const Matrix = ({
                             key={`${r.ecu_id}:${r.version}`}
                             token={token}
                             ecuId={r.ecu_id}
-                            partNo={r.part_no}
+                            name={`${r.supplier_name} ${r.part_no}`}
                             version={r.version}
                             store={store}
                             onDone={refresh}

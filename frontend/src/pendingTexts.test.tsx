@@ -371,7 +371,9 @@ describe("書きかけを知らせなく失わない（SC3-62）", () => {
     write(first!, "書きかけの回答");
     const approve = await screen.findByRole("button", { name: "承認" });
     fireEvent.click(approve);
-    const NOTICE = "書きかけの回答があります。先に送るか、消してください";
+    // どの版のコメントの書きかけかを示す（古い版のコメントを表示していると、書きかけが画面にないため。レビュー1回目の指摘3）
+    const NOTICE =
+      /^版 \d+ のコメントに書きかけの回答があります。コメントで版 \d+ を表示して、先に送るか、消してください$/;
     expect(await screen.findByText(NOTICE)).toBeTruthy();
     expect(server.sent).toEqual([]);
     write(first!, "");
@@ -380,6 +382,20 @@ describe("書きかけを知らせなく失わない（SC3-62）", () => {
     await waitFor(() =>
       expect(server.sent.map((s) => s.url)).toEqual(["/api/ecus/1/approve"]),
     );
+  });
+
+  // レビュー1回目の指摘4：一度消えた知らせは、承認を押し直すまで出さない
+  it("書きかけを消して知らせが消えたあと、また書き始めても、承認を押すまで知らせを出さない", async () => {
+    await openAsApprover();
+    const [first] = await answerBoxes();
+    write(first!, "書きかけの回答");
+    fireEvent.click(await screen.findByRole("button", { name: "承認" }));
+    const NOTICE = /書きかけの回答があります/;
+    expect(await screen.findByText(NOTICE)).toBeTruthy();
+    write(first!, "");
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    write(first!, "また書いた回答");
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
   it("ブラウザの保存場所には書かない", async () => {

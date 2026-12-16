@@ -111,7 +111,9 @@ describe("マトリクスの確認", () => {
     const button = await screen.findByRole<HTMLButtonElement>("button", {
       name: /^修正依頼/,
     });
-    const reason = screen.getByLabelText("DMY-A001 の修正依頼の理由");
+    const reason = screen.getByLabelText(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: " 　" } });
     expect(button.disabled).toBe(true);
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
@@ -127,10 +129,9 @@ describe("マトリクスの確認", () => {
   it("断られたら理由を出し、書いた理由も表も消さない", async () => {
     stubApi(409);
     show("reviewer");
-    const reason =
-      await screen.findByLabelText<HTMLTextAreaElement>(
-        "DMY-A001 の修正依頼の理由",
-      );
+    const reason = await screen.findByLabelText<HTMLTextAreaElement>(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
     fireEvent.click(screen.getByRole("button", { name: /^修正依頼/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(
@@ -170,7 +171,9 @@ describe("マトリクスの確認", () => {
     const button = await screen.findByRole<HTMLButtonElement>("button", {
       name: /^確認完了/,
     });
-    const reason = screen.getByLabelText("DMY-A001 の修正依頼の理由");
+    const reason = screen.getByLabelText(
+      "架空電装 A 社 DMY-A001 の修正依頼の理由",
+    );
     fireEvent.change(reason, { target: { value: "根拠が足りません" } });
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
@@ -212,7 +215,7 @@ describe("マトリクスの確認", () => {
     );
     show("reviewer");
     fireEvent.change(
-      await screen.findByLabelText("DMY-A002 の修正依頼の理由"),
+      await screen.findByLabelText("架空電装 A 社 DMY-A002 の修正依頼の理由"),
       { target: { value: "書きかけの理由" } },
     );
     fireEvent.click(screen.getAllByRole("button", { name: /^確認完了/ })[0]!);
@@ -237,7 +240,7 @@ describe("マトリクスの確認", () => {
     );
     show("reviewer");
     fireEvent.change(
-      await screen.findByLabelText("DMY-A001 の修正依頼の理由"),
+      await screen.findByLabelText("架空電装 A 社 DMY-A001 の修正依頼の理由"),
       { target: { value: "版3についての理由" } },
     );
     fireEvent.click(screen.getByRole("button", { name: /^修正依頼/ }));

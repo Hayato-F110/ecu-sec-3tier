@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import {
   addComment,
-  ApiError,
   COMMENT_LABELS,
   type CommentIn,
   type CommentOut,
@@ -247,8 +246,8 @@ export const Comments = ({
     try {
       await addComment(token, ecuId, comment);
     } catch (e: unknown) {
-      // 見られなくなった ECU の内容を画面に残さない（読み直しの 404 と同じ。SC3-63）
-      if (e instanceof ApiError && e.status === 404) {
+      // 見られなくなった ECU の内容を画面に残さない（読み直しの 403・404 と同じ。SC3-63。403 はレビュー1回目の指摘2）
+      if (isHidden(e)) {
         setView(null);
         setError(e);
       }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ApiError, type ReviewIn, reviewEcu } from "./api";
+import { isHidden, type ReviewIn, reviewEcu } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
 import {
   type PendingTexts,
@@ -16,7 +16,7 @@ const REASON_MAX = 2000;
 export const ReviewCell = ({
   token,
   ecuId,
-  partNo,
+  name,
   version,
   store,
   onDone,
@@ -24,12 +24,13 @@ export const ReviewCell = ({
 }: {
   token: string;
   ecuId: number;
-  partNo: string;
+  /** 読み上げの名前（会社名 品番）。品番は会社ごとにしか重ならないため（SC3-63 のレビュー1回目の指摘1） */
+  name: string;
   version: number;
   /** 書きかけの理由の置き場（この行が消えても残る。SC3-62） */
   store: PendingTexts;
   onDone: () => void;
-  /** 404 で断られた（この ECU は見られなくなった。SC3-63） */
+  /** 403・404 で断られた（この ECU は見られなくなった。SC3-63） */
   onGone: (error: unknown) => void;
 }) => {
   const slot: Slot = { kind: "reason", ecuId, version };
@@ -49,7 +50,8 @@ export const ReviewCell = ({
       setSent(true);
       onDone();
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.status === 404) {
+      // 403 も 404 と同じく「見られなくなった」として扱う（読み直しと同じ。レビュー1回目の指摘2）
+      if (isHidden(e)) {
         onGone(e);
         return;
       }
@@ -64,13 +66,13 @@ export const ReviewCell = ({
         type="button"
         // 理由を書いたあとの押し間違いを防ぐ（確認は1つの版に1回だけで、取り消せない）
         disabled={sending || reason.trim() !== ""}
-        aria-label={`確認完了：${partNo}`}
+        aria-label={`確認完了：${name}`}
         onClick={() => void send({ result: "confirmed", version })}
       >
         確認完了
       </button>
       <textarea
-        aria-label={`${partNo} の修正依頼の理由`}
+        aria-label={`${name} の修正依頼の理由`}
         placeholder="修正依頼の理由"
         value={reason}
         maxLength={REASON_MAX}
@@ -81,7 +83,7 @@ export const ReviewCell = ({
       <button
         type="button"
         disabled={sending || reason.trim() === ""}
-        aria-label={`修正依頼：${partNo}`}
+        aria-label={`修正依頼：${name}`}
         onClick={() =>
           void send({ result: "change_requested", version, reason })
         }
