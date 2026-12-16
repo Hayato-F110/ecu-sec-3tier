@@ -26,6 +26,7 @@ import { Login } from "./Login";
 import { Master } from "./Master";
 import { Matrix } from "./Matrix";
 import { PasswordForm } from "./PasswordForm";
+import { PendingTexts, usePendingTexts, useStore } from "./pendingTexts";
 import { Users } from "./Users";
 
 /** 保存していない入力（変えた行と、そのときの版）と、誰の・どの ECU の入力か（SC3-38） */
@@ -44,9 +45,12 @@ const isEcuId = (id: number) => Number.isSafeInteger(id) && id >= 1;
 export const OemCommentsPage = ({
   token,
   role,
+  pending,
 }: {
   token: string;
   role: string;
+  /** 書きかけのコメントの置き場（SC3-62） */
+  pending?: PendingTexts;
 }) => {
   const id = toEcuId(useParams().ecuId);
   return (
@@ -56,7 +60,13 @@ export const OemCommentsPage = ({
       </p>
       <h2>コメント</h2>
       {isEcuId(id) ? (
-        <Comments key={`${token}:${id}`} token={token} ecuId={id} role={role} />
+        <Comments
+          key={`${token}:${id}`}
+          token={token}
+          ecuId={id}
+          role={role}
+          pending={pending}
+        />
       ) : (
         <p role="alert">見つかりません</p>
       )}
@@ -73,6 +83,7 @@ export const AssessmentPage = ({
   kept = null,
   onRestored,
   onDraftChange,
+  pending,
 }: {
   token: string;
   email?: string;
@@ -82,7 +93,11 @@ export const AssessmentPage = ({
   kept?: Draft | null;
   onRestored?: () => void;
   onDraftChange?: (draft: Draft | null) => void;
+  /** 書きかけのコメントの置き場（SC3-62） */
+  pending?: PendingTexts;
 }) => {
+  const store = useStore(pending);
+  const texts = usePendingTexts(store);
   const { ecuId } = useParams();
   const id = toEcuId(ecuId);
   // 承認するたびに増やし、コメントを読み直す
@@ -107,6 +122,14 @@ export const AssessmentPage = ({
             restore={restore}
             onRestored={onRestored}
             onApproved={() => setApprovals((n) => n + 1)}
+            pendingAnswers={[...texts.values()]
+              .filter(
+                ({ slot, body }) =>
+                  slot.kind === "answer" &&
+                  slot.ecuId === id &&
+                  body.trim() !== "",
+              )
+              .map(({ slot }) => slot.version)}
             onDraftChange={(input) =>
               onDraftChange?.(
                 input === null ? null : { ...input, email, ecuId: id },
@@ -122,6 +145,7 @@ export const AssessmentPage = ({
               ecuId={id}
               role={role}
               refresh={approvals}
+              pending={store}
             />
           )}
         </>
@@ -148,6 +172,9 @@ export const App = () => {
   // どちらもメモリーだけに置く（トークンと同じ理由で、ブラウザの保存場所には書かない）
   const liveDraft = useRef<Draft | null>(null);
   const [kept, setKept] = useState<Draft | null>(null);
+  // SC3-62：書きかけのコメントの置き場。401 では残し、同じ人がログインし直したら欄に戻る。
+  // ログアウト・別の人のログインでは、置き場ごと作り直す
+  const [pending, setPending] = useState(() => new PendingTexts());
   const navigate = useNavigate();
   const location = useLocation();
   const here = useRef(location.pathname);
@@ -193,6 +220,9 @@ export const App = () => {
     current.current = next;
     // 別の人がログインしたら、前の人の入力を捨てる（あとで前の人が戻っても返さない）
     setKept((k) => (k !== null && sameEmail(k.email, next.email) ? k : null));
+    setPending((p) =>
+      sameEmail(p.email, next.email) ? p : new PendingTexts(next.email),
+    );
     setSession(next);
     setNotice(null);
   };
@@ -203,6 +233,7 @@ export const App = () => {
     setNotice(null);
     setReturnTo(null);
     setKept(null);
+    setPending(new PendingTexts());
     navigate("/login", { replace: true });
   };
 
@@ -288,6 +319,7 @@ export const App = () => {
                 onDraftChange={(draft) => {
                   liveDraft.current = draft;
                 }}
+                pending={pending}
               />
             }
           />
@@ -296,13 +328,24 @@ export const App = () => {
             element={
               <>
                 <h2>一括確認マトリクス</h2>
-                <Matrix key={token} token={token} role={session.role} />
+                <Matrix
+                  key={token}
+                  token={token}
+                  role={session.role}
+                  pending={pending}
+                />
               </>
             }
           />
           <Route
             path="/matrix/ecus/:ecuId"
-            element={<OemCommentsPage token={token} role={session.role} />}
+            element={
+              <OemCommentsPage
+                token={token}
+                role={session.role}
+                pending={pending}
+              />
+            }
           />
           <Route
             path="/users"

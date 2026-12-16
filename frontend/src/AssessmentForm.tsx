@@ -155,6 +155,7 @@ export const AssessmentForm = ({
   onRestored,
   onDraftChange,
   onApproved,
+  pendingAnswers = [],
 }: {
   token: string;
   ecuId: number;
@@ -169,6 +170,8 @@ export const AssessmentForm = ({
   onDraftChange?: (input: KeptInput | null) => void;
   /** 版を承認したら呼ぶ（同じ画面のコメントを、新しい版のものにするため。SC3-15） */
   onApproved?: () => void;
+  /** 書きかけの回答がある版の番号（SC3-62 の D3） */
+  pendingAnswers?: number[];
 }) => {
   const [view, setView] = useState<AssessmentView | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -225,6 +228,7 @@ export const AssessmentForm = ({
     error: unknown;
   } | null>(null);
   const [unsavedNotice, setUnsavedNotice] = useState(false);
+  const [answerNotice, setAnswerNotice] = useState(false);
 
   useEffect(() => {
     let active = true; // ECU・ログインした人が変わったとき、前の応答で上書きしない
@@ -449,6 +453,16 @@ export const AssessmentForm = ({
   // 承認者が承認待ちの版を見るとき、前の承認済みの版（いちばん新しいもの）との差分を出す（SC3-17 B）
   const approved = view.approved_versions ?? [];
   const previous = approved.length === 0 ? null : Math.max(...approved);
+  // 承認すると新しい版に替わり、今の版の質問には回答できなくなる。書きかけがあれば、送らずに知らせる。
+  // 前の版への書きかけはもう送れないので、承認を止めない（SC3-62 の D3）
+  const unsentAnswer = previous !== null && pendingAnswers.includes(previous);
+  // 書きかけがなくなったら、知らせも消す。また書き始めても、承認を押し直すまで出さない（レビュー1回目の指摘4）。
+  // 描画の途中で状態を合わせる書き方（React の「props が変わったときに state を合わせる」）
+  if (answerNotice && !unsentAnswer) setAnswerNotice(false);
+  const onApprove = () => {
+    setAnswerNotice(unsentAnswer);
+    if (!unsentAnswer) actOnSaved(() => approveAssessment(token, ecuId));
+  };
 
   return (
     <form onSubmit={onSubmit}>
@@ -584,14 +598,17 @@ export const AssessmentForm = ({
           保存していない入力があります。先に下書きを保存してください
         </p>
       )}
+      {answerNotice && unsentAnswer && (
+        // どの版のコメントかを示す。古い版のコメントを表示していると、書きかけが画面にないため（レビュー1回目の指摘3）
+        <p role="status">
+          版 {previous} のコメントに書きかけの回答があります。コメントで版{" "}
+          {previous} を表示して、先に送るか、消してください
+        </p>
+      )}
       {canReject && (
         <div>
           {canApprove ? (
-            <button
-              type="button"
-              onClick={() => actOnSaved(() => approveAssessment(token, ecuId))}
-              disabled={busy}
-            >
+            <button type="button" onClick={onApprove} disabled={busy}>
               承認
             </button>
           ) : (

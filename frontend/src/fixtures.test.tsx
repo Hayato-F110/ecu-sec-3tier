@@ -241,7 +241,7 @@ describe("API の実際の応答で：コメント", () => {
     expect(mine.unread).toBe(false);
     expect(screen.queryAllByText("未読")).toHaveLength(0);
     fireEvent.change(box, { target: { value: "別紙です" } });
-    fireEvent.click(screen.getByRole("button", { name: "回答する" }));
+    fireEvent.click(screen.getByRole("button", { name: /^回答する/ }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
     expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({
       kind: "answer",

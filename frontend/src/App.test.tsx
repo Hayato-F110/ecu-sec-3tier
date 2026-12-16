@@ -171,7 +171,7 @@ describe("コメントの画面（SC3-15）", () => {
     const fetchMock = okApi();
     renderAt("/matrix");
     await logIn("oem-reviewer@example.com");
-    fireEvent.click(await screen.findByRole("link", { name: "コメント" }));
+    fireEvent.click(await screen.findByRole("link", { name: /^コメント/ }));
     expect(
       await screen.findByText("承認済みの版がないため、コメントはありません"),
     ).toBeTruthy();

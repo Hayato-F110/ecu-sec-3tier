@@ -12,6 +12,14 @@ import {
   OEM_ROLES,
 } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
+import { LeftTexts } from "./LeftTexts";
+import {
+  type PendingTexts,
+  type Slot,
+  slotKey,
+  usePendingTexts,
+  useStore,
+} from "./pendingTexts";
 import { VersionDiff } from "./VersionDiff";
 
 /** API と同じ上限（backend/app/schemas.py の EVIDENCE_MAX）。最後の判断は API */
@@ -41,30 +49,52 @@ const Item = ({
 
 const WHOLE_ECU = "ECU 全体";
 
-/** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す。items があれば、質問の対象を選べる */
+/** 読み上げの名前に足す、質問の先頭20文字（改行は空白にする） */
+const headOf = (body: string) =>
+  [...body.replace(/\s+/g, " ").trim()].slice(0, 20).join("");
+
+/** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す。items があれば、質問の対象を選べる。
+ *  書いた文は置き場（store）に置く。この部品が消えても、同じ slot の欄を出せば戻る（SC3-62） */
 const Writer = ({
+  store,
+  slot,
   label,
   button,
+  about,
   items,
   onSend,
 }: {
+  store: PendingTexts;
+  slot: Slot;
   label: string;
   button: string;
+  /** 同じ名前の欄が並ぶとき、読み上げソフトで区別するために足す名前（SC3-63） */
+  about?: string;
   items?: CommentsView["items"];
   onSend: (body: string, itemId: number | null) => Promise<void>;
 }) => {
-  const [body, setBody] = useState("");
-  const [item, setItem] = useState(""); // "" は ECU 全体
+  // item の "" は ECU 全体
+  const { body, item } = usePendingTexts(store).get(slotKey(slot)) ?? {
+    body: "",
+    item: "",
+  };
   const [sending, setSending] = useState(false);
+  // 送れたことは、あとの読み直しの結果とは別に知らせる（送れたか分からず、2回送らないように）
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<unknown>(null);
+
+  const write = (nextBody: string, nextItem: string) => {
+    setSent(false);
+    store.write(slot, nextBody, nextItem);
+  };
 
   const send = async () => {
     setSending(true);
     setError(null);
     try {
       await onSend(body, item === "" ? null : Number(item));
-      setBody("");
-      setItem("");
+      store.removeSent(slot, body);
+      setSent(true);
     } catch (e: unknown) {
       setError(e);
     } finally {
@@ -79,7 +109,7 @@ const Writer = ({
           aria-label={`${label}の対象`}
           value={item}
           disabled={sending}
-          onChange={(e) => setItem(e.target.value)}
+          onChange={(e) => write(body, e.target.value)}
         >
           <option value="">{WHOLE_ECU}</option>
           {items.map((i) => (
@@ -92,20 +122,23 @@ const Writer = ({
       <label>
         {label}
         <textarea
+          aria-label={about && `${label}：${about}`}
           value={body}
           maxLength={BODY_MAX}
           rows={2}
           disabled={sending}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={(e) => write(e.target.value, item)}
         />
       </label>
       <button
         type="button"
+        aria-label={about && `${button}：${about}`}
         disabled={sending || body.trim() === ""}
         onClick={() => void send()}
       >
         {button}
       </button>
+      {sent && <p role="status">送りました</p>}
       {error !== null && <ErrorMessage error={error} />}
     </div>
   );
@@ -119,13 +152,17 @@ export const Comments = ({
   ecuId,
   role,
   refresh = 0,
+  pending,
 }: {
   token: string;
   ecuId: number;
   role: string;
   /** 上の部品が増やすと読み直す（同じ画面で版を承認したときなど） */
   refresh?: number;
+  /** 書きかけの置き場。上の部品が持つ（この部品が消えても残る。SC3-62） */
+  pending?: PendingTexts;
 }) => {
+  const store = useStore(pending);
   const [view, setView] = useState<CommentsView | null>(null);
   const [error, setError] = useState<unknown>(null);
   // 増えるたびに読み直す
@@ -206,9 +243,21 @@ export const Comments = ({
   };
 
   const send = async (comment: CommentIn) => {
-    await addComment(token, ecuId, comment);
+    try {
+      await addComment(token, ecuId, comment);
+    } catch (e: unknown) {
+      // 見られなくなった ECU の内容を画面に残さない（読み直しの 403・404 と同じ。SC3-63。403 はレビュー1回目の指摘2）
+      if (isHidden(e)) {
+        setView(null);
+        setError(e);
+      }
+      throw e;
+    }
     setReload((n) => n + 1);
   };
+  // 最新の承認済みの版。書けるのはこの版だけなので、ほかの版の書きかけは欄に入れない
+  const newest = latest ?? version;
+  const questions = view.threads.filter((t) => t.kind === "question");
 
   return (
     <section>
@@ -259,8 +308,11 @@ export const Comments = ({
             </ul>
             {!old && role === "approver" && t.kind === "question" && (
               <Writer
+                store={store}
+                slot={{ kind: "answer", ecuId, version, questionId: t.id }}
                 label="回答"
                 button="回答する"
+                about={`質問${questions.indexOf(t) + 1}「${headOf(t.body)}」`}
                 onSend={(body) =>
                   send({ kind: "answer", parent_id: t.id, body })
                 }
@@ -273,6 +325,8 @@ export const Comments = ({
         // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
         <Writer
           key={version}
+          store={store}
+          slot={{ kind: "question", ecuId, version }}
           label="質問"
           button="質問する"
           items={items}
@@ -286,6 +340,15 @@ export const Comments = ({
           }
         />
       )}
+      <LeftTexts
+        store={store}
+        latest={newest}
+        isLeft={({ slot }) =>
+          slot.ecuId === ecuId &&
+          slot.kind !== "reason" &&
+          slot.version !== newest
+        }
+      />
     </section>
   );
 };
