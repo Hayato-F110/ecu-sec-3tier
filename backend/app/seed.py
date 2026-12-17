@@ -367,7 +367,10 @@ def main() -> None:
     engine = make_engine()
     with Session(engine) as session, session.begin():
         if args.set_passwords:
-            count = set_passwords(session, password)  # pyright: ignore[reportArgumentType]
+            set_passwords(session, password)  # pyright: ignore[reportArgumentType]
+            # 表示する人数は、パスワードを受け取った関数の戻り値ではなく、別に数え直す
+            # （パスワードの値から出た値を表示していない、とコードの解析が分かるように）
+            count = session.scalar(select(func.count()).select_from(User))
             message = f"{count} 人のパスワードを入れ直した"
         else:
             inserted = seed(session, password)

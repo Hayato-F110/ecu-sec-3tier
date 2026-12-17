@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=189 --min-tests docs.xml=31 --min-tests api.xml=1751
+          python3 tools/ci/report.py test-results --min-tests ci.xml=190 --min-tests docs.xml=31 --min-tests api.xml=1752
           --require test_other_company_data_is_404_on_every_route_with_ids=12
           --require test_other_company_looks_the_same_as_missing=12
           --require test_permission_table=125
@@ -189,7 +189,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1685
+          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1686
           --require test_other_company_data_is_404_on_every_route_with_ids=12
           --require test_other_company_looks_the_same_as_missing=12
           --require test_permission_table=125
