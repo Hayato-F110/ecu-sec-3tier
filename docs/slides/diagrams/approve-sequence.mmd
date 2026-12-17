@@ -1,0 +1,20 @@
+sequenceDiagram
+  actor U as 承認者
+  participant W as 画面
+  participant A as API
+  participant D as DB
+  U->>W: 「承認」を押す
+  W->>A: 承認の要求（ログインの券つき）
+  A->>D: 券の持ち主の会社で ECU を探す
+  alt ① 他社の ECU・存在しない番号
+    A-->>W: 404 見つからない
+  else ② 承認者の役割ではない
+    A-->>W: 403 この操作はできない
+  else ③ 承認待ちではない
+    A-->>W: 409 今の状態ではできない
+  else ④ 申請した本人・入力した人
+    A-->>W: 403 自分の申請は承認できない
+  else すべて通った
+    A->>D: 承認済みにして、監査ログも残す
+    A-->>W: 200 承認した
+  end
