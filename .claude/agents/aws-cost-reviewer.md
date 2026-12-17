@@ -11,7 +11,7 @@ model: sonnet
 ## 最初に読むもの
 
 - `CLAUDE.md` の「費用ゼロのガードレール」と「このシステムの守りの決まり」
-- `docs/design-decisions.md`（あれば。スプリント4・5 の判断）
+- `docs/design/network-and-aws.md`（ネットワークと AWS の構成の判断）
 
 ## 見ること
 
