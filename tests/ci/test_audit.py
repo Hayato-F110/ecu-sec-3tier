@@ -218,3 +218,16 @@ def test_no_other_place_changes_the_checks() -> None:
     assert not re.search(r"^\s*(audit|omit|production|only)", npmrc, re.MULTILINE)
     backend = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
     assert "audit" not in backend["tool"]["uv"]
+
+
+def test_os_update_in_the_api_image_cannot_fail_silently() -> None:
+    """OS の部品の更新が、取れないまま成功しない（SC3-95）。
+    EC2 は外へ 443 番でしか出られず、apt-get update は取れなくても既定では成功で終わるため"""
+    docker = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    docker = re.sub(r"^\s*#.*\n", "", docker, flags=re.MULTILINE).replace("\\\n", " ")
+    updates = [line for line in docker.splitlines() if "apt-get update" in line]
+    assert updates or "apt-get install" not in docker
+    for line in updates:
+        before, after = line.split("apt-get update", 1)
+        assert "s|http://deb.debian.org|https://deb.debian.org|" in before
+        assert after.split("&&")[0].split() == ["--error-on=any"]
