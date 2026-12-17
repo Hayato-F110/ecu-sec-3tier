@@ -7,7 +7,8 @@
       "email": "oem-sys_admin@example.com",
       "role": "sys_admin",
       "is_active": true,
-      "is_me": true
+      "is_me": true,
+      "login_locked": false
     },
     {
       "id": 602,
@@ -16,7 +17,8 @@
       "email": "oem-reviewer@example.com",
       "role": "reviewer",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 603,
@@ -25,7 +27,8 @@
       "email": "a-supplier_admin@example.com",
       "role": "supplier_admin",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 604,
@@ -34,7 +37,8 @@
       "email": "a-editor@example.com",
       "role": "editor",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 605,
@@ -43,7 +47,8 @@
       "email": "a-approver@example.com",
       "role": "approver",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 606,
@@ -52,7 +57,8 @@
       "email": "b-supplier_admin@example.com",
       "role": "supplier_admin",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 607,
@@ -61,7 +67,8 @@
       "email": "b-editor@example.com",
       "role": "editor",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 608,
@@ -70,7 +77,8 @@
       "email": "b-approver@example.com",
       "role": "approver",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 609,
@@ -79,7 +87,8 @@
       "email": "c-supplier_admin@example.com",
       "role": "supplier_admin",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 610,
@@ -88,7 +97,8 @@
       "email": "c-editor@example.com",
       "role": "editor",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 611,
@@ -97,7 +107,8 @@
       "email": "c-approver@example.com",
       "role": "approver",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 612,
@@ -106,7 +117,8 @@
       "email": "d-supplier_admin@example.com",
       "role": "supplier_admin",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 613,
@@ -115,7 +127,8 @@
       "email": "d-editor@example.com",
       "role": "editor",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 614,
@@ -124,7 +137,8 @@
       "email": "d-approver@example.com",
       "role": "approver",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     }
   ],
   "companies": [

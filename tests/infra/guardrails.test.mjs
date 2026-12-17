@@ -186,6 +186,7 @@ const SSM_CORE = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore";
 // 消す（DeleteItem）・全件読み（Scan）・ログの置き場所の作成（CreateLogGroup）は入れない
 const SERVERLESS_ACTIONS = [
   '"dynamodb:GetItem"',
+  '"dynamodb:BatchGetItem"', // 利用者の一覧で、ログインを止められている人をまとめて読む（SC3-92。本体の表だけ）
   '"dynamodb:Query"',
   '"dynamodb:PutItem"',
   '"dynamodb:UpdateItem"',
@@ -638,7 +639,7 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
   const goodLambda = `resource "aws_iam_role_policy" "api" {
   policy = jsonencode({
     Statement = [
-      { Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"] },
+      { Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"] },
       { Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] },
       { Action = ["ssm:GetParameter"], Resource = [aws_ssm_parameter.jwt_secret.arn] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["\${aws_cloudwatch_log_group.api.arn}:*"] },
@@ -659,6 +660,10 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "監査ログの表に書き換え（UpdateItem）": goodLambda.replace(
       '{ Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] }',
       '{ Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.audit.arn] }',
+    ),
+    "監査ログの表にまとめ読み（BatchGetItem）": goodLambda.replace(
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] }',
+      '{ Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:BatchGetItem"], Resource = [aws_dynamodb_table.audit.arn] }',
     ),
     "監査ログの表を本体の表の文に混ぜる": goodLambda.replace(
       'Resource = [aws_dynamodb_table.main.arn, "\${aws_dynamodb_table.main.arn}/index/GSI1"]',

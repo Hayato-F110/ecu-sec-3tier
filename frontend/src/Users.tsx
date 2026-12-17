@@ -16,6 +16,7 @@ import {
   type Role,
   ROLE_LABELS,
   ROLES_OF,
+  unlockLogin,
   type UserRow,
   type UsersView,
 } from "./api";
@@ -144,6 +145,10 @@ export const Users = ({ token }: { token: string }) => {
   const [error, setError] = useState<unknown>(null);
   // 追加と表の操作で1つ（重なると、片方の失敗の文をもう片方が消すため）
   const [busy, setBusy] = useState(false);
+  // 終わった操作の知らせ（次の操作を始めたら消す）。ログインした人が変わったら出さない
+  const [done, setDone] = useState<{ token: string; text: string } | null>(
+    null,
+  );
 
   // 見る権限がなくなったら、前に読んだ一覧を残さない。1人への操作の 404（その人がいない）では残す
   const fail = useCallback((e: unknown) => {
@@ -183,23 +188,42 @@ export const Users = ({ token }: { token: string }) => {
     }
   };
 
-  const change = async (
-    user: UserRow,
-    body: Parameters<typeof patchUser>[2],
-    what: string,
+  /** 確かめてから操作し、一覧を読み直す。message は、操作が終わったことの知らせ */
+  const run = async (
+    question: string,
+    operate: () => Promise<unknown>,
+    message: string | null = null,
   ) => {
-    if (busy || !window.confirm(`${user.email} を${what}。よいですか`)) return;
+    if (busy || !window.confirm(question)) return;
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
-      await patchUser(token, user.id, body);
+      await operate();
       await reload();
+      if (message !== null) setDone({ token, text: message });
     } catch (e) {
       fail(e);
     } finally {
       setBusy(false);
     }
   };
+
+  const change = (
+    user: UserRow,
+    body: Parameters<typeof patchUser>[2],
+    what: string,
+  ) =>
+    run(`${user.email} を${what}。よいですか`, () =>
+      patchUser(token, user.id, body),
+    );
+
+  const unlock = (user: UserRow) =>
+    run(
+      `${user.email} のログインの止めを解きます。よいですか`,
+      () => unlockLogin(token, user.id),
+      `${user.email} のログインの止めを解きました`,
+    );
 
   if (view === null)
     return error === null ? <p>読み込み中…</p> : <ErrorMessage error={error} />;
@@ -210,6 +234,7 @@ export const Users = ({ token }: { token: string }) => {
   return (
     <>
       {error !== null && <ErrorMessage error={error} />}
+      {done?.token === token && <p role="status">{done.text}</p>}
       <table>
         <thead>
           <tr>
@@ -256,7 +281,10 @@ export const Users = ({ token }: { token: string }) => {
                   </select>
                 )}
               </td>
-              <td>{u.is_active ? "有効" : "無効"}</td>
+              <td>
+                <span>{u.is_active ? "有効" : "無効"}</span>
+                {u.login_locked && <span>・ログイン停止中</span>}
+              </td>
               <td>
                 {u.is_me ? (
                   "（自分）"
@@ -275,6 +303,16 @@ export const Users = ({ token }: { token: string }) => {
                     {u.is_active ? "無効にする" : "有効にする"}
                   </button>
                 )}
+                {/* 自分の止めも解ける（止まる前に受け取ったトークンが使える間） */}
+                {u.login_locked && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void unlock(u)}
+                  >
+                    止めを解く
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -284,7 +322,10 @@ export const Users = ({ token }: { token: string }) => {
         token={token}
         companies={view.companies}
         busy={busy}
-        setBusy={setBusy}
+        setBusy={(b) => {
+          if (b) setDone(null);
+          setBusy(b);
+        }}
         onDone={reload}
         onError={(e) => (e === null ? setError(null) : fail(e))}
       />

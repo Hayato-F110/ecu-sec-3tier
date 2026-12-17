@@ -7,7 +7,8 @@
       "email": "a-supplier_admin@example.com",
       "role": "supplier_admin",
       "is_active": true,
-      "is_me": true
+      "is_me": true,
+      "login_locked": false
     },
     {
       "id": 602,
@@ -16,7 +17,8 @@
       "email": "a-editor@example.com",
       "role": "editor",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     },
     {
       "id": 603,
@@ -25,7 +27,8 @@
       "email": "a-approver@example.com",
       "role": "approver",
       "is_active": true,
-      "is_me": false
+      "is_me": false,
+      "login_locked": false
     }
   ],
   "companies": [

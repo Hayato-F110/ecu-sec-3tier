@@ -44,11 +44,11 @@ resource "aws_iam_role_policy" "api" {
     Version = "2012-10-17"
     Statement = [
       {
-        # 本体の表：読む（1件・区画）、書く（条件つき）、数え上げを1つ増やす、版が読んだ時のままかを確かめる
+        # 本体の表：読む（1件・区画・まとめ読み〔利用者の一覧で、ログインを止められている人を見る。SC3-92〕）、書く（条件つき）、数え上げを1つ増やす、版が読んだ時のままかを確かめる
         # （取引の中の ConditionCheck。利用者の共有のロックの代わり）。消す（DeleteItem）・全件読む（Scan）は許さない
         Sid    = "MainTable"
         Effect = "Allow"
-        Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+        Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
         # 索引は名前で書く（「index/*」にしない。あとで足した索引に、黙って権限が広がらない）
         Resource = [aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/GSI1", "${aws_dynamodb_table.main.arn}/index/GSI2"]
       },

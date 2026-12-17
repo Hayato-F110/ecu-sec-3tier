@@ -128,6 +128,8 @@ export type UserRow = {
   role: Role;
   is_active: boolean;
   is_me: boolean;
+  /** 続けて10回の失敗で、今ログインを止められているか（SC3-92） */
+  login_locked: boolean;
 };
 
 export type UsersView = {
@@ -410,6 +412,12 @@ export const patchUser = (
   change: { role: Role } | { is_active: boolean },
 ) => sendJson<UserRow>(token, "PATCH", `/api/users/${userId}`, change);
 
+/** ログインの止めを解く（失敗の数も 0 に戻る。SC3-92） */
+export const unlockLogin = (token: string, userId: number) =>
+  request<UserRow>(token, `/api/users/${userId}/login-lock`, {
+    method: "DELETE",
+  });
+
 export const changePassword = (
   token: string,
   current_password: string,
@@ -499,6 +507,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   login_succeeded: "ログイン",
   login_failed: "ログインの失敗",
   login_locked: "ログインの停止（続けて10回の失敗）",
+  login_unlocked: "ログインの止めの解除",
   create_draft_version: "新しい版の作成",
   save_draft: "下書きの保存",
   reopen_rejected: "差し戻しの版を下書きに戻す",

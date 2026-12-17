@@ -80,8 +80,19 @@ class Repository(Protocol):
 
     def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
         """ログインの成功で、続けての失敗の数を 0 に戻す（commit で確定）。attempt は自分が
-        何回目か（count_login_attempt の結果）。照合の間にほかの要求が止めていれば、戻さない
-        （止める期限を消してよいのは、それを付けた MAX_FAILURES 回目の本人だけ）"""
+        何回目か（count_login_attempt の結果）。数が attempt のままのときだけ戻す：照合の間に
+        ほかの要求が数えた失敗と、付けた止めを、本人の成功で消さない
+        （止めが付くのは数が MAX_FAILURES のときだけなので、それを付けた本人だけが消せる）"""
+        ...
+
+    def unlock_login(self, user_id: int) -> None:
+        """管理者が止めを解く：期限を消し、失敗の数を 0 にする（SC3-92）。数えたことのない人なら
+        何もしない。PostgreSQL は commit で確定、DynamoDB はすぐ確定（取引に入れると、攻撃者が
+        数えている最中に取引ごと断られて解けない）"""
+        ...
+
+    def login_locks(self, user_ids: list[int], *, now: datetime) -> set[int]:
+        """user_ids のうち、今ログインを止められている人（期限ちょうどは止まっていない）"""
         ...
 
     def add_audit_log(
@@ -336,10 +347,29 @@ class SqlRepository:
         )
 
     def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
-        query = update(LoginAttempt).where(LoginAttempt.user_id == user_id)
-        if attempt < MAX_FAILURES:
-            query = query.where(LoginAttempt.locked_until.is_(None))
-        self.session.execute(query.values(failures=0, locked_until=None))
+        # 止めが付くのは数が MAX_FAILURES のときだけなので、数が同じなら、ほかの要求の止めは消さない
+        self.session.execute(
+            update(LoginAttempt)
+            .where(LoginAttempt.user_id == user_id, LoginAttempt.failures == attempt)
+            .values(failures=0, locked_until=None)
+        )
+
+    def unlock_login(self, user_id: int) -> None:
+        # 行は消さない（API 用の DB ユーザーは、この表の行を消せない。app/db_roles.py）
+        self.session.execute(
+            update(LoginAttempt)
+            .where(LoginAttempt.user_id == user_id)
+            .values(failures=0, locked_until=None)
+        )
+
+    def login_locks(self, user_ids: list[int], *, now: datetime) -> set[int]:
+        return set(
+            self.session.scalars(
+                select(LoginAttempt.user_id).where(
+                    LoginAttempt.user_id.in_(user_ids), LoginAttempt.locked_until > now
+                )
+            )
+        )
 
     def add_audit_log(
         self, *, user_id: int | None, action: str, target: str, ip: str | None
