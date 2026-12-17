@@ -156,6 +156,12 @@ def test_app_user_can_add_and_read_audit_logs(app_conn: Connection) -> None:
     )
 
 
+@pytest.mark.parametrize("sql", ["DELETE FROM login_attempts", "TRUNCATE login_attempts"])
+def test_app_user_cannot_delete_login_attempts(app_conn: Connection, sql: str) -> None:
+    """失敗の数を、行ごと消してなかったことにできない（SC3-36）"""
+    assert refused(app_conn, sql)
+
+
 # ---- 2. 表ごとの権限が一覧とちょうど同じ ----
 
 

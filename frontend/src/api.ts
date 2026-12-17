@@ -498,6 +498,7 @@ export const AUDIT_ROLES = new Set(["sys_admin"]);
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   login_succeeded: "ログイン",
   login_failed: "ログインの失敗",
+  login_locked: "ログインの停止（続けて10回の失敗）",
   create_draft_version: "新しい版の作成",
   save_draft: "下書きの保存",
   reopen_rejected: "差し戻しの版を下書きに戻す",

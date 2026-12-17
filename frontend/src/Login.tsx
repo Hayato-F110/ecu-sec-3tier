@@ -2,7 +2,9 @@ import { type FormEvent, useState } from "react";
 
 import { ApiError, login, messageOf, type Session } from "./api";
 
-const FAILED = "メールアドレスかパスワードが違います";
+// 回数の制限（SC3-36）で止まっているときも同じ文。止まっていることは区別して知らせない
+const FAILED =
+  "メールアドレスかパスワードが違います。続けて間違えたときは、10分待ってから試してください";
 
 /** ログイン画面。成功したらログインした人（トークンを含む）を onLogin に渡す（保存は App のメモリーだけ）。
  *  notice は、401 でここに戻ってきたときの知らせ（「ログインしてください」） */

@@ -24,6 +24,7 @@ TABLES = {
     "audit_logs",
     "comments",
     "comment_reads",
+    "login_attempts",
 }
 
 
@@ -44,6 +45,7 @@ def table_names(url: URL) -> set[str]:
 SPEC_COLUMNS = {
     "companies": {"id", "name", "type"},
     "users": {"id", "company_id", "email", "password_hash", "role", "is_active"},
+    "login_attempts": {"user_id", "failures", "locked_until"},
     "ecus": {"id", "supplier_id", "name", "part_no", "vehicle_model"},
     "measure_items": {"id", "code", "title", "description", "sort_order"},
     "assessments": {

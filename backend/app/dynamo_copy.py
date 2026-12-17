@@ -22,6 +22,7 @@ from app.dynamo_repository import (
     company_key,
     ecu_key,
     ecu_pk,
+    login_key,
     pad,
     serialize,
     to_fields,
@@ -39,6 +40,7 @@ from app.models import (
     CommentRead,
     Company,
     Ecu,
+    LoginAttempt,
     MeasureItem,
     User,
 )
@@ -81,6 +83,9 @@ def build_items(session: Session) -> tuple[list[dict], list[dict]]:
     for u in session.scalars(select(User)):
         main.append(_item(user_key(u.id), u, DynamoRepository._user_index(u.company_id, u.id)))
         main.append(_uniq("EMAIL", u.email, u.id))
+
+    for at in session.scalars(select(LoginAttempt)):
+        main.append(_item(login_key(at.user_id), at))
 
     for m in session.scalars(select(MeasureItem)):
         main.append(_item(("ITEMS", pad(m.id)), m))
