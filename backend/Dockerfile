@@ -4,8 +4,11 @@ FROM python:3.14-slim
 
 # 土台のイメージに古いまま入っている OS の部品（shadow-utils の CVE-2026-150246、DSA-6714-1）を、
 # Debian の直った版へ上げる（SC3-95）。土台が直った版で作り直されたら、この行は消してよい。
+# 1行目：取得先を https にする（EC2 の出口は 443 番だけ。infra/classic/security.tf）
+# --error-on=any：取れなければビルドを止める（既定では、取れなくても古い版のまま成功する）
 # --only-upgrade：今ある部品を上げるだけで、新しい部品は入れない
-RUN apt-get update \
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update --error-on=any \
     && apt-get install --yes --no-install-recommends --only-upgrade passwd login.defs \
     && rm -rf /var/lib/apt/lists/*
 
