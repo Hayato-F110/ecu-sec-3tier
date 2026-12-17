@@ -5,6 +5,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic import command
@@ -482,6 +483,44 @@ def test_admin_removed_while_waiting_cannot_create(
     assert results == [expected]
     with maker() as s:
         assert s.scalar(select(func.count()).select_from(User)) == before
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"), [({"is_active": False}, 401), ({"role": "editor"}, 403)]
+)
+def test_admin_removed_while_waiting_cannot_unlock_login(
+    concurrent_engine: Engine, change: dict, expected: int
+) -> None:
+    """止めを解く直前に管理者でなくなったら、解けない（無効化・役割の変更の確定を待って確かめ直す）"""
+    client = client_on(concurrent_engine)
+    maker = sessionmaker(concurrent_engine)
+    until = datetime.now(UTC) + timedelta(hours=1)
+    with maker() as s:
+        admin = s.scalars(select(User).where(User.email == A_ADMIN)).one()
+        admin.is_active, admin.role = True, "supplier_admin"
+        admin_id = admin.id
+        target = s.scalar(select(User.id).where(User.email == A_EDITOR))
+        s.merge(LoginAttempt(user_id=target, failures=10, locked_until=until))
+        s.commit()
+        headers = sql_api(client, s).headers(A_ADMIN)
+        logged = s.scalar(select(func.count()).select_from(AuditLog))
+    results: list[int] = []
+
+    def run() -> None:
+        results.append(client.delete(f"{USERS}/{target}/login-lock", headers=headers).status_code)
+
+    thread = threading.Thread(target=run)
+    with maker() as holder:
+        holder.execute(update(User).where(User.id == admin_id).values(**change))
+        thread.start()
+        wait_for_lock_waiters(concurrent_engine, 1)
+        holder.commit()
+    thread.join(timeout=30)
+    assert results == [expected]
+    with maker() as s:
+        row = s.get_one(LoginAttempt, target)
+        assert (row.failures, row.locked_until) == (10, until)
+        assert s.scalar(select(func.count()).select_from(AuditLog)) == logged
 
 
 def test_user_deactivated_while_waiting_cannot_change_password(

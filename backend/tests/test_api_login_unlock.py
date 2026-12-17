@@ -5,11 +5,14 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import login_limit
+from app.dynamo_repository import DynamoRepository
 from app.models import AuditLog, LoginAttempt, User
+from app.repository import SqlRepository
 from app.security import hash_password, verify_password
 from tests.api_helpers import Api
 from tests.permissions_table import (
@@ -213,6 +216,23 @@ def test_patch_keeps_showing_the_lock(api: Api) -> None:
     )
     assert res.status_code == 200 and res.json()["login_locked"] is True
     assert attempts(api.session, user_id) == LOCKED
+
+
+def test_change_is_not_saved_when_the_lock_cannot_be_read(api: Api, monkeypatch) -> None:
+    """止めの様子が読めない（混雑など）ときは、変更も確定しない（変わったのに誤りと見せない）"""
+    user_id = api.user(A_EDITOR).id
+
+    def busy(*_args, **_kwargs) -> set[int]:
+        raise HTTPException(503)
+
+    monkeypatch.setattr(SqlRepository, "login_locks", busy)
+    monkeypatch.setattr(DynamoRepository, "login_locks", busy)
+    res = api.client.patch(
+        f"{USERS}/{user_id}", json={"is_active": False}, headers=api.headers(A_ADMIN)
+    )
+    assert res.status_code == 503
+    api.session.rollback()
+    assert api.user(A_EDITOR).is_active is True
 
 
 # ---- 本人の成功で 0 に戻す条件 ----

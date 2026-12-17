@@ -170,8 +170,9 @@ def patch_user(
         action = "user_activated" if body.is_active else "user_deactivated"
         log(repo, request, admin, action, f"user:{target.id}")
         target.is_active = body.is_active
-    repo.commit()
+    # 確定の前に読む（あとで読んで失敗すると、変わったのに誤りと見せてしまう）
     locked = target.id in repo.login_locks([target.id], now=login_limit.utcnow())
+    repo.commit()
     return out_of(target, company, admin, locked=locked)
 
 
@@ -185,6 +186,7 @@ def unlock_login(
 ) -> UserOut:
     """ログインの止めを解き、失敗の数を 0 に戻す（SC3-92）。止まっていない人でも 200。
     自分にも使える（止まる前に受け取ったトークンが有効な間）"""
+    recheck_user(repo, admin)
     # 解いてから記録する（DynamoDB では解除がすぐ確定する。解けなかったのに「解いた」と残さない）
     repo.unlock_login(target.id)
     log(repo, request, admin, "login_unlocked", f"user:{target.id}")
