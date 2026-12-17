@@ -386,6 +386,32 @@ def test_set_passwords_changes_only_hashes(db_session: Session) -> None:
     assert all(u.password_hash.startswith("$2b$") for u in users)
 
 
+def test_set_passwords_command_prints_only_the_count(
+    conn: Connection, db_session: Session, monkeypatch, capsys
+) -> None:
+    """--set-passwords の表示は人数だけ。パスワードもハッシュも出さない（SC3-96）"""
+    import sys
+    from types import SimpleNamespace
+
+    from app import seed
+
+    # main() が自分で作る接続を、テストごとに取り消すトランザクションに差し替える
+    monkeypatch.setattr("app.db.make_engine", lambda: SimpleNamespace(dispose=lambda: None))
+    monkeypatch.setattr(
+        seed, "Session", lambda _: Session(bind=conn, join_transaction_mode="create_savepoint")
+    )
+    monkeypatch.setenv("SEED_USER_PASSWORD", PASSWORD)
+    monkeypatch.setattr(sys, "argv", ["seed", "--set-passwords"])
+    seed.main()
+
+    db_session.expire_all()
+    hashes = list(db_session.scalars(select(User.password_hash)))
+    assert hashes and all(h.startswith("$2b$") for h in hashes)
+    printed = capsys.readouterr()
+    assert printed.out == f"{len(hashes)} 人のパスワードを入れ直した\n"
+    assert printed.err == ""
+
+
 # ---- 1回目のレビューの直し ----
 
 
