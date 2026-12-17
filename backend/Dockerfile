@@ -2,6 +2,13 @@
 # https://docs.astral.sh/uv/guides/integration/docker/
 FROM python:3.14-slim
 
+# 土台のイメージに古いまま入っている OS の部品（shadow-utils の CVE-2026-150246、DSA-6714-1）を、
+# Debian の直った版へ上げる（SC3-95）。土台が直った版で作り直されたら、この行は消してよい。
+# --only-upgrade：今ある部品を上げるだけで、新しい部品は入れない
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends --only-upgrade passwd login.defs \
+    && rm -rf /var/lib/apt/lists/*
+
 # uv は版を固定して入れる（公式：「pin to a specific uv version」）
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /bin/
 
