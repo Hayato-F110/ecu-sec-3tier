@@ -33,6 +33,7 @@ from app.models import (
     CommentRead,
     Company,
     Ecu,
+    LoginAttempt,
     MeasureItem,
     User,
 )
@@ -139,7 +140,7 @@ def _kind(item: dict) -> str | None:
     if pk == "ITEMS":
         return "item"
     if pk.startswith("USER#"):
-        return "user" if sk == "META" else "read"
+        return {"META": "user", "LOGIN": "login"}.get(sk, "read")
     if "#ECU#" in pk:
         if sk == "META":
             return "ecu"
@@ -161,6 +162,7 @@ def pull(session: Session, main: list[dict], audit: list[dict]) -> None:
     for kind, model in (
         ("company", Company),
         ("user", User),
+        ("login", LoginAttempt),
         ("item", MeasureItem),
         ("ecu", Ecu),
         ("version", Assessment),

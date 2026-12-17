@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AuditLogPage,
   type AuditLogRow,
+  auditActionLabel,
   setUnauthorizedHandler,
 } from "./api";
 import { AuditLog } from "./AuditLog";
@@ -90,6 +91,12 @@ describe("監査ログの一覧（L1）", () => {
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
     expect(screen.getByText("<i>a</i>@example.com（<u>社</u>）")).toBeTruthy();
     expect(container.querySelector("b, img, i, u")).toBeNull();
+  });
+
+  it("ログインの停止に、日本語の名前を出す（SC3-36）", () => {
+    expect(auditActionLabel("login_locked")).toBe(
+      "ログインの停止（続けて10回の失敗）",
+    );
   });
 
   it("名前の表の持ち物でない action（constructor など）は、そのまま出る", async () => {

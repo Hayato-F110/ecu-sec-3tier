@@ -28,6 +28,7 @@ DynamoDB は、PostgreSQL と違って「あとから好きな条件で検索す
 | --- | --- | --- | --- | --- | --- |
 | 会社 | `CO#<会社>` | `META` | `COMPANIES` / `<会社の番号を0で埋めた数>` | ― | 名前・種類 |
 | 利用者 | `USER#<利用者>` | `META` | `USERS` / `CO#<会社>#USER#<利用者>` | ― | 会社・メール・パスワードのハッシュ・役割・有効 |
+| ログインの失敗の数（SC3-36） | `USER#<利用者>` | `LOGIN` | ― | ― | 続けての失敗の数・止める期限。条件つきの UpdateItem で数える |
 | ECU | `CO#<会社>#ECU#<ECU>` | `META` | `ECUS` / `<会社名>#<品番>#<ECU>` | `CO#<会社>#ECUS` / `<品番の小文字>#<ECU>` | 名前・品番・車種・`open_version`・`latest_version`・`latest_approved_version`・確認状況 |
 | ECU の会社の引き当て | `ECUREF#<ECU>` | `META` | ― | ― | 会社の番号（メーカーの API だけが使う） |
 | 版 | `CO#<会社>#ECU#<ECU>` | `V#<版を0で埋めた数>` | ― | ― | 状態・申請者・承認者・確認・差し戻しの理由・入力10件・保存した人の集合 |
@@ -44,7 +45,7 @@ DynamoDB は、PostgreSQL と違って「あとから好きな条件で検索す
 
 | API | だれが | 読み書き | 読み方 |
 | --- | --- | --- | --- |
-| `POST /api/auth/login` | だれでも | メールで利用者を引く | G `UNIQ#EMAIL#<小文字>` → G `USER#<利用者>`。監査ログを書く（U 数え上げ → Put `AUDIT`） |
+| `POST /api/auth/login` | だれでも | メールで利用者を引く | G `UNIQ#EMAIL#<小文字>` → G `USER#<利用者>` → U `USER#<利用者>` / `LOGIN`（照合の前に数える。成功したら 0 に戻す。SC3-36）。監査ログを書く（U 数え上げ → Put `AUDIT`） |
 | `GET /api/health` | だれでも | 会社のデータを読まない | なし（DB に触らない） |
 | `GET /api/ecus` | サプライヤ | 自社の ECU の一覧（品番の順）と、最新の版・最新の承認済みの版・確認状況 | Q GSI2 `CO#<自社>#ECUS`（ECU の項目に最新の版・承認済みの版・確認状況を持つので、追加の読み取りなし） |
 | `GET /api/ecus/{id}/assessment` | サプライヤ | 最新の版と、前の承認済みの版 | Q `CO#<自社>#ECU#<id>`、SK `begins_with V#`、降順で読む（`ScanIndexForward=false`）。ない＝404 |

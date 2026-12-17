@@ -30,6 +30,8 @@ GRANTS: dict[str, frozenset[str]] = {
     "companies": frozenset({"SELECT", "INSERT", "UPDATE"}),
     # 役割の変更・無効化・パスワードの変更。認証で行をロックする（deps.py）
     "users": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    # ログインの失敗の数（SC3-36）。行を消して数をなかったことにはできない
+    "login_attempts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     # 版の操作の前に ECU の行をロックする（ecus.py・comments.py・matrix.py）
     "ecus": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "measure_items": frozenset({"SELECT", "INSERT"}),

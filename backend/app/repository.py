@@ -11,11 +11,12 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Protocol
 
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import and_, case, func, literal, null, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.login_limit import LOCK_TIME, MAX_FAILURES
 from app.models import (
     OPEN_STATUSES,
     Assessment,
@@ -26,6 +27,7 @@ from app.models import (
     CommentRead,
     Company,
     Ecu,
+    LoginAttempt,
     MeasureItem,
     User,
 )
@@ -68,6 +70,18 @@ def _conflict_on_integrity_error() -> Iterator[None]:
 class Repository(Protocol):
     def user_by_email(self, email: str) -> User | None:
         """メールアドレスで利用者を探す。大文字・小文字を区別しない"""
+        ...
+
+    def count_login_attempt(self, user_id: int, *, now: datetime) -> int | None:
+        """ログインの試みを1つ数え、続けて何回目か（1〜MAX_FAILURES）を返す（SC3-36）。
+        MAX_FAILURES 回目で止める期限を入れる。止めている間は数えずに None。
+        呼んだらすぐ commit して確定する（照合の間、行のロックを持ち続けない）"""
+        ...
+
+    def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
+        """ログインの成功で、続けての失敗の数を 0 に戻す（commit で確定）。attempt は自分が
+        何回目か（count_login_attempt の結果）。照合の間にほかの要求が止めていれば、戻さない
+        （止める期限を消してよいのは、それを付けた MAX_FAILURES 回目の本人だけ）"""
         ...
 
     def add_audit_log(
@@ -300,6 +314,32 @@ class SqlRepository:
         return self.session.scalars(
             select(User).where(func.lower(User.email) == func.lower(email))
         ).one_or_none()
+
+    def count_login_attempt(self, user_id: int, *, now: datetime) -> int | None:
+        row = LoginAttempt.__table__.c
+        # 1つの文で「読む・数える・止める」をする。同時に来た要求は、行のロックで1つずつになる。
+        # 止める期限が過ぎていれば、1回目から数え直す。止めている間は WHERE に合わず、何も変えない
+        failures = case((row.locked_until.is_not(None), 1), else_=row.failures + 1)
+        locked_until = case(
+            (and_(row.locked_until.is_(None), row.failures + 1 >= MAX_FAILURES), now + LOCK_TIME),
+            else_=null(),
+        )
+        return self.session.scalar(
+            insert(LoginAttempt)
+            .values(user_id=user_id, failures=1, locked_until=None)
+            .on_conflict_do_update(
+                index_elements=[row.user_id],
+                set_={"failures": failures, "locked_until": locked_until},
+                where=or_(row.locked_until.is_(None), row.locked_until <= now),
+            )
+            .returning(row.failures)
+        )
+
+    def clear_login_attempts(self, user_id: int, *, attempt: int) -> None:
+        query = update(LoginAttempt).where(LoginAttempt.user_id == user_id)
+        if attempt < MAX_FAILURES:
+            query = query.where(LoginAttempt.locked_until.is_(None))
+        self.session.execute(query.values(failures=0, locked_until=None))
 
     def add_audit_log(
         self, *, user_id: int | None, action: str, target: str, ip: str | None

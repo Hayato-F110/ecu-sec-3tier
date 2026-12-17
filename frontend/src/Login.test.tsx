@@ -57,7 +57,7 @@ describe("ログイン画面", () => {
     render(<Login onLogin={onLogin} notice={null} />);
     fill("a-editor@example.com", "wrong");
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "メールアドレスかパスワードが違います",
+      "メールアドレスかパスワードが違います。続けて間違えたときは、10分待ってから試してください",
     );
     expect(
       (screen.getByLabelText("パスワード") as HTMLInputElement).value,

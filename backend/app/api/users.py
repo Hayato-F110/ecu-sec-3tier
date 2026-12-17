@@ -173,7 +173,8 @@ def change_password(
     body: PasswordChangeIn, user: MemberUser, repo: Repo, request: Request
 ) -> PasswordChangedOut:
     """自分のパスワードを変える。今のパスワードの誤りは 422（403 だと画面が「権限がない」と読み、
-    401 だとログアウトになる）。失敗の回数の制限はまだない（SC3-36）"""
+    401 だとログアウトになる）。失敗の回数は制限しない
+    （ログイン済みの人だけが呼べる。docs/test-plans/SC3-36.md の残るリスク）"""
     # 同時の変更を1つずつにする（古いパスワードで2回通らないように）
     repo.lock_user_for_update(user)
     if not user.is_active:  # 待つ間に無効になった
