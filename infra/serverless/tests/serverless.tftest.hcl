@@ -113,6 +113,15 @@ run "lambda_role_least_privilege" {
     error_message = "監査ログの表には、追加（PutItem）と読み取り（Query）だけを許す（書き換え・消すことを許さない。L4）"
   }
   assert {
+    # 一覧の「止まっているか」のまとめ読み（SC3-92）。本体の表だけ（監査ログの表には足さない）
+    condition = length([
+      for s in jsondecode(aws_iam_role_policy.api.policy).Statement : s if contains(flatten([s.Action]), "dynamodb:BatchGetItem")
+      ]) == 1 && contains(flatten([
+        for s in jsondecode(aws_iam_role_policy.api.policy).Statement : s.Action if s.Sid == "MainTable"
+    ]), "dynamodb:BatchGetItem")
+    error_message = "利用者の一覧で、止まっている人をまとめて読む（BatchGetItem）。許すのは本体の表だけ"
+  }
+  assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.api.policy).Statement :
       !contains(flatten([s.Action]), "dynamodb:DeleteItem") && !contains(flatten([s.Action]), "dynamodb:Scan") &&

@@ -100,6 +100,7 @@ def test_list_is_exactly_own_company(api: Api) -> None:
         "role",
         "is_active",
         "is_me",
+        "login_locked",
     }
     assert [u["email"] for u in res.json()["users"] if u["is_me"]] == [A_ADMIN]
 

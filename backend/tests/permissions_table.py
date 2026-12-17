@@ -431,6 +431,17 @@ ROUTES: tuple[Route, ...] = (
         probes=user_probes,
         body=patch_body,
     ),
+    # ログインの止めを解く（SC3-92）。範囲は利用者の変更と同じ。本文はない
+    Route(
+        "DELETE",
+        "/api/users/{user_id}/login-lock",
+        ADMIN,
+        ADMIN_ONLY,
+        own=user_own,
+        foreign=user_foreign,
+        missing=user_missing,
+        probes=user_probes,
+    ),
     Route(
         "PUT",
         "/api/me/password",
