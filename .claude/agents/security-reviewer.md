@@ -13,7 +13,7 @@ tools: Read, Grep, Glob
 
 - `CLAUDE.md` の「このシステムの守りの決まり」と「安全」
 - `docs/spec.md`（役割と権限の表、承認フロー、テーブル）
-- `docs/design-decisions.md`（あれば）
+- `docs/design-decisions.md`（設計判断の目次）と、その先の `docs/design/`
 
 ## 見ること
 
