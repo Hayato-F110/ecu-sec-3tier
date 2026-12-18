@@ -1,10 +1,10 @@
 // PreToolUse の Hook（transitionJiraIssue）：Jira の課題を「完了」に移す前に、この会話の中で、その課題に
 // 「完了条件ごとの証拠の表」をコメントで書いたかを確かめる。なければ止める（終了コード 2）。
 // 表の行に「未達」があるときも止める（未達が1つでもあれば完了にしない。CLAUDE.md「課題を完了にする前に」）。
-// 理由：nori-adventure の 2026-11-14、完了条件を読み直さずに課題を完了にし（NORI-71）、未達の1か所をほかの課題に
-//       移して閉じるよう勧めた（NORI-69）。文章の決まりでは止まらず、Hook（harvest-before-done）にした。
+// 理由：nori-adventure の 2026-11-14、完了条件を読み直さずに課題を完了にし、未達の1か所をほかの課題に
+//       移して閉じるよう勧めた。文章の決まりでは止まらず、Hook（harvest-before-done）にした。
 //       このプロジェクトには、その Hook が読む「刈り取りの表」がないので、コメントの表を見る形で作り直した
-//       （2026-11-22 にオーナーが承認）。
+//      。
 // 表とみなすもの：Markdown の表で、見出しの行に「完了条件」と「証拠」の列があるもの。
 // 限界：見るのはこの会話の記録だけ。前の会話で書いたコメントは数えないので、そのときはもう一度書く。
 //       表の中身が正しいか（証拠が本当にあるか）はオーナーが見る。
@@ -27,9 +27,9 @@ export const keyOf = (value) => {
 
 /**
  * 「完了」へ移す遷移か。ID は project.json の doneTransitionIds。名前は遷移そのものの名前で、行き先の状態の名前と
- * 違うことがある（例：「Review->Done」）ので、「完了」か done を含めば完了とみなす（/code-review の指摘 3）
+ * 違うことがある（例：「Review->Done」）ので、「完了」か done を含めば完了とみなす
  */
-// 2 回目の /code-review（指摘 1・6）：SC3 の遷移は 11 未着手・21 進行中・31 完了だけ（project.json に確かめた記録）。
+// 2 回目の /code-review：SC3 の遷移は 11 未着手・21 進行中・31 完了だけ（project.json に確かめた記録）。
 // 名前は「完了」で終わるもの（「未完了に戻す」は除く）と、単語の done（undone・not done は除く）を見る
 const DONE_NAME = /(?<!未)完了(?!に戻)|(?<!un|not\s)\bdone\b/i;
 export const isDoneTransition = (input) =>
@@ -41,34 +41,34 @@ const cellsOf = (line) =>
     .trim()
     .replace(/^\|/, "")
     .replace(/(?<!\\)\|$/, "")
-    // セルの中の「\|」（文字としての縦線）では分けない（SC3-52 のレビュー1回目の指摘4）
+    // セルの中の「\|」（文字としての縦線）では分けない
     .split(/(?<!\\)\|/)
     .map((c) => c.trim());
 
 /**
  * コメントの本文から、証拠の表（見出しに「完了条件」と「証拠」の列があり、中身の行が1つ以上ある表）を探す。
  * 「未達」は、見出しが「結果」か「判定」の列があればその列だけ、なければ「未達」だけのセルを数える
- * （条件の文の中の「未達」という語で止めないため。/code-review の指摘 4）。
+ * （条件の文の中の「未達」という語で止めないため）。
  * 証拠の列に「PR #番号」があれば、同じセルにその番号の PR の URL（github.com/…/pull/番号）が要る
- * （SC3-52。Jira から押して開けるように。2026-11-28 にオーナーが決めた）。
+ * （Jira から押して開けるように）。
  * 返す値：{ table: 表があるか, unmet: 未達の行の数, unlinked: URL のない「PR #番号」の一覧 }
  */
 // PR の書き方：PR #42・pr #42・PR ＃42（全角）・PR-42・PR42・Pull Request #42。「#42」だけは、課題などほかの
-// 番号と見分けられないので数えない（SC3-52 のレビュー1回目の指摘1・8）
+// 番号と見分けられないので数えない
 // レビュー2回目の指摘3：PR と数字の間に空白があるときは「#」「-」を求める（「PR 2 本」を番号とみなさない）
 const PR_MENTION = /(?<![A-Za-z])(?:PR|pull[\s-]*request)(?:\s*[-#]\s*)?(\d+)/gi;
 export const unlinkedPrsOf = (raw) => {
-  // 全角の英数字・＃を半角にそろえる（指摘4）
+  // 全角の英数字・＃を半角にそろえる
   const cell = String(raw).normalize("NFKC");
-  // 逆引用符の中の URL は Jira で押せないので、リンクとみなさない（レビュー1回目の指摘2）
+  // 逆引用符の中の URL は Jira で押せないので、リンクとみなさない
   const clickable = cell.replace(/`[^`]*`/g, "");
   const linked = new Set([...clickable.matchAll(/https:\/\/github\.com\/[^\s)`]+\/pull\/(\d+)/g)].map((m) => Number(m[1])));
   const mentioned = [...cell.matchAll(PR_MENTION)].map((m) => Number(m[1]));
-  // PR を挙げたセルでは、あとに続く「#番号」も PR とみなす（「PR #41・#42」。指摘2）
+  // PR を挙げたセルでは、あとに続く「#番号」も PR とみなす（「PR #41・#42」）
   if (mentioned.length > 0) {
     for (const m of cell.matchAll(/(?<![\w/])#(\d+)/g)) mentioned.push(Number(m[1]));
   }
-  // 数として比べる（PR #042 と /pull/42 は同じ。指摘5）
+  // 数として比べる（PR #042 と /pull/42 は同じ）
   return [...new Set(mentioned)].filter((n) => !linked.has(n)).map((n) => `PR #${n}`);
 };
 
@@ -82,7 +82,7 @@ export const evidenceTableOf = (body) => {
   let unmetHere = 0;
   let unlinkedHere = [];
   const close = () => {
-    // 見出しだけで中身の行がない表は、表とみなさない（/code-review の指摘 2）
+    // 見出しだけで中身の行がない表は、表とみなさない
     if (header !== null && rows > 0) {
       table = true;
       unmet += unmetHere;
@@ -107,7 +107,7 @@ export const evidenceTableOf = (body) => {
     }
     if (cells.every((c) => /^:?-+:?$/.test(c))) continue; // 表の区切りの行
     rows += 1;
-    // 2 回目の /code-review（指摘 4・5）：結果の列は見出しが「結果」か「判定」ちょうどのものだけ。
+    // 2 回目の /code-review：結果の列は見出しが「結果」か「判定」ちょうどのものだけ。
     // ないときは、完了条件の列を除くセルで「未達」を含むものを数える
     const resultCol = header.findIndex((c) => c === "結果" || c === "判定");
     const isUnmet =
@@ -116,9 +116,9 @@ export const evidenceTableOf = (body) => {
         : cells.some((c, i) => !(header[i] ?? "").includes("完了条件") && c.includes("未達"));
     if (isUnmet) unmetHere += 1;
     // 証拠の列（見出しに「証拠」を含み、「完了条件」を含まない列）だけを見る。完了条件の文の中の「PR #」は見ない
-    // （「完了条件（証拠の種類）」の列を取り違えない。指摘5）
+    // （「完了条件（証拠の種類）」の列を取り違えない）
     // 証拠だけの列がないとき（1つのセルに「完了条件」と「証拠」が両方ある見出し）は、完了条件の列のほかを全部見る
-    // （どの列も見ずに通さない。レビュー2回目の指摘1）。限界：証拠の列があるときは、ほかの列（備考など）は見ない
+    // （どの列も見ずに通さない）。限界：証拠の列があるときは、ほかの列（備考など）は見ない
     const evidenceCols = header.flatMap((h, i) => (h.includes("証拠") && !h.includes("完了条件") ? [i] : []));
     const cols =
       evidenceCols.length > 0 ? evidenceCols : header.flatMap((h, i) => (h.includes("完了条件") ? [] : [i]));
@@ -149,7 +149,7 @@ export const commentsFor = (entries, key) => {
 
 /**
  * 道具の呼び出しを、遷移の形（issueIdOrKey・transitionId・transitionName）にそろえる。遷移でなければ null。
- * 2 回目の /code-review（指摘 2）：transitionJiraIssue のほか、汎用の書き込み（executeWrite の遷移の操作）と、
+ * 2 回目の /code-review：transitionJiraIssue のほか、汎用の書き込み（executeWrite の遷移の操作）と、
  * 課題の編集で状態（status）か解決（resolution）の欄を変えるものも、完了への移動とみなして見る
  */
 export const asTransition = (toolName, toolInput) => {
@@ -177,7 +177,7 @@ export const asTransition = (toolName, toolInput) => {
 export const doneDecision = (toolInput, entries) => {
   if (!isDoneTransition(toolInput)) return null;
   const key = keyOf(toolInput?.issueIdOrKey);
-  // 番号だけの ID は、どの課題か確かめられない（別の課題の表で通ってしまう）ので、キーで指定させる（/code-review の指摘 1）
+  // 番号だけの ID は、どの課題か確かめられない（別の課題の表で通ってしまう）ので、キーで指定させる
   if (key === null) {
     return `課題を番号の ID（${toolInput?.issueIdOrKey}）で指定しています。証拠の表と突き合わせるため、課題キー（${KEY}-xx）で指定し直してください。`;
   }

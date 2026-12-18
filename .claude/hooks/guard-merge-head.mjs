@@ -1,8 +1,8 @@
-// PreToolUse の Hook（SC3-77）：gh pr merge のとき、PR の最後のコミットが、PR の説明の「### 実施したテスト」の表の
+// PreToolUse の Hook：gh pr merge のとき、PR の最後のコミットが、PR の説明の「### 実施したテスト」の表の
 // コミットのどれとも違えば、マージの前に止める。
-// 起きたこと（2026-12-06、SC3-33）：実装のコミットを push せず、設計案の文書だけの PR（最後のコミット 59bcfd1）を
+// 起きたこと：実装のコミットを push せず、設計案の文書だけの PR（最後のコミット 59bcfd1）を
 // マージした。説明の表には 2d985d6 と書いてあったが、マージの前に比べていなかった（実装は main に入らなかった）。
-// 決めたこと（2026-12-08 にオーナーが承認）：
+// 決めたこと：
 // D1 gh pr merge の前に動く（番号がなければ、今のブランチの PR）
 // D2 表のコミットのどれか1つが、PR の最後のコミットと一致すれば通す（短い形は前方一致）
 // D3 表がない PR（文書だけの PR）は通す
@@ -22,7 +22,7 @@ const BLOCK = 2;
 const VALUE_FLAGS = new Set(["-A", "--author-email", "-b", "--body", "-F", "--body-file", "--match-head-commit", "-t", "--subject"]);
 const REPO_FLAGS = new Set(["-R", "--repo"]);
 // 文字をコマンドとして動かすシェルと、その指定。-c をまとめた短い指定（-ec・-lc・-xec）も含める
-// （長い指定 -NonInteractive などを取り違えないよう、短いものだけ。レビュー2回目の指摘2）
+// （長い指定 -NonInteractive などを取り違えないよう、短いものだけ）
 const SHELLS = /^(bash|sh|zsh|pwsh|powershell)(\.exe)?$/i;
 const SHELL_RUN = /^(-[a-z]{0,3}c[a-z]{0,3}|-command)$/i;
 const EVALS = /^(invoke-expression|iex)$/i;
@@ -66,7 +66,7 @@ export const segments = (command) => {
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '"') {
-      // 二重引用符の中の \" ・ `"（PowerShell）・\\ は、引用符の終わりとみなさない（レビュー2回目の指摘8）
+      // 二重引用符の中の \" ・ `"（PowerShell）・\\ は、引用符の終わりとみなさない
       let j = i + 1;
       while (j < s.length && s[j] !== '"') {
         if ((s[j] === "\\" || s[j] === "`") && (s[j + 1] === '"' || s[j + 1] === "\\")) {
@@ -88,7 +88,7 @@ export const segments = (command) => {
       inWord = true;
       i = end;
     } else if ((c === "\\" || c === "`") && (s[i + 1] === "\n" || (s[i + 1] === "\r" && s[i + 2] === "\n"))) {
-      // 行の続き（bash の \＋改行、PowerShell の `＋改行）は、区切りでなく空白（レビュー2回目の指摘1）
+      // 行の続き（bash の \＋改行、PowerShell の `＋改行）は、区切りでなく空白
       endWord();
       i += s[i + 1] === "\r" ? 2 : 1;
     } else if (c === ";" || c === "&" || c === "|" || c === "\n" || c === "\r") {
@@ -107,7 +107,7 @@ export const segments = (command) => {
 // 語の前後の囲み（( { $( @( `）を外す。引用符で囲んだ語はそのまま
 const bare = (w) =>
   w.quoted ? w.text : w.text.replace(/^(?:\$\(|@\(|[`({])+/, "").replace(/[`)}]+$/, "");
-// 住所つき（C:/…/gh.exe・/usr/bin/gh）や、引用符で囲んだ名前（"gh"）も gh とみなす（レビュー2回目の指摘3）
+// 住所つき（C:/…/gh.exe・/usr/bin/gh）や、引用符で囲んだ名前（"gh"）も gh とみなす
 const commandName = (w) => bare(w).replace(/\\/g, "/").split("/").pop();
 const isGh = (w) => /^gh(\.exe)?$/i.test(commandName(w));
 
@@ -171,7 +171,7 @@ const isPush = (words) => {
 
 /**
  * cd などの行き先。指定の語（-Path・-LiteralPath・/d）は飛ばす。Git Bash の /c/… は c:/…、~ は自分のフォルダにする
- * （そのまま渡すと gh を動かす場所が見つからず、正しいマージまで止めるため。レビュー2回目の指摘5）
+ * （そのまま渡すと gh を動かす場所が見つからず、正しいマージまで止めるため）
  */
 const cdTarget = (words) => {
   if (!/^(cd|set-location|sl|chdir|pushd|push-location)$/i.test(bare(words[0] ?? { text: "" }))) return null;
@@ -183,7 +183,7 @@ const cdTarget = (words) => {
   return arg;
 };
 
-/** 前の区切りで設定した GH_REPO（export GH_REPO=…・$env:GH_REPO=…。レビュー2回目の指摘6） */
+/** 前の区切りで設定した GH_REPO（export GH_REPO=…・$env:GH_REPO=…） */
 const repoSetting = (words) => {
   const texts = words.map(bare);
   const at = /^export$/i.test(texts[0] ?? "") ? 1 : 0;
@@ -198,7 +198,7 @@ const scan = (command, state = { dir: null, pushed: false, repo: null }) => {
     for (const m of inner.found) found.push({ ...m, dir: m.dir ?? state.dir, pushBefore: m.pushBefore || state.pushed });
     if (inner.pushed) state.pushed = true;
   };
-  // シェルに渡す heredoc（bash <<'EOF' … EOF）の中（レビュー2回目の指摘2）
+  // シェルに渡す heredoc（bash <<'EOF' … EOF）の中
   for (const text of shellHeredocs(command)) add(scan(text, { ...state }));
   for (const words of segments(command)) {
     const cd = cdTarget(words);
@@ -243,8 +243,8 @@ export const mergeTarget = (command) => findMerges(command)[0]?.target ?? null;
 /** 「実施したテスト」の節の行（なければ null） */
 const testedSection = (body) => {
   const lines = String(body ?? "").split(/\r?\n/);
-  // 見出しは先頭で比べる（「実施したテスト（再現できるように）」も同じ節。レビュー1回目の指摘1）。
-  // 見出しの記号のほか、太字の「**実施したテスト**」も節とみなす（レビュー2回目の指摘7）
+  // 見出しは先頭で比べる（「実施したテスト（再現できるように）」も同じ節）。
+  // 見出しの記号のほか、太字の「**実施したテスト**」も節とみなす
   const start = lines.findIndex((l) => /^(?:#{2,6}\s*|\*\*\s*)実施したテスト/.test(l.trim()));
   if (start < 0) return null;
   const section = [];
@@ -266,7 +266,7 @@ const hexes = (cell) => [...String(cell ?? "").matchAll(/\b[0-9a-fA-F]{7,40}\b/g
 export const testedCommits = (body) => {
   const section = testedSection(body);
   if (section === null) return [];
-  // 続いた | の行を1つの表にする（節に表が2つあれば、表ごとに列の名前を読む。レビュー2回目の指摘9）
+  // 続いた | の行を1つの表にする（節に表が2つあれば、表ごとに列の名前を読む）
   const tables = [];
   let current = null;
   for (const line of section) {
@@ -277,7 +277,7 @@ export const testedCommits = (body) => {
   }
   const commits = [];
   for (const [header, ...rows] of tables) {
-    // 1行目が「コミット｜値」の行（1行目にコミットがある形。レビュー2回目の指摘4）
+    // 1行目が「コミット｜値」の行（1行目にコミットがある形）
     if (header[0] === "コミット" && hexes(header[1]).length > 0) commits.push(...hexes(header[1]));
     const named = header.findIndex((c) => c === "コミット");
     const col = named < 0 ? 0 : named;
@@ -300,7 +300,7 @@ export const mergeDecision = ({ head, body }) => {
     return {
       block: true,
       message:
-        "止めました（SC3-77）：PR の説明に「実施したテスト」の節がありますが、表にコミットが見つかりません。" +
+        "止めました：PR の説明に「実施したテスト」の節がありますが、表にコミットが見つかりません。" +
         "「コミット」の列（か、「コミット｜値」の行）に、テストした版のコミットを書いてから、もう一度マージしてください。",
     };
   }
@@ -308,7 +308,7 @@ export const mergeDecision = ({ head, body }) => {
   return {
     block: true,
     message:
-      `止めました（SC3-77）：PR の最後のコミット ${h.slice(0, 7) || "（不明）"} が、PR の説明の「実施したテスト」の表のコミット` +
+      `止めました：PR の最後のコミット ${h.slice(0, 7) || "（不明）"} が、PR の説明の「実施したテスト」の表のコミット` +
       `（${[...new Set(commits)].join("・")}）のどれとも違います。テストした版を push していないか、表が古いおそれがあります。` +
       "手元の版を push したか（git log origin/<ブランチ>）を確かめ、テストした版で表を書き直してから、もう一度マージしてください。",
   };
@@ -322,7 +322,7 @@ export const run = (input, viewPr) => {
       return {
         block: true,
         message:
-          "止めました（SC3-77）：同じ呼び出しの中で、push のあとにマージしています。確かめたあとに PR の最後のコミットが変わるので、" +
+          "止めました：同じ呼び出しの中で、push のあとにマージしています。確かめたあとに PR の最後のコミットが変わるので、" +
           "push とマージを別の呼び出しに分け、push した版で CI と表を確かめてからマージしてください。",
       };
     }
@@ -330,7 +330,7 @@ export const run = (input, viewPr) => {
       return {
         block: true,
         message:
-          "止めました（SC3-77）：--auto のマージは、あとで（条件がそろったときに）マージされるので、そのときの最後のコミットを確かめられません。" +
+          "止めました：--auto のマージは、あとで（条件がそろったときに）マージされるので、そのときの最後のコミットを確かめられません。" +
           "CI が終わってから、--auto なしでマージしてください。",
       };
     }
@@ -340,13 +340,13 @@ export const run = (input, viewPr) => {
     } catch (error) {
       return {
         block: true,
-        message: `止めました（SC3-77）：マージする PR の情報を読めませんでした（${error.message}）。gh pr view で読めることを確かめてから、もう一度マージしてください。`,
+        message: `止めました：マージする PR の情報を読めませんでした（${error.message}）。gh pr view で読めることを確かめてから、もう一度マージしてください。`,
       };
     }
     if (!pr?.headRefOid) {
       return {
         block: true,
-        message: "止めました（SC3-77）：マージする PR の最後のコミットを読めませんでした。gh pr view で確かめてから、もう一度マージしてください。",
+        message: "止めました：マージする PR の最後のコミットを読めませんでした。gh pr view で確かめてから、もう一度マージしてください。",
       };
     }
     const d = mergeDecision({ head: pr.headRefOid, body: pr.body });
@@ -398,7 +398,7 @@ const main = async () => {
 // テストから import したときは動かさない（ほかの Hook と同じ書き方）
 if (process.argv[1] && process.argv[1].replace(/\\/g, "/").endsWith("guard-merge-head.mjs")) {
   main().catch((error) => {
-    process.stderr.write(`止めました（SC3-77）：guard-merge-head を実行できませんでした：${error.message}\n`);
+    process.stderr.write(`止めました：guard-merge-head を実行できませんでした：${error.message}\n`);
     process.exit(BLOCK);
   });
 }

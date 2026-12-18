@@ -4,7 +4,7 @@
 //     ドメインの購入、RDS の外部公開、22 番ポート（SSH。代わりに Systems Manager）、Elastic IP
 //   - オーナーに確認を出す（permissionDecision: "ask"）：micro・small 以外のインスタンスの大きさ。
 //     terraform の apply・destroy・import など と aws の読むだけでない操作（置き場所つき・つないだ形・
-//     変数・スクリプトのファイルの中も。SC3-79）
+//     変数・スクリプトのファイルの中も）
 // 文字列での判定なので完全ではない（変数で組み立てた値は見抜けない）。terraform plan の確認と、/aws-session の手順で補う。
 // 公式：https://code.claude.com/docs/en/hooks （PreToolUse の終了コード 2 と hookSpecificOutput.permissionDecision）
 
@@ -59,7 +59,7 @@ export const checkCli = (command) => {
   return CLI_BLOCK.filter(([pattern]) => pattern.test(command)).map(([, reason]) => reason);
 };
 
-// ---- SC3-79：terraform・aws の変える操作は、呼び方によらず確認を出す ----
+// ---- terraform・aws の変える操作は、呼び方によらず確認を出す ----
 // settings の ask の決まり（Bash(terraform apply*) など）は、置き場所つき（'/c/…/terraform.exe' apply）・
 // 変数（"$TF" destroy）・スクリプトのファイルの中の呼び出しには当たらない（公式：
 // https://code.claude.com/docs/en/permissions 「What a Bash rule doesn't match」）。Hook が ask を返せば確認の画面が出る。
@@ -76,7 +76,7 @@ const AWS_DENY = (service, op) =>
   service === "account" ||
   service === "freetier";
 const DENY_NOTE = "（settings で Claude に禁じている操作）";
-// aws の読むだけの操作（これ以外は、作る・変える・動かす操作とみなして確認を出す。レビュー2回目）
+// aws の読むだけの操作（これ以外は、作る・変える・動かす操作とみなして確認を出す）
 const AWS_READ =
   /^(describe|get|list|wait|help|head|filter|search|lookup|validate|estimate|simulate|check|preview|batch-get|query|scan|select|view|show|verify|decode|generate-presigned)(-|$)/;
 const S3_READ = new Set(["ls", "presign"]);
@@ -103,7 +103,7 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const POWERSHELLS = new Set(["pwsh", "powershell"]);
 // 先頭に付いて、そのうしろのコマンドを動かすもの（シェルの決まった語）
 const PREFIX_WORDS = new Set(["&", "!", "then", "do", "else", "elif", "command", "exec", "builtin", "{", "("]);
-// 包む命令：旗とその値の並びが命令ごとに違うので、うしろの語に terraform・aws があれば、そこから見る（レビュー2回目）
+// 包む命令：旗とその値の並びが命令ごとに違うので、うしろの語に terraform・aws があれば、そこから見る
 const WRAPPERS = new Set([
   "sudo",
   "xargs",
@@ -136,8 +136,8 @@ const UNKNOWN = Symbol("unknown");
 
 /**
  * 引用符の外の &&・||・;・|・&・改行で分ける。引用符は行をまたがせない（閉じない引用符で、
- * あとの行が見えなくなるのを防ぐ。レビュー1回目）。escape が true なら、引用符の外の \ は次の1文字を打ち消す
- * （bash の書き方。PowerShell の C:\… では false の形でも見る。レビュー2回目）。
+ * あとの行が見えなくなるのを防ぐ）。escape が true なら、引用符の外の \ は次の1文字を打ち消す
+ * （bash の書き方。PowerShell の C:\… では false の形でも見る）。
  * 戻り値：{ segments, open }（open は、行の終わりで閉じていない引用符があったか）
  */
 const splitSegments = (src, escape) => {
@@ -342,7 +342,7 @@ const checkSegment = (rawTokens, ctx) => {
     const file = fileFlag >= 0 ? args[fileFlag + 1] : args.find((a) => !a.startsWith("-"));
     if (file !== undefined) return checkScript(file, ctx);
     // 引数のないシェル・-s：パイプなどで中身を受け取る（cat x.sh | bash）。中身が見えないので確認を出す。
-    // 旗だけ（bash --version など）は何もしない（レビュー2回目）
+    // 旗だけ（bash --version など）は何もしない
     if (args.length === 0 || args.includes("-s")) return { deny: [], ask: [`中身の見えないシェル（${name}）`] };
     return none;
   }
@@ -354,7 +354,7 @@ const checkSegment = (rawTokens, ctx) => {
   if ((name === "source" || name === ".") && args[0] !== undefined) return checkScript(args[0], ctx);
 
   // スクリプトのファイルを直接呼ぶ（./x.sh・& ./x.ps1）。拡張子のない置き場所つき（./x・tmp/x）も、
-  // 先頭の #! で動くスクリプトかもしれないので読む（レビュー2回目）
+  // 先頭の #! で動くスクリプトかもしれないので読む
   const basename = head.split(/[\\/]/).pop();
   if (SCRIPT_EXT.test(head) || (/[\\/]/.test(head) && !basename.includes(".") && !/^\$/.test(head))) {
     return checkScript(head, ctx);
@@ -395,7 +395,7 @@ const takeAssignment = (tokens, vars) => {
     }
     return { rhs: [] };
   }
-  // PowerShell：$name = 値（空白あり）。右辺が1語でなければ式かコマンドなので、値は分からない（レビュー2回目）
+  // PowerShell：$name = 値（空白あり）。右辺が1語でなければ式かコマンドなので、値は分からない
   if (t.length >= 3 && PS_VAR.test(t[0]) && t[1] === "=") {
     const rhs = t.slice(2);
     vars.set(t[0].match(PS_VAR)[1].toLowerCase(), rhs.length === 1 ? valueOf(rhs[0]) : UNKNOWN);
@@ -419,11 +419,11 @@ const checkForm = (text, read, depth, escape) => {
     if (tokens.length === 0) continue;
     const assigned = takeAssignment(tokens, ctx.vars);
     if (assigned !== null) {
-      // $out = terraform apply：右辺のコマンドも動く（レビュー2回目）
+      // $out = terraform apply：右辺のコマンドも動く
       if (assigned.rhs.length > 0) merge(result, checkSegment(assigned.rhs, ctx));
       continue;
     }
-    // cd の行き先を覚える（スクリプトのファイルを、その場所から読む。レビュー2回目）
+    // cd の行き先を覚える（スクリプトのファイルを、その場所から読む）
     const first = programName(stripOpeners(tokens[0]));
     if (CD.has(first)) {
       const target = tokens.slice(1).find((x) => !x.startsWith("-"));

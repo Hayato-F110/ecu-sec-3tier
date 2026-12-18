@@ -1,7 +1,7 @@
 // SessionStart・PostToolUse（Bash）の Hook：元の場所（CLAUDE_PROJECT_DIR。Hook が動く場所）の HEAD が origin/main を
 // 含まない（古い版を取り出している）なら、追加の文脈（additionalContext）で Claude に知らせる。止めはしない。
 // 理由：2026-12-09 に、テストのために元の場所で古い版（a4f4d05）を取り出し、Hook も古い版に戻って、
-//       main にマージ済みの guard-jira-fields の直し（SC3-80）が効かずに止められた（SC3-82 の調べ）。
+//       main にマージ済みの guard-jira-fields の直しが効かずに止められた（SC3-82 の調べ）。
 //       取り出し自体はテストに要る（作業場所には環境変数のファイルがない）ので、止めずに気づける形にした
 //       （2026-12-10 にオーナーが案 A を承認）。
 // 入力と出力の形は https://code.claude.com/docs/en/hooks で確かめた（exit 0 の標準エラーは Claude に見えない。
@@ -19,7 +19,7 @@ const git = (cwd, ...args) => spawnSync("git", ["-C", cwd, ...args], { encoding:
 /** 今の状態：古い版なら { key, warning }、そうでなければ null */
 const staleState = (root) => {
   // 作業のブランチ（main 以外）では見ない。作業のブランチは main より古いことがふつうで、main に戻す話ではないため
-  // （レビュー1回目の指摘1）。見るのは、ブランチなし（古い版を取り出した）か main のブランチだけ
+  //。見るのは、ブランチなし（古い版を取り出した）か main のブランチだけ
   const branch = git(root, "symbolic-ref", "-q", "--short", "HEAD");
   const name = branch.status === 0 ? branch.stdout.trim() : "";
   if (name !== "" && name !== "main") return null;
@@ -41,7 +41,7 @@ const staleState = (root) => {
 /** 元の場所が古い版なら警告の文、そうでなければ空の文字列 */
 export const staleWarning = (root) => staleState(root)?.warning ?? "";
 
-// 同じ古い版について、道具の後に毎回知らせない（文脈を埋めないため。レビュー1回目の指摘2）。
+// 同じ古い版について、道具の後に毎回知らせない（文脈を埋めないため）。
 // 最後に知らせた状態を、一時フォルダのファイルに置く（テストでは MAIN_CHECKOUT_STALE_STATE_DIR で場所を変える）
 const stateFile = (root) =>
   path.join(
@@ -68,13 +68,13 @@ const main = async () => {
   if (typeof root !== "string" || root === "") return;
   const state = staleState(root);
   const file = stateFile(root);
-  // 新しくなったら、覚えた状態を空にする（同じ古い版にまた戻ったときに、もう一度知らせるため。レビュー2回目の指摘1）
+  // 新しくなったら、覚えた状態を空にする（同じ古い版にまた戻ったときに、もう一度知らせるため）
   const remember = (key) => {
     try {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, key);
     } catch {
-      // 覚えられなくても、知らせは出す（レビュー2回目の指摘5）
+      // 覚えられなくても、知らせは出す
     }
   };
   if (state === null) {

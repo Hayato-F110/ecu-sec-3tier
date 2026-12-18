@@ -1,5 +1,5 @@
 // PreToolUse の Hook：長い処理（E2E・npm run check・CI の見張り）を、裏で動かす指定（run_in_background）なしに
-// 呼ぼうとしたら、実行の前に止める（スプリント2のふりかえりの改善②。2026-11-13 にオーナーが承認）。
+// 呼ぼうとしたら、実行の前に止める（スプリント2のふりかえりの改善②）。
 // 理由：表で流すと、終わるまで（数分〜20 分）オーナーのメッセージに答えられない。
 //       「まだ?」「今は何の作業中?」と聞かれた（スプリント2で 12 / 19 件の指摘が、状況が見えない・待っていた）。
 //       CLAUDE.md の「応答を遅くしない」に書くだけでは止まらなかったので、仕組みで止める。
@@ -9,7 +9,7 @@ const BLOCK = 2;
 
 // コマンドの先頭（行頭・; && || | ( { のあと）にある呼び出しだけを見る。コミットの文などの説明の中の言葉では止めない
 const AT_COMMAND = String.raw`(?:^|[;&|({]\s*|\n\s*)`;
-// 前に付く環境変数（CI=1 など）と、命令を包むだけの time・env・command は飛ばす（NORI-92 の /code-review の指摘 2）
+// 前に付く環境変数（CI=1 など）と、命令を包むだけの time・env・command は飛ばす
 const PREFIX = String.raw`(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|time|env|command)\s+)*`;
 
 // このプロジェクトの長い処理：全体の検査（tools/check）、pytest、画面の E2E、docker compose のビルド・前面での起動、
@@ -34,8 +34,8 @@ const LONG_COMMANDS = [
 
 // 見る前に整える：
 // - heredoc（<<'EOF' 〜 EOF）の中身はコミットの文などの文章なので取り除く。ただし bash・sh・pwsh などのシェルに渡す
-//   heredoc は中身が命令なので残す（NORI-92 の /code-review の指摘 3）
-// - 行の終わりの \ による行の続きは 1 行につなぐ（指摘 2）
+//   heredoc は中身が命令なので残す
+// - 行の終わりの \ による行の続きは 1 行につなぐ
 const SHELL_BEFORE_HEREDOC = /\b(?:ba|z)?sh(?:\.exe)?\b[^\n]*$|\b(?:pwsh|powershell)(?:\.exe)?\b[^\n]*$/i;
 const normalize = (command) =>
   command
@@ -45,14 +45,14 @@ const normalize = (command) =>
     })
     .replace(/\\\r?\n\s*/g, " ");
 
-// NORI-92：npm run check の出力をパイプ（| 。|| は除く）で別の命令につなぐもの。同じ命令の中（; && || 改行の前）だけを見る。
+// npm run check の出力をパイプ（| 。|| は除く）で別の命令につなぐもの。同じ命令の中（; && || 改行の前）だけを見る。
 // 2>&1・&> の & は区切りではないので、命令の続きとして読む
 const REDIRECT_OR_ARG = String.raw`(?:[^\n;&|]|[0-9]?>&[0-9]?|&>)*`;
 // 検査の命令（このプロジェクトでは tools/check・pytest・npm run check）
 const CHECK = String.raw`(?:npm\s+run\s+check|(?:bash\s+)?(?:\./)?tools/check(?:\.sh|\.ps1)?|(?:uv\s+run\s+(?:--\S+\s+)*)?(?:python\s+-m\s+)?pytest)\b`;
 const CHECK_PIPES = [
   new RegExp(AT_COMMAND + PREFIX + CHECK + REDIRECT_OR_ARG + String.raw`\|(?!\|)`),
-  // { npm run check; } 2>&1 | tail ・ ( npm run check ) | tail のように、まとめた命令の出力をつなぐもの（指摘 2）
+  // { npm run check; } 2>&1 | tail ・ ( npm run check ) | tail のように、まとめた命令の出力をつなぐもの
   new RegExp(
     String.raw`[({](?:[^(){}]*[;&\n])?\s*` +
       PREFIX +
@@ -63,7 +63,7 @@ const CHECK_PIPES = [
   ),
 ];
 // 命令としての set で pipefail を入れたもの（set -o pipefail・set -euo pipefail・set -o errexit -o pipefail。
-// set +o pipefail は外すので数えない）。パイプより前にあるときだけ通す（指摘 1・4）
+// set +o pipefail は外すので数えない）。パイプより前にあるときだけ通す
 const PIPEFAIL = new RegExp(AT_COMMAND + String.raw`set\s+((?:[^\n;&|])*?)\bpipefail\b`, "g");
 // 限界：bash -c "npm run check | tail" のように引用の中で別のシェルに渡すものは見ない（引用の中は文章と区別できないため）
 
@@ -79,17 +79,17 @@ export const findCheckPipe = (command) => {
   return "検査（tools/check・pytest・npm run check）をパイプ（|）につないでいる";
 };
 
-// SC3-67：sleep をくり返す待ち（Bash の for・while・until 〜 done、PowerShell の for・foreach・while・do・ForEach-Object の { }）。
+// sleep をくり返す待ち（Bash の for・while・until 〜 done、PowerShell の for・foreach・while・do・ForEach-Object の { }）。
 // 2026-12-01 と 12-12 に、短い sleep のくり返しで前で待ち、オーナーのメッセージに答えるのが遅れた。
 // 文字列の中は文章と区別できないので見ない。限界：bash -c "…" の中・スクリプトのファイルの中のくり返し、
 // sleep を使わずに同じ確かめを何度も呼ぶことは見つけられない
 // 文字列とコメントを取り除く形。引用符の書き方が、Bash（\"・引用の外の \'）と PowerShell（`"・""・''・@' 〜 '@）で違う
-// （レビュー1回目の3、2回目の2・4）
+// （2回目の2・4）
 const STRINGS = {
   Bash: /\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<![^\s;])#[^\n]*/g,
   PowerShell: /@'[\s\S]*?\n'@|@"[\s\S]*?\n"@|<#[\s\S]*?#>|"(?:`[\s\S]|""|[^"`])*"|'(?:''|[^'])*'|(?<![^\s;])#[^\n]*/g,
 };
-// 命令の前に付く time・env・command・環境変数（PREFIX）は飛ばす（レビュー2回目の6）
+// 命令の前に付く time・env・command・環境変数（PREFIX）は飛ばす
 const BASH_TOKENS = new RegExp(
   String.raw`(?<=^|[;&|(){\n]|\b(?:do|then|else|if|while|until)\s)\s*` +
     PREFIX +
@@ -97,7 +97,7 @@ const BASH_TOKENS = new RegExp(
   "g",
 );
 const PS_TOKENS = /(?<=^|[;&|(){\n])\s*(sleep|start-sleep)\s|([{}])/gi;
-// 前に代入（$r =）・札（:wait）があるものと、ForEach-Object の値つきの指定（-ThrottleLimit 1）も見る（レビュー1回目の4）
+// 前に代入（$r =）・札（:wait）があるものと、ForEach-Object の値つきの指定（-ThrottleLimit 1）も見る
 const PS_LOOP =
   /(?:^|[;{}|\n(=]|:\w+\s)\s*(?:(?:for|foreach|while|do)|(?:foreach-object|%)(?:\s+-\w+(?:\s+[^\s;|{}-][^\s;|{}]*)?)*)\s*$/i;
 
@@ -126,7 +126,7 @@ const hasBashSleepLoop = (command) => {
     if (m[1]) loops += 1;
     else if (m[4]) cases = Math.max(0, cases + (m[4] === "case" ? 1 : -1));
     else if (m[2]) {
-      // case の中の「done)」「done|」は選び分けの言葉で、くり返しの終わりではない（レビュー2回目の1）
+      // case の中の「done)」「done|」は選び分けの言葉で、くり返しの終わりではない
       if (cases === 0 || !/^\s*(?:\)|\|(?!\|))/.test(rest)) loops = Math.max(0, loops - 1);
     } else if (loops > 0 && /\bdone\b/.test(rest)) return true;
   }
@@ -134,7 +134,7 @@ const hasBashSleepLoop = (command) => {
 };
 
 const hasPowerShellSleepLoop = (command) => {
-  // 行の続きは逆引用符。行の終わりの \ は場所の一部なので、つながない（レビュー2回目の5）
+  // 行の続きは逆引用符。行の終わりの \ は場所の一部なので、つながない
   const code = blankStrings(command, "PowerShell").replace(/`\r?\n\s*/g, " ");
   const braces = []; // { } ごとに、くり返しの中か
   for (const m of code.matchAll(PS_TOKENS)) {
