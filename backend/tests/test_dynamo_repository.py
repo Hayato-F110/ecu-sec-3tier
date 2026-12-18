@@ -349,7 +349,9 @@ def test_止めを解く操作は_同時に数えている最中でも断られ�
     def release() -> None:
         gate.wait(timeout=30)
         for _ in range(10):
-            DynamoRepository(client, names).unlock_login(1)
+            release_repo = DynamoRepository(client, names)
+            release_repo.unlock_login(1)
+            release_repo.commit()
 
     with ThreadPoolExecutor(9) as pool:
         done = [pool.submit(attack, n) for n in range(8)] + [pool.submit(release)]
@@ -357,8 +359,38 @@ def test_止めを解く操作は_同時に数えている最中でも断られ�
             d.result(timeout=60)  # 誤りが出ていれば、ここで落ちる
     repo = DynamoRepository(client, names)
     repo.unlock_login(1)
+    repo.commit()
     assert repo.login_locks([1], now=now) == set()
     assert repo.count_login_attempt(1, now=now) == 1
+
+
+def test_止めを解く途中で管理者が無効になったら_解けない(dynamo_tables):
+    """解く書き込みは、管理者の確かめ直し（版が読んだ時のまま）が確定したあとに行う。
+    先に書くと、取引が断られても止めは解けたまま、監査ログも残らない"""
+    client, names = dynamo_tables
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
+    setup = DynamoRepository(client, names)
+    company, admin = add_company_and_user(setup, email="a-admin@example.com")
+    target = setup.add_user(
+        company_id=company.id, email="a-editor@example.com", password_hash="!", role="editor"
+    )
+    setup.commit()
+    for _ in range(10):
+        setup.count_login_attempt(target.id, now=now)
+
+    repo = DynamoRepository(client, names)
+    acting = repo.user_by_id(admin.id)
+    repo.reload_user(acting, lock=True)  # 確かめ直し（共有のロック）
+    other = DynamoRepository(client, names)
+    removed = other.user_by_id(admin.id)
+    other.reload_user(removed, lock=False)
+    removed.is_active = False
+    other.commit()  # 別の管理者が無効にする（版が上がる）
+
+    repo.unlock_login(target.id)
+    with pytest.raises(Conflict):
+        repo.commit()
+    assert DynamoRepository(client, names).login_locks([target.id], now=now) == {target.id}
 
 
 def test_数えたことのない人の止めを解いても_項目を作らない(repo):

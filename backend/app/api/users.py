@@ -187,7 +187,7 @@ def unlock_login(
     """ログインの止めを解き、失敗の数を 0 に戻す（SC3-92）。止まっていない人でも 200。
     自分にも使える（止まる前に受け取ったトークンが有効な間）"""
     recheck_user(repo, admin)
-    # 解いてから記録する（DynamoDB では解除がすぐ確定する。解けなかったのに「解いた」と残さない）
+    # PostgreSQL は記録と同じ取引で解く。DynamoDB は取引（管理者の確かめ直し・記録）の確定のあと
     repo.unlock_login(target.id)
     log(repo, request, admin, "login_unlocked", f"user:{target.id}")
     repo.commit()

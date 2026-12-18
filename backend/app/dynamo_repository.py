@@ -249,6 +249,8 @@ class DynamoRepository:
         self._reads: list[dict] = []
         # commit のあとに、ログインの失敗の数を 0 に戻す利用者と、その人が何回目か（SC3-36）
         self._logins_to_clear: list[tuple[int, int]] = []
+        # commit のあとに、ログインの止めを解く利用者（取引が確定したときだけ解く）
+        self._logins_to_unlock: list[int] = []
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
@@ -454,6 +456,9 @@ class DynamoRepository:
         for user_id, attempt in self._logins_to_clear:
             self._clear_login(user_id, attempt)
         self._logins_to_clear = []
+        unlocks, self._logins_to_unlock = self._logins_to_unlock, []
+        for user_id in unlocks:
+            self._unlock_now(user_id)
         self._pending = []
         self._touched = {}
         self._checked = {}
@@ -657,6 +662,13 @@ class DynamoRepository:
         self._logins_to_clear.append((user_id, attempt))
 
     def unlock_login(self, user_id: int) -> None:
+        # 取引（呼んだ人の確かめ直し・監査ログ）が確定したあとに解く。先に解くと、取引が断られても
+        # 解けたまま記録が残らない。取引に入れないのは、攻撃者が数え続けている間に取引ごと断られ、
+        # 解けなくなるため。確定のあとに解けなかったときは、記録だけ残り、誤り（500）を返す
+        # （管理者がもう一度押せば解ける）
+        self._logins_to_unlock.append(user_id)
+
+    def _unlock_now(self, user_id: int) -> None:
         # 数えている最中の要求は、読んだ数と違うので書けず、読み直して1から数える。
         # 条件：数えたことのない人の項目を作らない（PostgreSQL で行がないときと同じ）
         self._update_login(
