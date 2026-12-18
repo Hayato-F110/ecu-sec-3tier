@@ -2,11 +2,11 @@
 
 最終更新：2026-12-18 21:17 +0900（スプリント9・最終日の `/end-day` と `/retro`）
 
-スプリント9（12/16〜12/18）は今日で終わり。Jira でスプリントを終えるのはオーナー（Claude からは操作しない）。終わらなかった課題（SC3-47・92・97）は、次のスプリントプランニングでオーナーが扱いを決める。
+スプリント9（12/16〜12/18）は今日で終わり。Jira でスプリントを終えるのはオーナー（Claude からは操作しない）。終わらなかった課題（SC3-47・88・92・97）は、次のスプリントプランニングでオーナーが扱いを決める。
 
 ## いまの状態
 
-- 12/18 に main へ入ったもの：設計判断（[PR #196](https://github.com/Hayato-F110/ecu-sec-3tier/pull/196)）、SC3-47 の一部（[PR #197](https://github.com/Hayato-F110/ecu-sec-3tier/pull/197)）、SC3-88 の報告の資料（[PR #199](https://github.com/Hayato-F110/ecu-sec-3tier/pull/199)。SC3-88 は完了）
+- 12/18 に main へ入ったもの：設計判断（[PR #196](https://github.com/Hayato-F110/ecu-sec-3tier/pull/196)）、SC3-47 の一部（[PR #197](https://github.com/Hayato-F110/ecu-sec-3tier/pull/197)）、SC3-88 の報告の資料（[PR #199](https://github.com/Hayato-F110/ecu-sec-3tier/pull/199)。Python で作った版）
 - 12/18 は AWS のリソースを作っていない
 - 元の場所の API の Python 環境は、オーナーが `uv sync` で作り直した（12/18 21時ごろ）
 
@@ -17,7 +17,7 @@
 | SC3-92 | `SC3-92`・`feature/SC3-92-login-unlock`、[PR #198](https://github.com/Hayato-F110/ecu-sec-3tier/pull/198)（CI 緑） | オーナーのマージの判断と、GitHub の画面でのマージ（`ci.yml` を変えるため）→ 完了条件の表 → 完了 |
 | SC3-97 | `SC3-97`・`feature/SC3-97-flaky-send`（f2472b6） | 原因は画面の部品の競合と確かめた（Jira のコメント）。**画面の3つのファイルに、確かめの印（`console.log` の `SC3-97-…`）が未コミットで入っている。コミットの前に必ず外す**（`Comments.test.tsx`・`Comments.tsx`・`pendingTexts.ts`）。次：直し方を決める（おすすめは部品を直す案）→ テストを先に → 直す → 150回流して確かめる。テストのデータの誤り（版2なのに承認済みの版が [1]）は別の課題にする |
 | SC3-47 | `SC3-47h` など | リファクタリングの残り（API・画面・インフラと CI・テスト）。計画は `docs/refactoring-2026-12-17.md` |
-| SC3-88 | `SC3-88`（マージ済み） | 作業場所にコミットしていない図の画像が3つあり、`git worktree remove` が通らない。消すのはオーナーの承認のあと |
+| SC3-88 | `SC3-88`（ブランチはマージ済み） | **進行中に戻した**（12/18、オーナー承認）。残り：全51ページを Claude Design（Claude の中のスライドの機能）で仕上げ、pptx と PDF を差し替え、名前の検査・全ページの画像での確かめ・オーナーの承認をやり直す。最初の3ページの試しは非公開のページ（Claude の画面）。作業場所にコミットしていない図の画像が3つある |
 
 ## 次にやること
 
