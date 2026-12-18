@@ -1189,12 +1189,8 @@ def test_twenty_logins_at_once_check_the_password_ten_times(
     concurrent_engine: Engine,
 ) -> None:
     """同時に送っても、照合の結果を使うのは10回まで（SC3-36。先に数えてから照合する）"""
-    password = "correct horse battery staple"  # noqa: S105
-    with sessionmaker(concurrent_engine)() as s:
-        user = s.scalars(select(User).where(User.email == A_EDITOR)).one()
-        user.password_hash, user.is_active = hash_password(password), True
-        s.commit()
-        user_id = user.id
+    # 同じ DB の前のテストが入力者を止めたまま残すので、失敗の数を 0 から始める
+    user_id = with_password(concurrent_engine)
     client = client_on(concurrent_engine)
     gate = threading.Barrier(20)
     results: list[int] = []
@@ -1217,7 +1213,7 @@ def test_twenty_logins_at_once_check_the_password_ten_times(
             AuditLog.action == "login_locked", AuditLog.user_id == user_id
         )
         assert s.scalar(locked) == 1
-    body = {"email": A_EDITOR, "password": password}
+    body = {"email": A_EDITOR, "password": PASSWORD}
     assert client.post("/api/auth/login", json=body).status_code == 401
 
 
