@@ -193,9 +193,15 @@ AWS は無料プランのクレジットの範囲で使い、請求を 0円に�
 | [docs/devlog/](docs/devlog/) | 毎日の記録 |
 | [docs/handoff.md](docs/handoff.md) | 次の作業への引き継ぎ |
 
+## ライセンス
+
+[MIT License](LICENSE)。著作権の表示と許諾文を残せば、業務でも使える。ただし、次の表で別のライセンスを書いたものは、そのライセンスに従う。
+
 ## 素材の出典
 
 | 素材 | 作者・出典 | ライセンス |
 | --- | --- | --- |
 | 図（`docs/images/`） | 自作（計画書の図） | – |
 | ダミーデータ | 自作（架空の会社名・品番） | – |
+| スクラムガイドの写し（[docs/reference/scrum-guide/](docs/reference/scrum-guide/README.md)） | https://scrumguides.org/ | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| よく使われるパスワードの一覧（[backend/app/data/](backend/app/data/README.md)） | [SecLists](https://github.com/danielmiessler/SecLists) | MIT License（著作権の表示は左のリンク先） |

@@ -1,40 +1,46 @@
 # 引き継ぎ
 
-最終更新：2026-12-16 18:02 +0900（スプリント9・1日目の `/end-day`。5時間の使用量が 94% を超えたので、PR を出して止めた）
+最終更新：2026-12-17 17:21 +0900（スプリント9・2日目の `/end-day`。5時間の使用量が上限に近いので、途中の作業を保存して終えた）
 
-スプリント9（12/16〜12/18。Day 16〜18）の1日目が終わった。計画の Day 1〜18 の完了条件 1〜6 は確認済みで、このスプリントはバックログの改善の課題を Jira の優先順に進めている（スプリント8のふりかえりの T1：上の課題を先に終え、下の課題は上が待ち（CI・オーナーの判断）のときだけ触る）。
+スプリント9（12/16〜12/18）の最終日は 12/18。バックログの改善の課題を進めている。
 
 ## いまの状態
 
-- **main**：5108cf0（[PR #185](https://github.com/Hayato-F110/ecu-sec-3tier/pull/185) まで）と、この引き継ぎの PR。12/16 は AWS のリソースを作っていない
-- 12/16 に完了：SC3-93（[PR #181](https://github.com/Hayato-F110/ecu-sec-3tier/pull/181)）、SC3-62・63（[PR #183](https://github.com/Hayato-F110/ecu-sec-3tier/pull/183)）、SC3-91（[PR #182](https://github.com/Hayato-F110/ecu-sec-3tier/pull/182)）。SC3-51 は 12/16 にオーナーがマージした（[PR #177](https://github.com/Hayato-F110/ecu-sec-3tier/pull/177)）
-- `/doctor` の片付け（12/16）：使っていないスキル 12 個を止めた（`~/.claude/settings.json`・`.claude/settings.local.json` の `skillOverrides`）、Claude Code を 2.1.348 に、背後の自動の更新を有効に、`/start-day` を Sonnet で動かす（[PR #185](https://github.com/Hayato-F110/ecu-sec-3tier/pull/185)）。Claude Docs の接続はオーナーが `/mcp` で止めた
+- 12/17 に main へ入ったもの：SC3-36（[PR #184](https://github.com/Hayato-F110/ecu-sec-3tier/pull/184)）、SC3-94（[PR #186](https://github.com/Hayato-F110/ecu-sec-3tier/pull/186)）、SC3-96（[PR #188](https://github.com/Hayato-F110/ecu-sec-3tier/pull/188)）、SC3-95（[PR #191](https://github.com/Hayato-F110/ecu-sec-3tier/pull/191)）、SC3-47 の一部（[PR #192](https://github.com/Hayato-F110/ecu-sec-3tier/pull/192)・[PR #193](https://github.com/Hayato-F110/ecu-sec-3tier/pull/193)）
+- 12/17 は AWS のリソースを作っていない
+- 元の場所の main は origin/main より古い（Hook は元の場所のファイルで動く）。SC3-92 のテストが終わったら、元の場所で `git pull --ff-only`
 
-作業場所は、どれも `.claude/worktrees/<課題キー>`。
+作業場所は、どれも `.claude/worktrees/<名前>`。
 
-| 課題 | 場所・PR | 残り |
+| 課題 | 場所 | 残り |
 | --- | --- | --- |
-| SC3-36 | `feature/SC3-36-login-limit`・[PR #184](https://github.com/Hayato-F110/ecu-sec-3tier/pull/184) | main を取り込んだ（c46d374）。CI の api・api-dynamodb が緑になったら、オーナーが画面でマージする。images（脆弱性の検査）の赤は前からあるもので SC3-95。マージのあと：Jira の完了の表 → 完了 → 片付け |
-| SC3-94 | `feature/SC3-94-memory-rules`・[PR #186](https://github.com/Hayato-F110/ecu-sec-3tier/pull/186) | レビュー2回目で終了、最後のあとに直した（直しの証拠の表は説明にある）。オーナーは「CI が緑になったらマージする」と決めた（12/16）。main を取り込み、Hook のテストの下限を 444 にした（7a49805）。マージのあと：Jira の完了の表 → 完了 → 片付け |
-| SC3-92 | まだ（設計案はオーナーが承認済み。`tmp/s92/design-1216.md`） | SC3-36 のマージのあと、main から作る。設計案を `docs/test-plans/SC3-92.md` に写し、テストを先に（PostgreSQL・DynamoDB）。守りに関わるのでレビューは2回まで |
-| SC3-95 | まだ | API のイメージの脆弱性（CVE-2026-150246、Debian の shadow-utils）。元のイメージの直しが出ていればビルドし直し、なければ `backend/Dockerfile` で OS の部品を上げる、だめなら `tools/ci/trivyignore.yaml` に理由と期限 |
-| SC3-47 → SC3-88 | まだ | SC3-94 が SC3-47 の前（Blocks）。SC3-47 の観点は課題のコメント（ISO/IEC 25010:2023 と7つの観点）。CLAUDE.md の整理もここで行う |
+| SC3-88（最優先・期限 12/18） | `SC3-88`・`feature/SC3-88-report-slides`。資料の作成は `tmp/s88/`（Git の対象外）の `build.py`・`build1.py`〜`build3.py`・`uml.py`・`lib.py` | 46ページ（本編30＋付録16）を作れた。第1版 `tmp/s88/out-v1/` は全ページを画像で見て、形式の検査も通った。直しを入れた第2版 `tmp/s88/out-v2/report.pptx` は**まだ見ていない・形式の検査の結果も見ていない**。作り直しは `bash tmp/s88/go.sh <新しい版の名前>`。残り：第2版の確かめ → 項目ごとのページ番号の表・数値の出典・人の名前や会社の情報がないことの確かめ → `docs/slides/` に置いて PR → オーナーの承認 → Claude Design は最初の数ページで試してから |
+| SC3-92（期限 12/17） | `SC3-92`・`feature/SC3-92-login-unlock`（e64cac0。PR はまだ） | レビュー1回目の直しまで。**全テスト（PostgreSQL）は1件落ちた**（1753件通過・1件飛ばし。14分16秒で、ふだんの約8分より遅い）：`test_twenty_logins_at_once_check_the_password_ten_times`（`test_api_users.py:1219`）。分かったこと：失敗の数は10で止めも付いたが、監査ログ `login_locked` が0件（期待は1件）。分からないこと：SC3-92 の直しのせいか、遅さによるものか。まず `tmp/s92/green3-pg.txt` を全部読み、この1件だけを流し直す。DynamoDB は実行中で、結果は `tmp/s92/green3-ddb.txt`。両方緑になったら `/code-review medium` の2回目（上限2回）→ main を取り込む（件数の行がぶつかる）→ PR（`ci.yml` を変えるのでオーナーが画面でマージ）→ 完了の表 |
+| SC3-47 | `SC3-47h`・`feature/SC3-47-hooks`（**未コミット**。Hook のコメントの整理の途中） | 残り57行は `tmp/s47/hooks-view.txt`。機械で消した跡の崩れを手で直し、`node --test tests/hooks/`（444件）。ほかに API・画面・インフラと CI・テストの PR。計画は `docs/refactoring-2026-12-17.md`（観点と D1〜D5 はオーナーが承認済み） |
+
+## SC3-88 でオーナーが決めたこと
+
+- 「上司に判断してほしいこと」と短縮版は要らない。Claude の利用料は「Pro プラン」と書く。次のプロジェクトの案を入れる
+- Python で作り、あとで Claude Design で仕上げる。既存のパワーポイント5つと計画書を参照する
+- UML（状態遷移図・シーケンス図・ER 図）は画像ではなく、編集できる図形にする。Mermaid の元の文は `docs/slides/diagrams/`
+- 計画書の図2枚との違いは2点で、資料に書く：API Gateway の無料枠は常時ではなく12か月、差し戻しの「通知」は ECU を開くと理由が出る形まで
 
 ## 次にやること
 
-1. PR #184・#186 の CI を確かめ、緑ならオーナーにマージを頼む（どちらも `ci.yml` を変える）
-2. SC3-92 の実装（SC3-36 のマージのあと）
-3. SC3-95 → SC3-47 → SC3-88
+1. SC3-88 の第2版を全ページ見て直し、PR を出す
+2. SC3-92 の落ちた1件の原因を調べて直し、全テストを流し直す → レビュー2回目 → PR
+3. 12/18（Day 18）は最終日：`/design-decisions` → `/retro`
+4. 片付け：マージ済みの作業場所とブランチ（SC3-95、SC3-47、SC3-47b）
 
 ## オーナーにお願いすること
 
-1. [PR #184](https://github.com/Hayato-F110/ecu-sec-3tier/pull/184)（SC3-36）と [PR #186](https://github.com/Hayato-F110/ecu-sec-3tier/pull/186)（SC3-94）を、CI が緑になったら GitHub の画面でマージする
+- 今はなし。SC3-92 の PR ができたら、GitHub の画面でマージを頼む
 
 ## 分かっている弱い点（残るリスク）
 
-- ログインの失敗の回数で止める仕組み（SC3-36）は main にまだない。止まった利用者を戻す仕組み（SC3-92）もまだない
-- SC3-94 の Hook は、引用の中の `git stash`（`bash -c "git stash"`）などを見つけられない。CLAUDE.md に足した決まりのうち、Jira のサイト名・gh の権限・IP・Vitest・オーナーに渡すコマンドは、守らせる仕組みがない
-- API のイメージに HIGH の脆弱性が1件ある（SC3-95）
+- 止まった利用者を管理者が戻す仕組み（SC3-92）は、まだ main にない
+- 多くの人に1回ずつ試す攻撃は、利用者ごとの回数の制限では止まらない
+- 毎週の脆弱性の検査は、まだ自動で流れたことがない（初回は 12/21 の見込み）
 
 ## つまずき防止のメモ
 

@@ -1,6 +1,6 @@
 // PreToolUse の Hook：.claude/ に未コミットの変更があるときの git stash（変更を退避する形）を、実行の前に止める。
 // 理由：.claude/settings.json の変更を退避すると、その間は deny などの決まりがその場で外れる
-//       （自動のメモリーにあった決まりを Hook に移した。SC3-94）。
+//       （自動のメモリーにあった決まりを Hook に移した）。
 // 退避しない操作（list・show・apply・pop など）は止めない。-a・--all は、Git の対象外のファイル
 // （.claude/settings.local.json・作業場所のフォルダ）も退避するので、変更が見えなくても止める。
 // 止めたら、標準エラーの文が Claude に渡る（終了コード 2）。Hook が失敗したときも止める側に倒す。

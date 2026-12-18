@@ -1,7 +1,7 @@
 // PreToolUse の Hook：Jira（このプロジェクトのキー。project.json）の課題を作るとき、ポイント・期限・開始日が入っていなければ、作る前に止める
-// （スプリント2のふりかえりの改善③。2026-11-13 にオーナーが承認）。
+// （スプリント2のふりかえりの改善③）。
 // 理由：メモリー（jira-new-issue-fields）に書いても、11/13 に NORI-63・64 で開始日を入れ忘れた。文章の決まりでは止まらないので、仕組みで止める。
-// あわせて、作るときにスプリントを指定したら止める（NORI-90。スプリント3のふりかえり I1。途中で見つけた課題はバックログへ）。
+// あわせて、作るときにスプリントを指定したら止める（スプリント3のふりかえり I1。途中で見つけた課題はバックログへ）。
 // 止めたら、標準エラーの文が Claude に渡る（終了コード 2）。
 
 // このプロジェクトへの引き継ぎ：課題キーと欄の ID は .claude/hooks/project.json から読む（1 か所で変えられるように）。
@@ -27,7 +27,7 @@ const WRONG = [[F.wrongStoryPoints, `${F.wrongStoryPoints} は使わない。ポ
 // ポイント・期限を付けない種類
 const EXEMPT_TYPES = new Set(["epic", "エピック"]);
 
-// 空白だけの文字列・空の配列・空のオブジェクトも空とみなす（SC3-80 レビュー1回目の指摘4）
+// 空白だけの文字列・空の配列・空のオブジェクトも空とみなす
 const isEmpty = (value) =>
   value === undefined ||
   value === null ||
@@ -37,7 +37,7 @@ const isEmpty = (value) =>
 
 // 欄の表示の名前 → ID（fields の一覧は名前でも書けるため。小文字で比べる）。
 // 名前は Jira の画面の表示（getJiraIssue の customFields の名前）と、英語の画面の名前。
-// 「Story Points」は SC3 のポイントの欄（Story point estimate）と別の欄の名前なので、読み替えない（レビュー1回目の指摘1。止める側に倒す）
+// 「Story Points」は SC3 のポイントの欄（Story point estimate）と別の欄の名前なので、読み替えない（止める側に倒す）
 const NAMES = new Map([
   ["story point estimate", F.storyPoints],
   ["期限", "duedate"],
@@ -49,7 +49,7 @@ const NAMES = new Map([
 
 /**
  * 一覧の1件が指す欄の ID（重なりなし）。id・key・name のすべてを見て、前後の空白を外し小文字にしてから名前を ID に読み替える
- * （空の id のあとの name や、空白・大文字で、スプリントの確かめをすり抜けないように。レビュー2回目の指摘2）
+ * （空の id のあとの name や、空白・大文字で、スプリントの確かめをすり抜けないように）
  */
 const entryKeys = (entry) => {
   const selectors = [entry.id, entry.key, entry.name]
@@ -71,12 +71,12 @@ const createEntries = (toolInput) => {
 };
 
 /**
- * 作るときの欄を「欄の ID → 値」の形にする（SC3-80）。createJiraIssue の今の書き方は fields の一覧
+ * 作るときの欄を「欄の ID → 値」の形にする。createJiraIssue の今の書き方は fields の一覧
  * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
  */
 export const createFields = (toolInput) => Object.fromEntries(createEntries(toolInput));
 
-/** 2回以上書いた欄の ID（後の値だけで判断すると、前の値を見落とすため。レビュー1回目の指摘2） */
+/** 2回以上書いた欄の ID（後の値だけで判断すると、前の値を見落とすため） */
 const duplicateKeys = (entries) => {
   const seen = new Set();
   const twice = new Set();
@@ -97,18 +97,18 @@ export const findMissingJiraFields = (toolInput) => {
   return reasons;
 };
 
-// スプリントの欄（NORI-90）。欄は名前でも ID でも書ける（今の createJiraIssue の fields の一覧、編集の fields・前の additional_fields）ので、両方を見る
+// スプリントの欄。欄は名前でも ID でも書ける（今の createJiraIssue の fields の一覧、編集の fields・前の additional_fields）ので、両方を見る
 const SPRINT_KEYS = new Set([F.sprint, "sprint", "スプリント"]);
 
-/** スプリントを指定していれば、止める理由を返す（NORI-90。途中で見つけた課題はバックログへ） */
+/** スプリントを指定していれば、止める理由を返す（途中で見つけた課題はバックログへ） */
 export const findSprintAssignment = (toolInput) => {
   if (!toolInput || String(toolInput.projectKey ?? "").toUpperCase() !== JIRA_KEY) return [];
-  // 欄の組を1つずつ見る（同じ欄を2回書いて、スプリントの値を後の空の値で隠せないように。レビュー1回目の指摘2）
+  // 欄の組を1つずつ見る（同じ欄を2回書いて、スプリントの値を後の空の値で隠せないように）
   const sprintInEntries = createEntries(toolInput).some(([key, value]) => hasSprintField({ [key]: value }));
   return noSprint(toolInput.assignToSprint) && !sprintInEntries ? [] : ["スプリントの指定がある"];
 };
 
-/** 欄が足りないときの文（SC3-80：今の書き方 fields の一覧を案内する） */
+/** 欄が足りないときの文（今の書き方 fields の一覧を案内する） */
 export const missingFieldsMessage = (reasons) =>
   `Jira の課題に ${reasons.join("・")}。fields の一覧（例：{"id":"${F.storyPoints}","value":2}・` +
   `{"key":"duedate","value":"YYYY-MM-DD"}・{"id":"${F.startDate}","value":"YYYY-MM-DD"}）に入れて作り直してください。` +
@@ -121,7 +121,7 @@ const hasSprintField = (fields) =>
 /** 入れ子の中も含めて、スプリントの欄か sprintId に値があるか（executeWrite の inputs の形は操作ごとに違うため） */
 const hasSprintDeep = (value) => {
   if (!value || typeof value !== "object") return false;
-  // fields の一覧の1件（{id か key か name, value}）は、欄の名前が値の側にある（レビュー2回目の指摘1）
+  // fields の一覧の1件（{id か key か name, value}）は、欄の名前が値の側にある
   if (
     !Array.isArray(value) &&
     "value" in value &&
@@ -142,7 +142,7 @@ const isOtherProjectKey = (key) => {
 };
 
 /**
- * 作ったあとにスプリントへ入れる操作なら、止める理由を返す（NORI-90。2026-11-19 にオーナーが範囲を広げた）
+ * 作ったあとにスプリントへ入れる操作なら、止める理由を返す（2026-11-19 にオーナーが範囲を広げた）
  * editJiraIssue のスプリントの欄、transitionJiraIssue の sprintId、executeWrite のスプリントの操作・指定。
  * スプリントから外す（null・バックログへ）操作は通す
  */
@@ -172,7 +172,7 @@ export const findSprintMove = (toolName, toolInput) => {
 };
 
 /**
- * 課題を作る操作なら、その入力を返す（SC3-82）。createJiraIssue はそのまま、汎用の書き込み（executeWrite）で
+ * 課題を作る操作なら、その入力を返す。createJiraIssue はそのまま、汎用の書き込み（executeWrite）で
  * name が createJiraIssue のものは inputs（2026-12-10 に discover で確かめた。課題を作る操作は createJiraIssue だけで、
  * createJiraIssueLink・createJiraIssueRemoteIssueLink は課題を作らない）。それ以外は null
  */
@@ -197,13 +197,13 @@ const unknownCreate = (toolName, toolInput) => {
 };
 
 /**
- * 汎用の書き込みで作るときに、プロジェクトのキーが読めるか（読めなければ止める側に倒す。SC3-82）。
- * 数字だけ（プロジェクトの ID）は、このプロジェクトかを見分けられないので読めないとする（レビュー1回目の指摘5）
+ * 汎用の書き込みで作るときに、プロジェクトのキーが読めるか（読めなければ止める側に倒す）。
+ * 数字だけ（プロジェクトの ID）は、このプロジェクトかを見分けられないので読めないとする
  */
 const readable = (input) =>
   !!input && typeof input === "object" && typeof input.projectKey === "string" && /^[A-Z][A-Z0-9_]*$/i.test(input.projectKey.trim());
 
-/** プロジェクトのキーの前後の空白を外す（空白でこのプロジェクトの確かめをすり抜けないように。レビュー1回目の指摘5） */
+/** プロジェクトのキーの前後の空白を外す（空白でこのプロジェクトの確かめをすり抜けないように） */
 const trimmedKey = (input) =>
   input && typeof input === "object" && typeof input.projectKey === "string" ? { ...input, projectKey: input.projectKey.trim() } : input;
 
@@ -216,7 +216,7 @@ const readStdin = async () => {
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   const raw = createInputOf(input.tool_name, input.tool_input);
-  // 課題を作る操作は、スプリントの指定も下の作成の確かめで欄の抜けと一緒に伝える（レビュー1回目の指摘4）
+  // 課題を作る操作は、スプリントの指定も下の作成の確かめで欄の抜けと一緒に伝える
   const moves = raw === null ? findSprintMove(input.tool_name, input.tool_input) : [];
   if (moves.length > 0) {
     process.stderr.write(
@@ -228,7 +228,7 @@ const main = async () => {
   if ((raw === null && unknownCreate(input.tool_name, input.tool_input)) ||
       (raw !== null && String(input.tool_name ?? "").endsWith("__executeWrite") && !readable(raw))) {
     process.stderr.write(
-      "止めました（SC3-82）：汎用の書き込み（executeWrite）で課題を作る入力の形が読めないため、ポイント・期限・開始日を確かめられません。" +
+      "止めました：汎用の書き込み（executeWrite）で課題を作る入力の形が読めないため、ポイント・期限・開始日を確かめられません。" +
         "inputs に projectKey（文字列）と fields の一覧を入れるか、createJiraIssue で作ってください。\n",
     );
     process.exit(BLOCK);

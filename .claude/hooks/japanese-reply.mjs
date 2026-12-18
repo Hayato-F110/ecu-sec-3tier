@@ -1,6 +1,6 @@
 // Stop の Hook：応答を終える前に、この回（最後のオーナーのメッセージのあと）に書いた文章を調べ、
 // 英語だけの行があれば止めて、日本語で書き直すよう Claude に伝える（終了コード 2）。
-// 理由：返答はすべて日本語の決まり（メモリー always-japanese）なのに、作業の途中の1行の報告が英語になった（2026-11-12）。
+// 理由：返答はすべて日本語の決まり（メモリー always-japanese）なのに、作業の途中の1行の報告が英語になった。
 // 調べないもの：コードブロック・インラインのコード・URL・パス・コマンド。日本語の文字が1つでもある行は通す。
 // 同じ止め方を続けないよう、止めたあとの再実行（stop_hook_active）では止めない。
 
@@ -27,7 +27,7 @@ export const findEnglishLines = (text) => {
 
 /**
  * transcript（JSONL）から、前回この Hook が動いたあと（記録の stop_hook_summary のあと）に書いた文章を集める。
- * 作業の途中に届いたオーナーのメッセージや、裏の作業の知らせでは区切らない（11/12、それで英語の行を見落とした）
+ * 作業の途中に届いたオーナーのメッセージや、裏の作業の知らせでは区切らない（それで英語の行を見落とした）
  */
 export const textsOfThisTurn = (jsonl) => {
   const texts = [];
@@ -72,12 +72,12 @@ export const textsBeforeThisTool = (jsonl) => {
 
 /** 道具を呼ぶ直前の Hook が止めたときの知らせの書き出し（下の main と同じ文） */
 export const BEFORE_TOOL_MARK = "道具を呼ぶ前に止めました";
-/** 応答の終わりで止めたときの知らせの書き出し（tools/dev/count-japanese-blocks.mjs が数える目印。NORI-82） */
+/** 応答の終わりで止めたときの知らせの書き出し（tools/dev/count-japanese-blocks.mjs が数える目印） */
 export const STOP_MARK = "止めました：この回の文章に";
 
 /**
  * 前回この Hook が動いたあと（stop_hook_summary のあと）に、道具を呼ぶ直前の Hook がもう止めた行を集める。
- * その行は止めた時点で日本語で言い直しているので、応答の終わりでもう一度止めない（11/12、同じ行を2回止めた）
+ * その行は止めた時点で日本語で言い直しているので、応答の終わりでもう一度止めない（同じ行を2回止めた）
  */
 export const linesAlreadyFlagged = (jsonl) => {
   const lines = [];

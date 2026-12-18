@@ -47,7 +47,7 @@ export const findPathReason = (pathLike, cwd, root) => {
 // 写す元が infra の下で、フォルダ・* だけのワイルドカード・.terraform の中なら止める。
 // 名前・拡張子で選んで写す（main.tf、*.tf）のは通す。
 // 一覧を出すコマンド（ls・find・Get-ChildItem）で infra のフォルダを選び、パイプや find -exec で
-// 写すコマンドに渡すのも止める（レビュー2回目）。
+// 写すコマンドに渡すのも止める。
 // 限界：変数で組み立てたパス、cd で infra に入ってから相対のパスで写す（`cd infra && cp -r classic …`）、
 // 空白を含むパスを引用符でくくったもの（空白で分けて読む）などは見抜けない（レビュー2回目で直さないとした）。
 
@@ -83,7 +83,7 @@ const containsInfra = (absolute, root) => {
   if (rel === "" || rel === ".claude" || /^\.claude\/worktrees(\/[^/]+)?$/.test(rel)) return true;
   // 根より上（作業場所から見た元のリポジトリ、..）
   if (rel.split("/").every((s) => s === "..")) return true;
-  // 隣の作業場所（../SC3-19）など、すぐ下に infra があるフォルダ（レビュー2回目）
+  // 隣の作業場所（../SC3-19）など、すぐ下に infra があるフォルダ
   return existsSync(path.join(absolute, "infra"));
 };
 
@@ -96,7 +96,7 @@ const riskySource = (arg, cwd, root) => {
   const globParent = /[*?[]/.test(base0) && !/\.[a-z0-9_-]+$/i.test(base0) ? path.dirname(absolute) : null;
   if (containsInfra(absolute, root) || (globParent !== null && containsInfra(globParent, root))) return true;
   const segments = toSlash(absolute).toLowerCase().split("/");
-  // tests/infra は Hook のテストなどの置き場で、状態ファイルはない（レビュー1回目）
+  // tests/infra は Hook のテストなどの置き場で、状態ファイルはない
   const at = segments.findIndex((s, k) => s === "infra" && segments[k - 1] !== "tests");
   if (at === -1) return false;
   const below = segments.slice(at + 1);
@@ -111,10 +111,10 @@ const riskySource = (arg, cwd, root) => {
 const isFlag = (token, verb) =>
   token.startsWith("-") || ((verb === "xcopy" || verb === "robocopy") && /^\/[a-z]+(:\S*)?$/i.test(token));
 
-// C:\Windows\System32\robocopy.exe のように Windows のパスで書いたコマンド名も読む（レビュー1回目）
+// C:\Windows\System32\robocopy.exe のように Windows のパスで書いたコマンド名も読む
 const baseName = (token) =>
   toSlash(token ?? "").replace(/^.*\//, "").replace(/\.exe$/i, "").toLowerCase();
-// 前に付けてもコマンドの中身が変わらない語（env cp …・nohup cp … など。レビュー2回目）
+// 前に付けてもコマンドの中身が変わらない語（env cp …・nohup cp … など）
 const WRAPPERS = new Set(["sudo", "env", "command", "builtin", "nohup", "time", "exec"]);
 
 // 前置き・VAR=値・前置きの引数を飛ばして、コマンド名の位置を返す
@@ -141,7 +141,7 @@ const selectsByExt = (pattern) => {
   return ext !== undefined && !ext.startsWith("tfstate") && ext !== "backup";
 };
 
-// 一覧を出すコマンドで、infra のフォルダをまとめて選んでいれば、その元を返す（レビュー2回目）
+// 一覧を出すコマンドで、infra のフォルダをまとめて選んでいれば、その元を返す
 const listedRiskySource = (tokens, cwd, root) => {
   const i = verbIndex(tokens);
   const verb = baseName(tokens[i]);
@@ -192,19 +192,19 @@ const copySources = (tokens) => {
   for (let j = i + 1; j < tokens.length; j++) {
     const token = tokens[j];
     if (!isFlag(token, verb)) {
-      // robocopy /XF a b /XD c：除く名前は、写す元の選び方ではない（レビュー1回目）
+      // robocopy /XF a b /XD c：除く名前は、写す元の選び方ではない
       if (!robocopyList) positional.push(token);
       continue;
     }
     robocopyList = verb === "robocopy" && ROBOCOPY_LIST_FLAGS.has(token.toLowerCase());
-    // -Path:infra（PowerShell のコロン）・--target-directory=x（等号）（レビュー1回目）
+    // -Path:infra（PowerShell のコロン）・--target-directory=x（等号）
     const sep = isPs ? /[=:]/ : /=/;
     const at = token.search(sep);
     const name = (at === -1 ? token : token.slice(0, at)).toLowerCase();
     const inline = at === -1 ? undefined : token.slice(at + 1);
     const takeValue = () => (inline !== undefined ? inline : tokens[++j]);
     if (isPs ? isPsDest(name) : DEST_FLAGS.has(name) || (verb === "cp" && /^-[a-z]*t[a-z]*$/.test(token))) {
-      // cp -rt 先 元：t を含む短い引数のまとまりも、次の引数が写す先（レビュー1回目）
+      // cp -rt 先 元：t を含む短い引数のまとまりも、次の引数が写す先
       destByFlag = true;
       takeValue();
     } else if (isPs && isPsSource(name)) {
@@ -235,7 +235,7 @@ const copySources = (tokens) => {
 const copyMessage = (source) =>
   `infra の下のフォルダ・.terraform・* をまとめて写す・固める（terraform.tfstate が一緒に写る。対象：${source}）。写すなら、ファイルを名前か拡張子（*.tf）で選んでください`;
 
-// 2>/dev/null・2>&1・> log.txt（行き先の指定）は引数ではない。2>&1 の & で区切らないよう、先に除く（レビュー2回目）
+// 2>/dev/null・2>&1・> log.txt（行き先の指定）は引数ではない。2>&1 の & で区切らないよう、先に除く
 const REDIRECT = /(^|\s)\d*(?:>>?|<)(?:&\d+|\s*[^\s|;&]+)/g;
 const toTokens = (segment) => segment.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
 
@@ -244,11 +244,11 @@ export const findCopyReason = (command, cwd, root = cwd) => {
   for (const part of text.split(/&&|\|\||[;&\n]/)) {
     const pipeline = part.split("|").map(toTokens);
     for (const [k, tokens] of pipeline.entries()) {
-      // PowerShell の「a,b」は2つの元（レビュー1回目）
+      // PowerShell の「a,b」は2つの元
       for (const source of copySources(tokens).flatMap((s) => s.split(","))) {
         if (source !== "" && riskySource(source, cwd, root)) return copyMessage(source);
       }
-      // ls・find・Get-ChildItem で infra をまとめて選び、find -exec やパイプの後ろで写す（レビュー2回目）
+      // ls・find・Get-ChildItem で infra をまとめて選び、find -exec やパイプの後ろで写す
       const listed = listedRiskySource(tokens, cwd, root);
       const copiesLater = pipeline.slice(k + 1).some((later) => later.some((t) => ALL_COPY_VERBS.has(baseName(t))));
       if (listed !== null && (execCopies(tokens) || copiesLater)) return copyMessage(listed);
