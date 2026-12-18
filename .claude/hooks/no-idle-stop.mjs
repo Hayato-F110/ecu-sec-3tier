@@ -1,6 +1,6 @@
 // Stop の Hook：返答を終えるとき、起こしてくれるもの（裏の処理・予約）がなければ止める（終了コード 2）。
 // 理由：返答を終えると、裏の処理の通知かオーナーのメッセージが来るまで動けない。2026-11-29 に、裏の処理が
-//       ないのに「次：〜」と書いて終え、オーナーが応答するまで止まる状態を何度も作った（SC3-60）。
+//       ないのに「次：〜」と書いて終え、オーナーが応答するまで止まる状態を何度も作った。
 // 入力の background_tasks・session_crons は公式の資料にある欄（https://code.claude.com/docs/en/hooks の Stop）。
 // 本当に進められる作業がないときは、行の頭に「進められる作業：なし（SC3-xx：理由、SC3-yy：理由）」と書けば通す
 // （「待つ間に進める課題：なし（…）」でもよい。理由には、課題のキーが要る）。
@@ -33,7 +33,7 @@ const insideParens = (text) => {
   return "";
 };
 
-// 課題のキーのまとまり（SC3-15・SC3-30）と、項目の始まり。「SC3-15：答え待ち、SC3-16 のあと」の SC3-16 のように、
+// 課題のキーのまとまりと、項目の始まり。「SC3-15：答え待ち、SC3-16 のあと」の SC3-16 のように、
 // 文が続くキーは項目の始まりと数えない
 const KEYS = String.raw`SC3-\d+(?:\s*[・と/]\s*SC3-\d+)*`;
 const ITEM_START = new RegExp(String.raw`(?:^|[、,\n])\s*(?:[-*]\s*|\d+[.)]\s*)?(?=${KEYS}\s*(?:[：:、,\n]|$))`);
@@ -78,7 +78,7 @@ const readStdin = async () => {
 
 /**
  * この回に、答えを求めるオーナーのメッセージが届いているか（answer-first が作業の道具を止め、返答を終えて答えさせる回）。
- * そのときは返答を終えるのを止めない（2つの Hook が逆を言わないように。SC3-83 のレビュー2回目の指摘1）。読めなければ false
+ * そのときは返答を終えるのを止めない（2つの Hook が逆を言わないように）。読めなければ false
  */
 const answeringOwner = async (transcriptPath) => {
   if (typeof transcriptPath !== "string") return false;
@@ -92,7 +92,7 @@ const answeringOwner = async (transcriptPath) => {
 
 /**
  * ほかの Hook に止められて「直す行だけ」を書いた回は、止められた前の返答（オーナーに見えている）と合わせて見る。
- * 前の返答に「進められる作業：なし（…）」があれば、書き直させない（SC3-67 のレビュー1回目の1）。読めなければ最後の返答だけ
+ * 前の返答に「進められる作業：なし（…）」があれば、書き直させない。読めなければ最後の返答だけ
  */
 const withStoppedReplies = async (input) => {
   if (input.stop_hook_active !== true || typeof input.transcript_path !== "string") return input;

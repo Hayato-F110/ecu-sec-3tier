@@ -36,7 +36,7 @@ export const findInlineBackslashRisk = (command) => {
   return null;
 };
 
-// SC3-75（2026-12-10 にオーナーが承認）：Windows のプログラムに Git Bash の /c/ で始まる場所を渡すと、Git Bash が読み替えない
+// Windows のプログラムに Git Bash の /c/ で始まる場所を渡すと、Git Bash が読み替えない
 // とき（スクリプトの中・MSYS_NO_PATHCONV・ほかの文字とくっついた引数）に「今のドライブの直下の c フォルダ」と読まれ、
 // プロジェクトの外にフォルダを作る（2026-12-02 に C:\c を作った）。C:/… の書き方と相対の場所は通す。
 // Git Bash の中だけで使うコマンド（cd・ls・cat など）は見ない
@@ -200,7 +200,7 @@ const main = async () => {
   const drive = input.tool_name === "Bash" ? findDrivePathRisk(input.tool_input?.command) : null;
   if (drive !== null) {
     process.stderr.write(
-      `止めました（SC3-75）：Windows のプログラムに Git Bash の /c/ の形の場所（${drive}）を渡しています。` +
+      `止めました：Windows のプログラムに Git Bash の /c/ の形の場所（${drive}）を渡しています。` +
         "読み替えられないと「今のドライブの直下の c フォルダ」と読まれ、プロジェクトの外にフォルダを作ります。" +
         "プロジェクトの中からの相対の場所（../tmp/… など）か、C:/… の形で書いてください。\n",
     );
