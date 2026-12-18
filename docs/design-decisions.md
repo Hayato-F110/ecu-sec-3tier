@@ -33,8 +33,10 @@
 |  | [監査ログは別の表に置き、Lambda には「足す」と「読む」だけを許す](design/state-and-audit.md#監査ログは別の表に置きlambda-には足すと読むだけを許す) |
 | [ログインと認証情報](design/login.md) | [パスワードは bcrypt のハッシュだけを DB に置く](design/login.md#パスワードは-bcrypt-のハッシュだけを-db-に置く) |
 |  | [ログインの失敗は、理由によらず同じ 401 で、照合も必ず1回](design/login.md#ログインの失敗は理由によらず同じ-401-で照合も必ず1回) |
+|  | [ログインの失敗は利用者ごとに数え、続けて10回で10分止める。照合の前に数える](design/login.md#ログインの失敗は利用者ごとに数え続けて10回で10分止める照合の前に数える) |
 |  | [トークン（JWT）はメモリーにだけ置く](design/login.md#トークンjwtはメモリーにだけ置く) |
 |  | [期限切れの前の入力は、メモリーにだけ、同じ人・同じ ECU・同じ版のときだけ戻す](design/login.md#期限切れの前の入力はメモリーにだけ同じ人同じ-ecu同じ版のときだけ戻す) |
+|  | [書きかけのコメントは、人ごとの置き場にメモリーだけで預かり、同じ欄のときだけ戻す](design/login.md#書きかけのコメントは人ごとの置き場にメモリーだけで預かり同じ欄のときだけ戻す) |
 |  | [試験用の本人確認は、無効にして残さず、消す](design/login.md#試験用の本人確認は無効にして残さず消す) |
 |  | [AWS の CLI は、長く使うアクセスキーではなく aws login で使う](design/login.md#aws-の-cli-は長く使うアクセスキーではなく-aws-login-で使う) |
 | [データの保存先](design/data-store.md) | [DB は PostgreSQL にする](design/data-store.md#db-は-postgresql-にする) |
@@ -57,6 +59,7 @@
 |  | [Lambda は VPC に入れず、鍵は環境変数に置かずに SSM から読む](design/network-and-aws.md#lambda-は-vpc-に入れず鍵は環境変数に置かずに-ssm-から読む) |
 | [テスト・CI・開発の道具](design/development.md) | [GitHub Actions でテストを自動で流し、CI には最小の権限だけを渡す](design/development.md#github-actions-でテストを自動で流しci-には最小の権限だけを渡す) |
 |  | [依存とイメージの脆弱性の検査は、別の CI にし、赤でも前からあるものはマージを止めない](design/development.md#依存とイメージの脆弱性の検査は別の-ci-にし赤でも前からあるものはマージを止めない) |
+|  | [土台のイメージに古いまま入っている OS の部品は、Dockerfile で直った版へ上げるだけにする](design/development.md#土台のイメージに古いまま入っている-os-の部品はdockerfile-で直った版へ上げるだけにする) |
 |  | [画面のテストの見本は、API の実際の応答から作る](design/development.md#画面のテストの見本はapi-の実際の応答から作る) |
 |  | [同じ API のテストを、PostgreSQL と DynamoDB の両方で流す](design/development.md#同じ-api-のテストをpostgresql-と-dynamodb-の両方で流す) |
 |  | [Hook のレビューの時刻は、呼び出しではなく結果の時刻で git と比べる](design/development.md#hook-のレビューの時刻は呼び出しではなく結果の時刻で-git-と比べる) |
