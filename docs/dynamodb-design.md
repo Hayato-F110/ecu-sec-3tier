@@ -65,9 +65,10 @@ DynamoDB は、PostgreSQL と違って「あとから好きな条件で検索す
 | `POST /api/ecus-master` | 管理者 | ECU を作る（品番は会社の中で一意） | U 数え上げ → T：ECU を Put ＋ `ECUREF` を Put ＋ `UNIQ#PART#<会社>#<小文字>` を条件つきで Put ＋監査ログ |
 | `GET /api/measure-items` | 管理者 | 対策項目の一覧（並び順） | Q `ITEMS` |
 | `POST /api/measure-items` | システム管理者 | 項目を作る（コードは一意） | U 数え上げ → T：項目を Put ＋ `UNIQ#ITEMCODE#<小文字>` ＋監査ログ |
-| `GET /api/users` | 管理者 | 利用者の一覧（自社、またはシステム管理者は全社） | 自社：Q GSI1 `USERS`、SK `begins_with CO#<自社>#`。全社：Q GSI1 `USERS` |
+| `GET /api/users` | 管理者 | 利用者の一覧（自社、またはシステム管理者は全社） | 自社：Q GSI1 `USERS`、SK `begins_with CO#<自社>#`。全社：Q GSI1 `USERS`。ログインを止められている人：BG `USER#<利用者>` / `LOGIN`（100件ずつ。SC3-92） |
 | `POST /api/users` | 管理者 | 利用者を作る（メールは一意） | U 数え上げ → T：利用者を Put ＋ `UNIQ#EMAIL#<小文字>` を条件つきで Put ＋監査ログ |
 | `PATCH /api/users/{id}` | 管理者 | 役割・有効の変更 | G `USER#<id>`（自社でなければ 404）→ T：条件つきで更新＋監査ログ |
+| `DELETE /api/users/{id}/login-lock` | 管理者 | ログインの止めを解く（SC3-92） | G `USER#<id>`（自社でなければ 404）→ U `USER#<id>` / `LOGIN`（取引の外。数えている最中の要求と重なっても断られないように）→ 監査ログ |
 | `PUT /api/me/password` | ログインした人 | 自分のパスワードの変更 | G `USER#<自分>` → T：条件つきで更新＋監査ログ |
 
 ## 今の作りと変わること（Day 16 で直すもの）

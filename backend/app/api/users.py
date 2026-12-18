@@ -6,6 +6,8 @@
 - 利用者は消さずに無効にする（監査ログ・申請者の記録が残るように）
 - 操作は監査ログに残す。メールアドレス・パスワードは残さない
 
+- ログインの止めは、利用者の変更と同じ範囲の人が解ける（SC3-92。docs/test-plans/SC3-92.md）
+
 調べる順番：401 → 役割と会社の種類（403）→ 自社の利用者か（404）→ 本文の形（422）
 → 役割と会社の種類の組（422）→ 自分自身・重複（409）
 """
@@ -14,7 +16,7 @@ import re
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from app import password_policy, security
+from app import login_limit, password_policy, security
 from app.api.ecus import client_ip
 from app.deps import (
     OEM_ROLES,
@@ -30,6 +32,7 @@ from app.models import Company, User
 from app.repository import CONFLICT_ERRORS, Overlapped, Repository
 from app.schemas import (
     CompanyOut,
+    NoFieldsIn,
     PasswordChangedOut,
     PasswordChangeIn,
     UserCreateIn,
@@ -52,7 +55,7 @@ def unprocessable(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
 
 
-def out_of(user: User, company: Company, me: User) -> UserOut:
+def out_of(user: User, company: Company, me: User, *, locked: bool) -> UserOut:
     return UserOut(
         id=user.id,
         company_id=company.id,
@@ -61,6 +64,7 @@ def out_of(user: User, company: Company, me: User) -> UserOut:
         role=user.role,
         is_active=user.is_active,
         is_me=user.id == me.id,
+        login_locked=locked,
     )
 
 
@@ -90,8 +94,10 @@ def check_role(role: str, company: Company) -> None:
 def list_users(admin: AdminUser, repo: Repo) -> UsersView:
     # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
     scope = None if admin.role == "sys_admin" else admin.company_id
+    rows = repo.users_with_company(company_id=scope)
+    locks = repo.login_locks([u.id for u, _ in rows], now=login_limit.utcnow())
     return UsersView(
-        users=[out_of(u, c, admin) for u, c in repo.users_with_company(company_id=scope)],
+        users=[out_of(u, c, admin, locked=u.id in locks) for u, c in rows],
         companies=[
             CompanyOut(id=c.id, name=c.name, type=c.type) for c in repo.companies(company_id=scope)
         ],
@@ -140,7 +146,7 @@ def create_user(body: UserCreateIn, admin: AdminUser, repo: Repo, request: Reque
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="このメールアドレスは使われています"
         ) from exc
-    return out_of(user, company, admin)
+    return out_of(user, company, admin, locked=False)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
@@ -164,8 +170,28 @@ def patch_user(
         action = "user_activated" if body.is_active else "user_deactivated"
         log(repo, request, admin, action, f"user:{target.id}")
         target.is_active = body.is_active
+    # 確定の前に読む（あとで読んで失敗すると、変わったのに誤りと見せてしまう）
+    locked = target.id in repo.login_locks([target.id], now=login_limit.utcnow())
     repo.commit()
-    return out_of(target, company, admin)
+    return out_of(target, company, admin, locked=locked)
+
+
+@router.delete("/users/{user_id}/login-lock", response_model=UserOut)
+def unlock_login(
+    target: ManagedUser,
+    admin: AdminUser,
+    repo: Repo,
+    request: Request,
+    body: NoFieldsIn | None = None,
+) -> UserOut:
+    """ログインの止めを解き、失敗の数を 0 に戻す（SC3-92）。止まっていない人でも 200。
+    自分にも使える（止まる前に受け取ったトークンが有効な間）"""
+    recheck_user(repo, admin)
+    # PostgreSQL は記録と同じ取引で解く。DynamoDB は取引（管理者の確かめ直し・記録）の確定のあと
+    repo.unlock_login(target.id)
+    log(repo, request, admin, "login_unlocked", f"user:{target.id}")
+    repo.commit()
+    return out_of(target, repo.company(target.company_id), admin, locked=False)
 
 
 @router.put("/me/password", response_model=PasswordChangedOut)

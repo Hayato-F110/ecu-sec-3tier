@@ -99,6 +99,10 @@ describe("監査ログの一覧（L1）", () => {
     );
   });
 
+  it("止めを解いたことに、日本語の名前を出す（SC3-92）", () => {
+    expect(auditActionLabel("login_unlocked")).toBe("ログインの止めの解除");
+  });
+
   it("名前の表の持ち物でない action（constructor など）は、そのまま出る", async () => {
     stubApi({
       "/api/audit-logs": () =>

@@ -328,6 +328,8 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     is_me: bool
+    # 続けての失敗で、今ログインを止められているか（SC3-92）。期限と失敗の数は出さない
+    login_locked: bool
 
 
 class CompanyOut(BaseModel):

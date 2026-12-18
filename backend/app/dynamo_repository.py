@@ -18,6 +18,7 @@ User・Ecu など）を返す。API は入れ物の欄を書き換えて commit 
 """
 
 import logging
+import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -51,6 +52,10 @@ _de = TypeDeserializer()
 MAX_TRANSACTION_ITEMS = 100
 # ログインの失敗を数えるとき、同時の要求と重なってやり直す回数の上限（SC3-36）
 COUNT_RETRIES = 20
+# まとめ読み（BatchGetItem）は1回に100件まで。混雑で残りが返ったら、間隔を倍にしながら読み直す
+# 出典：https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html
+BATCH_GET = 100
+BATCH_GET_WAITS = (0.05, 0.1, 0.2, 0.4)
 
 
 def pad(n: int) -> str:
@@ -244,6 +249,8 @@ class DynamoRepository:
         self._reads: list[dict] = []
         # commit のあとに、ログインの失敗の数を 0 に戻す利用者と、その人が何回目か（SC3-36）
         self._logins_to_clear: list[tuple[int, int]] = []
+        # commit のあとに、ログインの止めを解く利用者（取引が確定したときだけ解く）
+        self._logins_to_unlock: list[int] = []
         # 番号 → キー（版・ECU。読んだものだけ）
         self._version_keys: dict[int, tuple[str, str]] = {}
         self._ecu_companies: dict[int, int] = {}
@@ -449,6 +456,9 @@ class DynamoRepository:
         for user_id, attempt in self._logins_to_clear:
             self._clear_login(user_id, attempt)
         self._logins_to_clear = []
+        unlocks, self._logins_to_unlock = self._logins_to_unlock, []
+        for user_id in unlocks:
+            self._unlock_now(user_id)
         self._pending = []
         self._touched = {}
         self._checked = {}
@@ -635,14 +645,13 @@ class DynamoRepository:
     def _clear_login(self, user_id: int, attempt: int) -> None:
         """失敗の数を 0 に戻す。成功の記録はもう書いたので、ここの失敗でログインを断らない
         （数か停止が残るだけ。停止が残っても LOCK_TIME で戻る）"""
-        # ほかの要求が付けた停止は消さない（app/repository.py の説明と同じ）
-        condition = "attribute_not_exists(locked_until)" if attempt < MAX_FAILURES else None
+        # ほかの要求が数えた失敗・付けた停止は消さない（app/repository.py の説明と同じ）
         try:
             self._update_login(
                 user_id,
                 "SET failures = :zero REMOVE locked_until",
-                {":zero": 0},
-                condition,
+                {":zero": 0, ":attempt": attempt},
+                "failures = :attempt",
             )
         except (ClientError, BotoCoreError) as exc:
             logger.warning("ログインの失敗の数を 0 に戻せなかった：%s", type(exc).__name__)
@@ -651,6 +660,55 @@ class DynamoRepository:
         # 監査ログの取引には入れない（同じ人の同時のログインが数を書いていると、取引ごと断られて
         # 正しいログインが失敗するため）。取引のあと・この書き込みの前に止まっても、数が残るだけ
         self._logins_to_clear.append((user_id, attempt))
+
+    def unlock_login(self, user_id: int) -> None:
+        # 取引（呼んだ人の確かめ直し・監査ログ）が確定したあとに解く。先に解くと、取引が断られても
+        # 解けたまま記録が残らない。取引に入れないのは、攻撃者が数え続けている間に取引ごと断られ、
+        # 解けなくなるため。確定のあとに解けなかったときは、記録だけ残り、誤り（500）を返す
+        # （管理者がもう一度押せば解ける）
+        self._logins_to_unlock.append(user_id)
+
+    def _unlock_now(self, user_id: int) -> None:
+        # 数えている最中の要求は、読んだ数と違うので書けず、読み直して1から数える。
+        # 条件：数えたことのない人の項目を作らない（PostgreSQL で行がないときと同じ）
+        self._update_login(
+            user_id,
+            "SET failures = :zero REMOVE locked_until",
+            {":zero": 0},
+            "attribute_exists(PK)",
+        )
+
+    def login_locks(self, user_ids: list[int], *, now: datetime) -> set[int]:
+        # 同じキーを2回書くと断られるので、重なりを除く
+        keys = [
+            serialize({"PK": pk, "SK": sk})
+            for pk, sk in (login_key(i) for i in sorted(set(user_ids)))
+        ]
+        items: list[dict[str, Any]] = []
+        for start in range(0, len(keys), BATCH_GET):
+            items += self._batch_get(keys[start : start + BATCH_GET], "user_id, locked_until")
+        return {
+            int(i["user_id"])
+            for i in items
+            if i.get("locked_until") and now < datetime.fromisoformat(i["locked_until"])
+        }
+
+    def _batch_get(self, keys: list[dict[str, Any]], fields: str) -> list[dict[str, Any]]:
+        table = self.names.main
+        pending: dict[str, Any] = {
+            table: {"Keys": keys, "ProjectionExpression": fields, "ConsistentRead": True}
+        }
+        items: list[dict[str, Any]] = []
+        for wait in (*BATCH_GET_WAITS, None):
+            res = self.client.batch_get_item(RequestItems=pending)
+            items += [deserialize(i) for i in res["Responses"].get(table, [])]
+            pending = res.get("UnprocessedKeys") or {}
+            if not pending:
+                return items
+            if wait is not None:
+                time.sleep(wait)
+        # 読めなかった人を「止まっていない」と見せない
+        raise RuntimeError("DynamoDB の混雑で、まとめ読みが終わらなかった")
 
     # ---- 監査ログ（別の表。L4） ----
 

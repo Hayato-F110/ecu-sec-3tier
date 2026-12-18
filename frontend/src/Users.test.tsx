@@ -577,3 +577,104 @@ describe("役割の変更と無効化", () => {
     await waitFor(() => expect(handler).toHaveBeenCalledWith("t"));
   });
 });
+
+// docs/test-plans/SC3-92.md：ログインの止めを解く
+describe("ログインの止め", () => {
+  const locked: UserRow = { ...other, login_locked: true };
+  const UNLOCK = "止めを解く";
+
+  it("止まっている人にだけ「ログイン停止中」と「止めを解く」が出る", async () => {
+    const free: UserRow = like(other, { id: 900, email: "free@example.com" });
+    stubApi([{ ...supplier, users: [me, locked, free] }], () => json({}));
+    render(<Users token="t" />);
+    await screen.findByText(locked.email);
+    const row = within(rowOf(locked.email));
+    expect(row.getByText("ログイン停止中", { exact: false })).toBeTruthy();
+    expect(row.getByRole("button", { name: UNLOCK })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: UNLOCK })).toHaveLength(1);
+    expect(
+      screen.getAllByText("ログイン停止中", { exact: false }),
+    ).toHaveLength(1);
+  });
+
+  it("押すと、本文なしの DELETE を呼び、一覧を読み直し、解いたことを知らせる", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const calls = stubApi(
+      [
+        { ...supplier, users: [me, locked] },
+        { ...supplier, users: [me, other] },
+      ],
+      () => json(other),
+    );
+    render(<Users token="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: UNLOCK }));
+    expect((await screen.findByRole("status")).textContent).toBe(
+      `${locked.email} のログインの止めを解きました`,
+    );
+    expect(writes(calls)).toEqual([
+      {
+        method: "DELETE",
+        url: `/api/users/${locked.id}/login-lock`,
+        body: undefined,
+      },
+    ]);
+    expect(screen.queryByRole("button", { name: UNLOCK })).toBeNull();
+    // 次の操作を始めたら、前の知らせは消す
+    fireEvent.click(screen.getByRole("button", { name: "無効にする" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("確かめで断ると、呼ばない", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls = stubApi([{ ...supplier, users: [me, locked] }], () =>
+      json(other),
+    );
+    render(<Users token="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: UNLOCK }));
+    expect(writes(calls)).toEqual([]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("自分が止まっていれば、自分の止めも解ける", async () => {
+    stubApi(
+      [{ ...supplier, users: [{ ...me, login_locked: true }, other] }],
+      () => json(me),
+    );
+    render(<Users token="t" />);
+    await screen.findByText(me.email);
+    expect(
+      within(rowOf(me.email)).getByRole("button", { name: UNLOCK }),
+    ).toBeTruthy();
+  });
+
+  it("ログインした人が変わったら、前の人の知らせは出さない", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubApi(
+      [
+        { ...supplier, users: [me, locked] },
+        { ...supplier, users: [me, other] },
+        sys,
+      ],
+      () => json(other),
+    );
+    const { rerender } = render(<Users token="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: UNLOCK }));
+    await screen.findByRole("status");
+    rerender(<Users token="t2" />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("断られたら理由を出し、「解きました」とは言わない", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stubApi([{ ...supplier, users: [me, locked] }], () =>
+      json({ detail: "断った理由" }, 409),
+    );
+    render(<Users token="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: UNLOCK }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "断った理由",
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: UNLOCK })).toBeTruthy();
+  });
+});

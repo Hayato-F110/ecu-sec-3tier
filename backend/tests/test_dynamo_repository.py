@@ -335,6 +335,99 @@ def test_ログインの成功で数を0に戻す(repo):
     assert repo.count_login_attempt(2, now=now) == 1  # 利用者ごとに数える
 
 
+def test_止めを解く操作は_同時に数えている最中でも断られない(dynamo_tables):
+    """SC3-92。攻撃者が数え続けている間でも解ける（監査ログの取引に入れると、取引ごと断られる）"""
+    client, names = dynamo_tables
+    now = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
+    gate = Barrier(9)
+
+    def attack(_: int) -> None:
+        gate.wait(timeout=30)
+        for _ in range(10):
+            DynamoRepository(client, names).count_login_attempt(1, now=now)
+
+    def release() -> None:
+        gate.wait(timeout=30)
+        for _ in range(10):
+            release_repo = DynamoRepository(client, names)
+            release_repo.unlock_login(1)
+            release_repo.commit()
+
+    with ThreadPoolExecutor(9) as pool:
+        done = [pool.submit(attack, n) for n in range(8)] + [pool.submit(release)]
+        for d in done:
+            d.result(timeout=60)  # 誤りが出ていれば、ここで落ちる
+    repo = DynamoRepository(client, names)
+    repo.unlock_login(1)
+    repo.commit()
+    assert repo.login_locks([1], now=now) == set()
+    assert repo.count_login_attempt(1, now=now) == 1
+
+
+def test_止めを解く途中で管理者が無効になったら_解けない(dynamo_tables):
+    """解く書き込みは、管理者の確かめ直し（版が読んだ時のまま）が確定したあとに行う。
+    先に書くと、取引が断られても止めは解けたまま、監査ログも残らない"""
+    client, names = dynamo_tables
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=UTC)
+    setup = DynamoRepository(client, names)
+    company, admin = add_company_and_user(setup, email="a-admin@example.com")
+    target = setup.add_user(
+        company_id=company.id, email="a-editor@example.com", password_hash="!", role="editor"
+    )
+    setup.commit()
+    for _ in range(10):
+        setup.count_login_attempt(target.id, now=now)
+
+    repo = DynamoRepository(client, names)
+    acting = repo.user_by_id(admin.id)
+    repo.reload_user(acting, lock=True)  # 確かめ直し（共有のロック）
+    other = DynamoRepository(client, names)
+    removed = other.user_by_id(admin.id)
+    other.reload_user(removed, lock=False)
+    removed.is_active = False
+    other.commit()  # 別の管理者が無効にする（版が上がる）
+
+    repo.unlock_login(target.id)
+    with pytest.raises(Conflict):
+        repo.commit()
+    assert DynamoRepository(client, names).login_locks([target.id], now=now) == {target.id}
+
+
+def test_数えたことのない人の止めを解いても_項目を作らない(repo):
+    repo.unlock_login(1)
+    repo.commit()
+    assert repo._get(("USER#1", "LOGIN")) is None
+
+
+def test_止まっている人は_100人を超えてもまとめて読める(repo):
+    """BatchGetItem は1回に100件まで"""
+    now = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
+    for user_id in (1, 100, 101, 205):
+        for _ in range(10):
+            repo.count_login_attempt(user_id, now=now)
+    repo.count_login_attempt(7, now=now)  # 数えただけで、止まっていない
+    assert repo.login_locks(list(range(1, 206)), now=now) == {1, 100, 101, 205}
+    assert repo.login_locks([], now=now) == set()
+
+
+def test_まとめ読みで読み残しが返ったら_読み直す(repo, monkeypatch):
+    """混雑のとき BatchGetItem は一部だけを返し、残りを UnprocessedKeys に入れる"""
+    now = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
+    for _ in range(10):
+        repo.count_login_attempt(1, now=now)
+    real, calls = repo.client.batch_get_item, []
+
+    def partly(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return {"Responses": {}, "UnprocessedKeys": kwargs["RequestItems"]}
+        return real(**kwargs)
+
+    monkeypatch.setattr(repo.client, "batch_get_item", partly)
+    assert repo.login_locks([1, 2], now=now) == {1}
+    assert len(calls) == 2
+
+
 def test_ほかの要求が付けた停止は_ログインの成功で消さない(repo):
     """SC3-36。9回目が正しくても、その照合の間の10回目の失敗で付いた「止める」は残す"""
     now = datetime(2026, 12, 14, 3, 0, tzinfo=UTC)
