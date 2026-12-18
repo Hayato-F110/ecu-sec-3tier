@@ -1,0 +1,13 @@
+erDiagram
+  direction LR
+  companies ||--o{ users : "所属する"
+  companies ||--o{ ecus : "供給する"
+  ecus ||--o{ assessments : "版を持つ"
+  assessments ||--o{ assessment_entries : "項目ごとの答え"
+  measure_items ||--o{ assessment_entries : "対策項目"
+  assessments ||--o{ assessment_editors : "編集した人"
+  assessments ||--o{ comments : "質問・回答"
+  comments ||--o{ comment_reads : "既読"
+  users ||--o{ comments : "書く"
+  users ||--o{ audit_logs : "操作の記録"
+  users ||--o| login_attempts : "失敗の数"
