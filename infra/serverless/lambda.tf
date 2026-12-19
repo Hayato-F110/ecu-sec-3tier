@@ -1,4 +1,4 @@
-# API の処理を動かす Lambda（SC3-22 の L5・L8）。
+# API の処理を動かす Lambda。
 # 車載に例えると：常に動いている ECU（EC2）ではなく、呼ばれたときだけ起きて処理する割り込みの処理。
 # VPC に入れない：DynamoDB・SSM・CloudWatch Logs には AWS の公開の入口で届く（NAT Gateway が要らない）。
 
@@ -44,7 +44,7 @@ resource "aws_iam_role_policy" "api" {
     Version = "2012-10-17"
     Statement = [
       {
-        # 本体の表：読む（1件・区画・まとめ読み〔利用者の一覧で、ログインを止められている人を見る。SC3-92〕）、書く（条件つき）、数え上げを1つ増やす、版が読んだ時のままかを確かめる
+        # 本体の表：読む（1件・区画・まとめ読み〔利用者の一覧で、ログインを止められている人を見る〕）、書く（条件つき）、数え上げを1つ増やす、版が読んだ時のままかを確かめる
         # （取引の中の ConditionCheck。利用者の共有のロックの代わり）。消す（DeleteItem）・全件読む（Scan）は許さない
         Sid    = "MainTable"
         Effect = "Allow"
@@ -53,18 +53,18 @@ resource "aws_iam_role_policy" "api" {
         Resource = [aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/GSI1", "${aws_dynamodb_table.main.arn}/index/GSI2"]
       },
       {
-        # 監査ログの表：足すことと読むことだけ（UpdateItem・DeleteItem を許さない。L4）。
+        # 監査ログの表：足すことと読むことだけ（UpdateItem・DeleteItem を許さない）。
         # ただし PutItem は、同じキーの項目があれば上書きする。上書きしないのはアプリの条件
         # （attribute_not_exists(PK)）で、IAM はこの条件を強制できない。Lambda の中でコードを動かせる人
         # （またはアプリの誤り）は、監査ログを上書きできる（残るリスク。PostgreSQL 版は、API 用の DB ユーザーに
-        # 追加と読み取りの権限しかないので上書きできない。docs/test-plans/SC3-22.md）
+        # 追加と読み取りの権限しかないので上書きできない）
         Sid      = "AuditAppendOnly"
         Effect   = "Allow"
         Action   = ["dynamodb:PutItem", "dynamodb:Query"]
         Resource = [aws_dynamodb_table.audit.arn]
       },
       {
-        # JWT の鍵と、CloudFront を通った印（SC3-23）の2つだけを読む。復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、
+        # JWT の鍵と、CloudFront を通った印の2つだけを読む。復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、
         # 同じアカウントの全員に復号を許している（従来型の infra/classic/iam.tf と同じ）
         Sid      = "ReadSecrets"
         Effect   = "Allow"
@@ -102,11 +102,11 @@ resource "aws_lambda_function" "api" {
       DYNAMODB_TABLE_MAIN      = aws_dynamodb_table.main.name
       DYNAMODB_TABLE_AUDIT     = aws_dynamodb_table.audit.name
       JWT_SECRET_KEY_PARAMETER = aws_ssm_parameter.jwt_secret.name    # 値ではなく名前
-      ORIGIN_VERIFY_PARAMETER  = aws_ssm_parameter.origin_verify.name # CloudFront を通った印の場所（SC3-23）
+      ORIGIN_VERIFY_PARAMETER  = aws_ssm_parameter.origin_verify.name # CloudFront を通った印の場所
       # 番号を上げると Lambda の設定が変わり、動いている入れ物が作り直されて、SSM から新しい値を読み直す
       JWT_SECRET_KEY_VERSION = aws_ssm_parameter.jwt_secret.value_wo_version
       ORIGIN_VERIFY_VERSION  = aws_ssm_parameter.origin_verify.value_wo_version
-      API_DOCS_ENABLED       = "false" # API の説明の画面を出さない（SC3-37）
+      API_DOCS_ENABLED       = "false" # API の説明の画面を出さない
     }
   }
 

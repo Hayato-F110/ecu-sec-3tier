@@ -1,17 +1,16 @@
 # ローカルの3層（画面・API・DB）を1コマンドで起動する（完了条件1）。
-# DB（保存の層）、API（処理の層、Day 3）、画面（表示の層、frontend ＋ nginx、Day 4）。
-# 入口は画面の http://127.0.0.1:8080 だけ。API（8000番）は PC に公開しない（SC3-41）。
+# DB（保存の層）、API（処理の層）、画面（表示の層、frontend ＋ nginx）。
+# 入口は画面の http://127.0.0.1:8080 だけ。API（8000番）は PC に公開しない。
 # API の説明の画面（/docs）を見たいときは、backend/ で API だけを PC で動かす：
 #   uv run uvicorn app.main:create_app --factory --no-proxy-headers （http://127.0.0.1:8000/docs）
 #   --no-proxy-headers：X-Forwarded-For を信じない（既定では PC から来たものを信じ、監査ログの接続元を偽れる）。
-#   動かしている間は Host 名の確かめ（SC3-29）を通らない入口が開くので、見終わったら止める
+#   動かしている間は Host 名の確かめを通らない入口が開くので、見終わったら止める
 # 使い方：env.example を .env に写して値を変え、docker compose up -d
 name: ecu-sec
 
 services:
   db:
-    # PostgreSQL 18。最新は 19.0（2026-11-19 公開）だが、Phase 3 で RDS に載せるため、RDS が対応している版にそろえる
-    # （Day 12 に RDS の対応版を公式で確かめ、必要なら上げる）。版の一覧：https://www.postgresql.org/support/versioning/
+    # PostgreSQL 18。AWS の RDS と同じ主の版にそろえる（infra/classic/variables.tf）。版の一覧：https://www.postgresql.org/support/versioning/
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
@@ -25,14 +24,14 @@ services:
       # データは名前付きボリュームに置く（docker compose down では消えない。down -v で消える）
       - db-data:/var/lib/postgresql
     healthcheck:
-      # 接続を受け付けられるかを確かめる（API は Day 3 から、これが通るまで待って起動する）
+      # 接続を受け付けられるかを確かめる（表の準備と API は、これが通るまで待って起動する）
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
 
   migrate:
-    # 表の準備（SC3-27）。起動のたびに1回だけ動いて終わる。持ち主（表を作ったユーザー）のパスワードは、
+    # 表の準備。起動のたびに1回だけ動いて終わる。持ち主（表を作ったユーザー）のパスワードは、
     # このコンテナだけが持つ（API のコンテナには渡さない）。
     # 表を最新にし（Alembic）→ API 用の DB ユーザーと権限を付け直し（app.db_roles）→ ダミーデータを入れる。
     # どれも、済んでいれば同じ結果になる。これで docker compose up -d だけで使える状態になる（完了条件1）
@@ -64,7 +63,7 @@ services:
     command: uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?.env に POSTGRES_DB を書く}
-      # API 用の DB ユーザー（表を持たず、監査ログは追加と読み取りだけ。SC3-27）。
+      # API 用の DB ユーザー（表を持たず、監査ログは追加と読み取りだけ）。
       # 持ち主のユーザーとパスワード（POSTGRES_USER・POSTGRES_PASSWORD）は渡さない
       POSTGRES_APP_USER: ${POSTGRES_APP_USER:?.env に POSTGRES_APP_USER を書く}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?.env に POSTGRES_APP_PASSWORD を書く}
@@ -72,14 +71,14 @@ services:
       POSTGRES_HOST: db
       # トークン（JWT）の署名の鍵。既定の値は置かない（なければ起動しない）
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?.env に JWT_SECRET_KEY を書く}
-      # 中継のヘッダー（X-Forwarded-For）を信じる相手は、nginx（web の固定のアドレス）だけ（SC3-26）。
+      # 中継のヘッダー（X-Forwarded-For）を信じる相手は、nginx（web の固定のアドレス）だけ。
       # uvicorn はこのアドレスから来た要求でだけ、ヘッダーを右から読んで本当の接続元を監査ログに残す。
       # ほかから来た要求（ほかのコンテナから直接呼ぶなど）のヘッダーは使わない。"*"（すべて信じる）にしない。
       # 下の web の ipv4_address と同じ値にする（tests/compose で確かめる）。出典：https://uvicorn.dev/settings/
       # 限界：Docker Desktop では、PC から来た接続はすべてネットワークの入口（172.30.0.1）に見えるので、
-      # ローカルの監査ログの IP は 172.30.0.1 になる（2026-11-26 に確かめた）。AWS では ALB の後ろで信じる相手を決め直す（Day 13）
+      # ローカルの監査ログの IP は 172.30.0.1 になる（実際に確かめた）。AWS で信じる相手は infra/classic/user_data.sh.tftpl で決める
       FORWARDED_ALLOW_IPS: 172.30.0.10
-    # ports は書かない（SC3-41）：PC からの入口を nginx（web）の1つにし、決めた Host 名だけに応答する守り（SC3-29）を
+    # ports は書かない：PC からの入口を nginx（web）の1つにし、決めた Host 名だけに応答する守りを
     # 必ず通す。同じネットワークの web からは、ports がなくても api:8000 でつながる。
     # 出典：https://docs.docker.com/compose/how-tos/networking/
     depends_on:
@@ -88,7 +87,7 @@ services:
         condition: service_completed_successfully
 
   dynamodb:
-    # DynamoDB Local（SC3-22 の L2。API のテストを DynamoDB 用でも流すため）。
+    # DynamoDB Local（API のテストを DynamoDB 用でも流すため）。
     # profiles を付けたので、docker compose up -d（3層の起動）では動かない。
     # 起動は docker compose --profile dynamodb up -d dynamodb
     # 版は固定する（3.3.2 は依存の脆弱性を直した版）。
@@ -138,7 +137,7 @@ networks:
         - subnet: 172.30.0.0/24
           # 自動で配るアドレスは後ろ半分（.128〜.255）だけにする。固定の .10 をほかのコンテナに取られないように
           ip_range: 172.30.0.128/25
-          # ネットワークの入口のアドレス。書かないと ip_range の先頭（.128）になった（2026-11-26 に確かめた）
+          # ネットワークの入口のアドレス。書かないと ip_range の先頭（.128）になった
           gateway: 172.30.0.1
 
 volumes:

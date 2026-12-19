@@ -1,4 +1,4 @@
-# EC2 の役割（SC3-19）。EC2 の中で動く手順が、鍵をファイルに置かずに AWS を呼ぶための身分。
+# EC2 の役割。EC2 の中で動く手順が、鍵をファイルに置かずに AWS を呼ぶための身分。
 # 車載に例えると：ECU に焼き込む鍵ではなく、起動のたびに配られる短い期限の証明書。
 
 resource "aws_iam_role" "app" {
@@ -22,8 +22,8 @@ resource "aws_iam_role_policy_attachment" "ssm_core" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
-# 起動の手順が読む3つのパラメータ（DB の持ち主のパスワード・API 用のパスワード（SC3-27 の A2）・JWT の鍵）と、
-# Run Command で画面のパスワードを入れるときに読む1つ（SC3-20 の M1）の、4つだけを読める。
+# 起動の手順が読む3つのパラメータ（DB の持ち主のパスワード・API 用のパスワード・JWT の鍵）と、
+# Run Command で画面のパスワードを入れるときに読む1つの、4つだけを読める。
 # 復号（kms:Decrypt）は書かない：AWS が管理する鍵（aws/ssm）は、同じアカウントの全員に復号を許している
 # 出典：https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-access.html
 resource "aws_iam_role_policy" "read_parameters" {

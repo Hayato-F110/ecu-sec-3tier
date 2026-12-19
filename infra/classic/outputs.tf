@@ -1,4 +1,4 @@
-# 作ったあとに見る値（SC3-18）。パスワードは出さない（SSM の画面で見る）。
+# 作ったあとに見る値。パスワードは出さない（SSM の画面で見る）。
 
 output "db_address" {
   description = "RDS の接続先（VPC の中だけで引ける名前）"
@@ -28,10 +28,10 @@ output "vpc_id" {
   value = aws_vpc.main.id
 }
 
-# ---- SC3-19 ----
+# ---- ALB と EC2 ----
 
 output "alb_dns_name" {
-  description = "ALB の名前。SC3-20 から、ALB は CloudFront からだけ届く（PC から直接は開けない）。死活確認は https://<cloudfront_domain_name>/api/health で見る"
+  description = "ALB の名前。ALB は CloudFront からだけ届く（PC から直接は開けない）。死活確認は https://<cloudfront_domain_name>/api/health で見る"
   value       = aws_lb.main.dns_name
 }
 
@@ -45,7 +45,7 @@ output "jwt_secret_parameter" {
   value       = aws_ssm_parameter.jwt_secret.name
 }
 
-# ---- SC3-20 ----
+# ---- CloudFront と S3 ----
 
 output "cloudfront_domain_name" {
   description = "画面を開く住所（https://<この値>/）"

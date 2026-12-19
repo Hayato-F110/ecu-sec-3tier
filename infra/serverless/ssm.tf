@@ -1,4 +1,4 @@
-# JWT の鍵（SC3-22 の L8）。従来型（infra/classic/rds.tf）と同じ形：その場だけの値で作り、
+# JWT の鍵。従来型（infra/classic/rds.tf）と同じ形：その場だけの値で作り、
 # 書き込みだけの値で SSM に置く（Terraform の状態のファイルと画面の表示に残らない）。
 # Lambda は起動のときに1回、この名前で読む（backend/app/lambda_handler.py）。
 # 出典：https://developer.hashicorp.com/terraform/language/resources/ephemeral
@@ -17,7 +17,7 @@ resource "aws_ssm_parameter" "jwt_secret" {
   value_wo_version = var.jwt_secret_version
 }
 
-# CloudFront を通った印（X-Origin-Verify）の値（SC3-23）。CloudFront が付ける値と同じものを、Lambda が起動のときに読む。
+# CloudFront を通った印（X-Origin-Verify）の値。CloudFront が付ける値と同じものを、Lambda が起動のときに読む。
 # 値は部品（infra/modules/web_front）が作る。CloudFront のヘッダーに書き込みだけの引数がないので、値は state に残る
 # （従来型の ALB のヘッダーと同じ。tests/infra/guardrails.test.mjs の例外）。SSM の側には書き込みだけの値で渡す
 resource "aws_ssm_parameter" "origin_verify" {

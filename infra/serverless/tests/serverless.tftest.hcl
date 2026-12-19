@@ -1,4 +1,4 @@
-# サーバーレス構成の決まりのテスト（SC3-22。docs/test-plans/SC3-22.md の S5）。
+# サーバーレス構成の決まりのテスト。
 # AWS にはつながない：偽のプロバイダ（mock_provider）で作ったつもりの中身を確かめる。
 # 流し方：terraform -chdir=infra/serverless test
 # 書き方：https://developer.hashicorp.com/terraform/language/tests
@@ -32,7 +32,7 @@ mock_provider "aws" {
     }
   }
 }
-# 画面の入口の部品（SC3-23）が作る資源
+# 画面の入口の部品が作る資源
 override_resource {
   target = module.web_front.aws_cloudfront_distribution.main
   values = {
@@ -70,11 +70,11 @@ run "lambda_settings" {
 
   assert {
     condition     = aws_lambda_function.api.runtime == "python3.14"
-    error_message = "Lambda は Python 3.14（手元と同じ版。L5）"
+    error_message = "Lambda は Python 3.14（手元と同じ版）"
   }
   assert {
     condition     = length(aws_lambda_function.api.vpc_config) == 0
-    error_message = "Lambda を VPC に入れない（入れると NAT Gateway か有料の入口が要る。L8）"
+    error_message = "Lambda を VPC に入れない（入れると NAT Gateway か有料の入口が要る）"
   }
   assert {
     condition     = aws_lambda_function.api.memory_size <= 512 && aws_lambda_function.api.timeout <= 10
@@ -90,7 +90,7 @@ run "lambda_settings" {
   }
   assert {
     condition     = aws_lambda_function.api.environment[0].variables.API_DOCS_ENABLED == "false"
-    error_message = "AWS では API の説明の画面を出さない（SC3-37）"
+    error_message = "AWS では API の説明の画面を出さない"
   }
   assert {
     condition     = aws_lambda_function.api.logging_config[0].log_group == aws_cloudwatch_log_group.api.name && aws_cloudwatch_log_group.api.retention_in_days == 1
@@ -98,7 +98,7 @@ run "lambda_settings" {
   }
 }
 
-# 役割：使う操作だけ。監査ログの表は追加と読み取りだけ（L4）
+# 役割：使う操作だけ。監査ログの表は追加と読み取りだけ
 run "lambda_role_least_privilege" {
   command = apply
 
@@ -110,10 +110,10 @@ run "lambda_role_least_privilege" {
     condition = sort(flatten([
       for s in jsondecode(aws_iam_role_policy.api.policy).Statement : s.Action if s.Sid == "AuditAppendOnly"
     ])) == tolist(["dynamodb:PutItem", "dynamodb:Query"])
-    error_message = "監査ログの表には、追加（PutItem）と読み取り（Query）だけを許す（書き換え・消すことを許さない。L4）"
+    error_message = "監査ログの表には、追加（PutItem）と読み取り（Query）だけを許す（書き換え・消すことを許さない）"
   }
   assert {
-    # 一覧の「止まっているか」のまとめ読み（SC3-92）。本体の表だけ（監査ログの表には足さない）
+    # 一覧の「止まっているか」のまとめ読み。本体の表だけ（監査ログの表には足さない）
     condition = length([
       for s in jsondecode(aws_iam_role_policy.api.policy).Statement : s if contains(flatten([s.Action]), "dynamodb:BatchGetItem")
       ]) == 1 && contains(flatten([
@@ -149,7 +149,7 @@ run "lambda_role_least_privilege" {
   }
 }
 
-# DynamoDB：容量を決めた方式で、合計が読み 25・書き 25 以内（K6）。削除の保護なし
+# DynamoDB：容量を決めた方式で、合計が読み 25・書き 25 以内。削除の保護なし
 run "dynamodb_free_tier" {
   command = apply
 
@@ -191,7 +191,7 @@ run "api_gateway" {
   }
   assert {
     condition     = aws_apigatewayv2_stage.default.default_route_settings[0].throttling_rate_limit <= 10 && aws_apigatewayv2_stage.default.default_route_settings[0].throttling_burst_limit <= 20
-    error_message = "流量の上限（毎秒 10 回・瞬間 20 回）を付ける（L6）"
+    error_message = "流量の上限（毎秒 10 回・瞬間 20 回）を付ける"
   }
   assert {
     condition     = aws_lambda_permission.api.source_arn == "${aws_apigatewayv2_api.api.execution_arn}/*/*"
@@ -209,7 +209,7 @@ run "jwt_key_in_ssm" {
   }
 }
 
-# T1 部品へのつなぎ（SC3-23）：API の行き先は API Gateway（HTTPS）、Host は渡さない、IP はオーナーの PC だけ
+# T1 部品へのつなぎ：API の行き先は API Gateway（HTTPS）、Host は渡さない、IP はオーナーの PC だけ
 run "web_front_wiring" {
   command = apply
 
@@ -235,7 +235,7 @@ run "web_front_wiring" {
   }
 }
 
-# T2 CloudFront を通った印（SC3-23）：値は SSM に暗号化して置き、Lambda には名前だけを渡す。読めるのは2つの値だけ
+# T2 CloudFront を通った印：値は SSM に暗号化して置き、Lambda には名前だけを渡す。読めるのは2つの値だけ
 run "origin_verify_secret" {
   command = apply
 
@@ -276,17 +276,17 @@ run "origin_verify_version" {
   }
   assert {
     condition     = module.web_front.origin_secret_version == 2
-    error_message = "同じ番号で、CloudFront が付ける値も作り直す（片方だけ変わると全部 403 になる。レビュー2回目の2）"
+    error_message = "同じ番号で、CloudFront が付ける値も作り直す（片方だけ変わると全部 403 になる）"
   }
   # SSM の値だけ変えても、動いている Lambda は起動のときに読んだ古い値のまま（全部 403 になる）。
-  # 環境変数が変わると入れ物が作り直され、SSM を読み直す（レビュー1回目の1）
+  # 環境変数が変わると入れ物が作り直され、SSM を読み直す
   assert {
     condition     = aws_lambda_function.api.environment[0].variables.ORIGIN_VERIFY_VERSION == "2"
     error_message = "印の番号を上げたら、Lambda の設定も変わる（動いている入れ物に読み直させる）"
   }
 }
 
-# JWT の鍵も同じ：番号を上げたら、SSM の値と Lambda の設定の両方が変わる（レビュー1回目の1）
+# JWT の鍵も同じ：番号を上げたら、SSM の値と Lambda の設定の両方が変わる
 run "jwt_secret_version" {
   command = apply
 
