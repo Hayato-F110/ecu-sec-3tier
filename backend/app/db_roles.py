@@ -1,4 +1,4 @@
-"""API 用の DB ユーザーを作り、表ごとの権限を一覧のとおりに付け直す（SC3-27）。
+"""API 用の DB ユーザーを作り、表ごとの権限を一覧のとおりに付け直す。
 
 流し方（持ち主の接続で、Alembic のあと）：uv run python -m app.db_roles
 何度流しても同じ結果になる（余計な権限は外す）。一覧にない表があれば止まる（黙って権限を付けない）。
@@ -30,7 +30,7 @@ GRANTS: dict[str, frozenset[str]] = {
     "companies": frozenset({"SELECT", "INSERT", "UPDATE"}),
     # 役割の変更・無効化・パスワードの変更。認証で行をロックする（deps.py）
     "users": frozenset({"SELECT", "INSERT", "UPDATE"}),
-    # ログインの失敗の数（SC3-36）。行を消して数をなかったことにはできない
+    # ログインの失敗の数。行を消して数をなかったことにはできない
     "login_attempts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     # 版の操作の前に ECU の行をロックする（ecus.py・comments.py・matrix.py）
     "ecus": frozenset({"SELECT", "INSERT", "UPDATE"}),
@@ -40,7 +40,7 @@ GRANTS: dict[str, frozenset[str]] = {
     "assessment_editors": frozenset({"SELECT", "INSERT"}),
     # 下書きの保存で値を書き直す
     "assessment_entries": frozenset({"SELECT", "INSERT", "UPDATE"}),
-    # 監査ログは追加と読み取りだけ（守りの決まり5を DB でも守る）
+    # 監査ログは追加と読み取りだけ（残した記録を、API の誤りや乗っ取りでも書き換えられない）
     "audit_logs": frozenset({"SELECT", "INSERT"}),
     "comments": frozenset({"SELECT", "INSERT"}),
     "comment_reads": frozenset({"SELECT", "INSERT"}),
@@ -86,7 +86,7 @@ def apply(conn: Connection, role: str, password: str) -> None:
             "API 用の DB ユーザーの名前は、英小文字・数字・_ の63文字までにしてください"
         )
     # SCRAM の形は手元で作り、文字の正規化（SASLprep）をしないので、正規化で変わりうる文字は
-    # 受け付けない（サーバーの計算と合わずにつながらなくなる。レビュー2回目の指摘5）
+    # 受け付けない（サーバーの計算と合わずにつながらなくなる）
     if not PRINTABLE_ASCII.fullmatch(password):
         raise RoleError(
             "API 用の DB ユーザーのパスワードは、印字できる ASCII の文字だけにしてください"
@@ -124,7 +124,7 @@ def apply(conn: Connection, role: str, password: str) -> None:
     # （API 用のユーザーも PUBLIC に入る）
     conn.execute(text(f"REVOKE TEMPORARY ON DATABASE {database} FROM PUBLIC"))
     conn.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
-    # PUBLIC に付けた表・番号の権限も、API 用のユーザーが使える（レビュー2回目の指摘2）
+    # PUBLIC に付けた表・番号の権限も、API 用のユーザーが使える
     conn.execute(text("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC"))
     conn.execute(text("REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC"))
     conn.execute(text(f"GRANT CONNECT ON DATABASE {database} TO {r}"))
@@ -142,10 +142,10 @@ def verify(conn: Connection, role: str) -> None:
     REVOKE は、自分が付けた権限しか外さない（公式：
     https://www.postgresql.org/docs/current/sql-revoke.html の「A user can only revoke
     privileges that were granted directly by that user」）。RDS のように持ち主が superuser で
-    ないと、ほかのユーザーが付けた権限が警告だけで残るので、結果を見る（レビュー1回目）。
+    ないと、ほかのユーザーが付けた権限が警告だけで残るので、結果を見る。
     """
     # 付けた記録（ACL）ではなく、実際に使える権限を has_*_privilege で見る。PUBLIC に付けた分・
-    # 列だけに付けた分・番号（シーケンス）・DB の分も入る（レビュー2回目の指摘2）
+    # 列だけに付けた分・番号（シーケンス）・DB の分も入る
     tables = conn.execute(
         text(
             "SELECT c.oid, c.relname FROM pg_class c "
@@ -190,7 +190,7 @@ def verify(conn: Connection, role: str) -> None:
         ),
         {"r": role},
     )
-    # 接続数の上限・パスワードの期限・ロールごとの設定（レビュー2回目の指摘3）
+    # 接続数の上限・パスワードの期限・ロールごとの設定
     role_wrong = conn.scalar(
         text(
             "SELECT r.rolconnlimit <> -1 "
@@ -258,7 +258,7 @@ def scram_verifier(password: str, salt: bytes | None = None) -> str:
 
     PostgreSQL は、この形の値を受け取ると、そのまま保存する（公式：sql-createrole.html の
     「already in MD5-encrypted or SCRAM-encrypted format」）。平文を文に入れないので、DB の記録
-    （誤りのときの文の記録など）にパスワードが残らない（レビュー1回目）。作り方は RFC 5802・7677
+    （誤りのときの文の記録など）にパスワードが残らない。作り方は RFC 5802・7677
     （SaltedPassword＝PBKDF2、StoredKey＝H(HMAC(SaltedPassword, "Client Key"))、
     ServerKey＝HMAC(SaltedPassword, "Server Key")）。パスワードは英数字と記号だけを使う前提で、
     SASLprep（文字の正規化）はしない（英数字と記号では変わらない）。
@@ -277,7 +277,7 @@ def set_role(conn: Connection, role: str, password: str) -> None:
 
     既にあるときは、今と違う属性だけを ALTER ROLE に書く。superuser でない持ち主（RDS の管理者）は、
     値が同じでも NOSUPERUSER・NOREPLICATION・NOBYPASSRLS・NOCREATEDB を書くだけで断られるため
-    （2026-12-07 に手元の PostgreSQL 18.7 で確かめた。レビュー1回目）。
+    （PostgreSQL 18.7 で確かめた）。
     """
     row = conn.execute(
         text(
@@ -317,7 +317,7 @@ def set_role(conn: Connection, role: str, password: str) -> None:
                 ("LOGIN", not login),
                 ("NOCREATEDB", createdb),
                 ("NOINHERIT", inherit),
-                # 接続数の上限 0 や過去の期限が残ると、API がつながらない（レビュー2回目の指摘3。
+                # 接続数の上限 0 や過去の期限が残ると、API がつながらない（
                 # -1 は上限なし、'infinity' は期限なし：sql-createrole.html・sql-alterrole.html）
                 ("CONNECTION LIMIT -1", limited),
                 ("VALID UNTIL 'infinity'", expires),
@@ -334,7 +334,7 @@ def set_role(conn: Connection, role: str, password: str) -> None:
     try:
         raw.execute(query)
         # ロールごとの設定（ALTER ROLE … SET）を消す。DB を指定した設定は別に消す
-        # （search_path などで API の動きが変わるため。レビュー2回目の指摘3）
+        # （search_path などで API の動きが変わるため）
         databases = raw.execute(
             "SELECT s.setdatabase, d.datname FROM pg_db_role_setting s "
             "JOIN pg_roles r ON r.oid = s.setrole "
@@ -352,7 +352,6 @@ def set_role(conn: Connection, role: str, password: str) -> None:
                 )
     except psycopg.Error as exc:
         # SQLSTATE と主な文だけを出す（文の全体や詳細は出さない。パスワードは文に入れていない）
-        # （レビュー2回目の指摘4）
         raise RoleError(
             f"API 用の DB ユーザーを {verb} できませんでした"
             f"（SQLSTATE {exc.sqlstate}：{exc.diag.message_primary}）"

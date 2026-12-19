@@ -1,7 +1,7 @@
 """設定。値はリポジトリの直下の .env（Git の対象外）と環境変数から読む。
 
 コードに接続先やパスワードを直書きしない。
-AWS では同じ名前の値を SSM Parameter Store から渡す（Phase 3）。
+AWS では同じ名前の値を SSM Parameter Store から渡す。
 """
 
 from pathlib import Path
@@ -32,7 +32,7 @@ class DbPlace(BaseSettings):
     # docker compose は 127.0.0.1 で待ち受けているので、それに合わせる
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
-    # DB への SSL（SC3-19）。既定（None）は接続の URL に何も足さない（手元の compose は今のまま）。
+    # DB への SSL。既定（None）は接続の URL に何も足さない（手元の compose では使わない）。
     # AWS の EC2 → RDS では verify-full と、RDS の CA の証明書の場所を渡す
     # （相手が本物の RDS かを確かめる）
     postgres_sslmode: SslMode | None = None
@@ -45,8 +45,8 @@ class DbPlace(BaseSettings):
                 "POSTGRES_SSLMODE が verify-ca・verify-full のときは "
                 "POSTGRES_SSLROOTCERT が要ります"
             )
-        # 証明書だけを書いて形を書き忘れると、libpq の既定（prefer）で相手を確かめずにつながる
-        # （レビュー1回目）。確かめる形と証明書は、必ず両方そろえる
+        # 証明書だけを書いて形を書き忘れると、libpq の既定（prefer）で相手を確かめずにつながる。
+        # 確かめる形と証明書は、必ず両方そろえる
         if self.postgres_sslrootcert and self.postgres_sslmode not in VERIFYING:
             raise ValueError(
                 "POSTGRES_SSLROOTCERT を書くときは、POSTGRES_SSLMODE を verify-ca か "
@@ -55,7 +55,7 @@ class DbPlace(BaseSettings):
         return self
 
     def _url(self, user: str, password: SecretStr, database: str | None) -> URL:
-        # DB への SSL の設定（SC3-19）は、持ち主・API 用のどちらの接続にも付ける
+        # DB への SSL の設定は、持ち主・API 用のどちらの接続にも付ける
         query = {}
         if self.postgres_sslmode is not None:
             query["sslmode"] = self.postgres_sslmode
@@ -86,7 +86,7 @@ class DbSettings(DbPlace):
 
 
 class AppDbSettings(DbPlace):
-    """API 用の DB ユーザーの接続先（SC3-27）。
+    """API 用の DB ユーザーの接続先。
 
     API はこのユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ）。
     持ち主のパスワードは読まない（API のコンテナには渡さない）。どちらも必須で、既定の値はない。
@@ -103,10 +103,10 @@ class AppDbSettings(DbPlace):
 class Settings(AppDbSettings):
     """API が使う設定（保存先＋認証）。"""
 
-    # 保存先（SC3-22 の L1）。手元の compose・AWS 従来型は postgres、AWS サーバーレスは dynamodb
+    # 保存先。手元の compose・AWS 従来型は postgres、AWS サーバーレスは dynamodb
     db_backend: Literal["postgres", "dynamodb"] = "postgres"
     # dynamodb のときは PostgreSQL の接続先が要らない（Lambda には PostgreSQL がない）。
-    # postgres のときは、下の確かめで今までどおり必須にする
+    # postgres のときは、下の確かめで必須にする
     postgres_db: str | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
     postgres_app_user: str | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
     postgres_app_password: SecretStr | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -116,7 +116,7 @@ class Settings(AppDbSettings):
     # 手元の DynamoDB Local の場所。AWS では書かない（AWS の既定の入口と、Lambda の役割の鍵を使う）
     dynamodb_endpoint_url: str | None = None
     # 手元の DynamoDB Local を使う（鍵は見本の値）。場所を書いただけでは見本の鍵にしない
-    # （AWS の入口の場所を書いたときに、偽の鍵で送らないため。レビュー1回目の指摘8）
+    # （AWS の入口の場所を書いたときに、偽の鍵で送らないため）
     dynamodb_local: bool = False
 
     @model_validator(mode="after")
@@ -137,11 +137,10 @@ class Settings(AppDbSettings):
     # トークンの有効期限（分）。切れたらログインし直す。
     # 上限は1日：取り消しの仕組みがないので長くしない（大きすぎる値は日時の計算で 500 にもなる）
     access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
-    # API の説明の画面（/docs・/redoc・/openapi.json）を出すか（SC3-37）。
-    # 手元は出す（2026-11-25 に決めた）。
-    # AWS では false にして、API の形を外に見せない（2026-12-04 にオーナーが決めた）
+    # API の説明の画面（/docs・/redoc・/openapi.json）を出すか。
+    # 手元は出す。AWS では false にして、API の形を外に見せない
     api_docs_enabled: bool = True
-    # CloudFront を通った印（X-Origin-Verify）の値（SC3-23）。AWS サーバーレスだけで使い、
+    # CloudFront を通った印（X-Origin-Verify）の値。AWS サーバーレスだけで使い、
     # Lambda の入口（lambda_handler.py）が SSM から読む。なければ確かめない
     # （手元は PC の中だけ、AWS 従来型は ALB が確かめる）
     origin_verify_secret: SecretStr | None = None

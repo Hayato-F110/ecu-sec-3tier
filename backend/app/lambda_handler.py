@@ -1,4 +1,4 @@
-"""Lambda の入口（SC3-22 の L5・L8）。Lambda の設定で「app.lambda_handler.handler」を指す。
+"""Lambda の入口。Lambda の設定で「app.lambda_handler.handler」を指す。
 
 API Gateway の HTTP API（形式 2.0）のイベントを、Mangum が FastAPI の要求に直す。
 アプリは最初の呼び出しのときに1回だけ作り、同じ Lambda の入れ物の中では使い回す
@@ -16,7 +16,7 @@ from app.main import create_app
 
 # JWT の鍵を置いた SSM Parameter Store の名前（Terraform が環境変数に入れる。値ではなく名前）
 KEY_PARAMETER_ENV = "JWT_SECRET_KEY_PARAMETER"
-# CloudFront を通った印の値を置いた SSM の名前（SC3-23）
+# CloudFront を通った印の値を置いた SSM の名前
 ORIGIN_PARAMETER_ENV = "ORIGIN_VERIFY_PARAMETER"
 # SSM から読む値：場所の環境変数の名前 → 設定の名前
 FROM_SSM = {KEY_PARAMETER_ENV: "jwt_secret_key", ORIGIN_PARAMETER_ENV: "origin_verify_secret"}
@@ -47,7 +47,7 @@ def handler(event: dict, context: Any) -> dict:
     if _handler is None:
         settings = load_settings()
         if settings.origin_verify_secret is None:
-            # API Gateway の住所はだれからでも届く。印を確かめないまま動かさない（SC3-23）
+            # API Gateway の住所はだれからでも届く。印を確かめないまま動かさない
             raise RuntimeError(f"{ORIGIN_PARAMETER_ENV} がないので起動しません")
         _handler = make_handler(settings)
     return _handler(event, context)

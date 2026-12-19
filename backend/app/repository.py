@@ -1,9 +1,9 @@
-"""読み書きの層（SC3-22 の L1）。API はこの関数だけを呼び、DB の種類を知らない。
+"""読み書きの層。API はこの関数だけを呼び、DB の種類を知らない。
 
 車載でいえば、アプリから直にレジスタを触っていた所を、ドライバの層に切り出す形。
-今は PostgreSQL 用だけで、動きは変えない（docs/test-plans/SC3-22.md の「進める順番」1）。
-DynamoDB 用は、あとで同じ関数を足す。会社ごとの絞り込み（守りの決まり1）は、
-絞り込みの引数を必ず取る関数にして、呼ぶ側が書き忘れないようにする。
+ここには決まり（Repository）と PostgreSQL 用（SqlRepository）を置く。DynamoDB 用は
+app/dynamo_repository.py で、同じ関数を持つ。会社ごとの絞り込みは、絞り込みの引数を
+必ず取る関数にして、呼ぶ側が書き忘れないようにする。
 """
 
 from collections.abc import Collection, Iterator
@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Protocol
 
-from sqlalchemy import and_, case, func, literal, null, or_, select, update
+from sqlalchemy import ColumnElement, Subquery, and_, case, func, literal, null, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -55,7 +55,7 @@ class TooLarge(Exception):
 
 # API が 409 にする例外。PostgreSQL では、読む問い合わせの前に書きかけの行が自動で送られ
 # （autoflush）、そこで制約の違反が起きることがあるので、IntegrityError も入れる
-# （置き換えきれない所でも、今までと同じ 409 にする。動きを変えない）
+# （置き換えきれない所でも、409 にする）
 CONFLICT_ERRORS: tuple[type[Exception], ...] = (Conflict, IntegrityError)
 
 
@@ -73,7 +73,7 @@ class Repository(Protocol):
         ...
 
     def count_login_attempt(self, user_id: int, *, now: datetime) -> int | None:
-        """ログインの試みを1つ数え、続けて何回目か（1〜MAX_FAILURES）を返す（SC3-36）。
+        """ログインの試みを1つ数え、続けて何回目か（1〜MAX_FAILURES）を返す。
         MAX_FAILURES 回目で止める期限を入れる。止めている間は数えずに None。
         呼んだらすぐ commit して確定する（照合の間、行のロックを持ち続けない）"""
         ...
@@ -86,7 +86,7 @@ class Repository(Protocol):
         ...
 
     def unlock_login(self, user_id: int) -> None:
-        """管理者が止めを解く：期限を消し、失敗の数を 0 にする（SC3-92）。数えたことのない人なら
+        """管理者が止めを解く：期限を消し、失敗の数を 0 にする。数えたことのない人なら
         何もしない。PostgreSQL は commit で確定、DynamoDB はすぐ確定（取引に入れると、攻撃者が
         数えている最中に取引ごと断られて解けない）"""
         ...
@@ -130,7 +130,7 @@ class Repository(Protocol):
         ...
 
     def newest_approved_by_ecu(self) -> dict[int, Assessment]:
-        """ECU の番号 → 承認済みの版の中でいちばん新しい版（作業中の版は見ない。守りの決まり4）。
+        """ECU の番号 → 承認済みの版の中でいちばん新しい版（作業中の版は見ない）。
         メーカーのマトリクスだけが使う"""
         ...
 
@@ -169,7 +169,7 @@ class Repository(Protocol):
         ...
 
     def ecus_of_company(self, company_id: int) -> list[Ecu]:
-        """その会社の ECU（品番の順）。会社の番号は必ず渡す（守りの決まり1）"""
+        """その会社の ECU（品番の順）。会社の番号は必ず渡す（他社のデータを返さない）"""
         ...
 
     def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
@@ -379,6 +379,7 @@ class SqlRepository:
     def audit_logs_before(
         self, *, before_id: int | None, limit: int
     ) -> list[tuple[AuditLog, User | None, Company | None]]:
+        # した人が空の記録（誤ったメールアドレスでのログインなど）も落とさないように、外部結合にする
         query = (
             select(AuditLog, User, Company)
             .outerjoin(User, User.id == AuditLog.user_id)
@@ -389,6 +390,8 @@ class SqlRepository:
         if before_id is not None:
             query = query.where(AuditLog.id < before_id)
         return [(log, user, company) for log, user, company in self.session.execute(query).all()]
+
+    # ---- 会社・利用者・マスタの一覧 ----
 
     def all_companies(self) -> list[Company]:
         return list(self.session.scalars(select(Company).order_by(Company.id)))
@@ -421,19 +424,24 @@ class SqlRepository:
             query = query.where(Company.id == company_id)
         return list(self.session.scalars(query))
 
-    def newest_approved_by_ecu(self) -> dict[int, Assessment]:
-        newest = (
+    @staticmethod
+    def _newest(*conditions: ColumnElement[bool]) -> Subquery:
+        """条件に合う版のうち、ECU ごとに番号のいちばん大きいもの（ECU の番号と版の番号）"""
+        return (
             select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-            .where(Assessment.status == "approved")
+            .where(*conditions)
             .group_by(Assessment.ecu_id)
             .subquery()
         )
-        rows = self.session.scalars(
-            select(Assessment).join(
-                newest,
-                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
-            )
-        )
+
+    @staticmethod
+    def _is_newest(newest: Subquery) -> ColumnElement[bool]:
+        """_newest の結果と、版の行をつなぐ条件"""
+        return and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version)
+
+    def newest_approved_by_ecu(self) -> dict[int, Assessment]:
+        newest = self._newest(Assessment.status == "approved")
+        rows = self.session.scalars(select(Assessment).join(newest, self._is_newest(newest)))
         return {a.ecu_id: a for a in rows}
 
     def entry_statuses(self, assessment_ids: list[int]) -> dict[tuple[int, int], str]:
@@ -451,6 +459,8 @@ class SqlRepository:
             .order_by(Company.name, Ecu.part_no, Ecu.id)
         )
         return [(ecu, company) for ecu, company in rows]
+
+    # ---- 版と入力 ----
 
     def open_version(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
         query = select(Assessment).where(
@@ -504,31 +514,15 @@ class SqlRepository:
 
     def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
         # ECU ごとに、番号のいちばん大きい版だけを読む（版が増えても読む行は ECU の数だけ）
-        newest = (
-            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-            .where(Assessment.ecu_id.in_(ecu_ids))
-            .group_by(Assessment.ecu_id)
-            .subquery()
-        )
-        rows = self.session.scalars(
-            select(Assessment).join(
-                newest,
-                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
-            )
-        )
+        newest = self._newest(Assessment.ecu_id.in_(ecu_ids))
+        rows = self.session.scalars(select(Assessment).join(newest, self._is_newest(newest)))
         return {a.ecu_id: a for a in rows}
 
     def newest_approved_review_status(self, ecu_ids: list[int]) -> dict[int, str | None]:
-        newest = (
-            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-            .where(Assessment.ecu_id.in_(ecu_ids), Assessment.status == "approved")
-            .group_by(Assessment.ecu_id)
-            .subquery()
-        )
+        newest = self._newest(Assessment.ecu_id.in_(ecu_ids), Assessment.status == "approved")
         rows = self.session.execute(
             select(Assessment.ecu_id, Assessment.review_status).join(
-                newest,
-                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
+                newest, self._is_newest(newest)
             )
         )
         return dict(rows.all())
@@ -539,6 +533,7 @@ class SqlRepository:
     def items_with_entries(
         self, assessment_id: int | None
     ) -> list[tuple[MeasureItem, AssessmentEntry | None]]:
+        # まだ入力のない項目も返すように、外部結合にする
         # 並びの番号が同じ項目は番号の順（登録で同じ値ができる。ほかの API と同じ順にする）
         if assessment_id is None:
             return [(m, None) for m in self.all_measure_items()]
@@ -593,6 +588,8 @@ class SqlRepository:
         self.session.add(draft)
         self._flush()
         return draft
+
+    # ---- コメントと既読 ----
 
     def comments_of_version(
         self, assessment_id: int, reader_id: int
@@ -683,18 +680,11 @@ class SqlRepository:
         )
 
     def unread_counts(self, user_id: int, ecu_ids: Collection[int]) -> dict[int, int]:
-        newest = (
-            select(Assessment.ecu_id, func.max(Assessment.version).label("version"))
-            .where(Assessment.status == "approved", Assessment.ecu_id.in_(ecu_ids))
-            .group_by(Assessment.ecu_id)
-            .subquery()
-        )
+        # 最新の承認済みの版の、自分以外が書いたコメントのうち、既読の行がないものを数える
+        newest = self._newest(Assessment.status == "approved", Assessment.ecu_id.in_(ecu_ids))
         rows = self.session.execute(
             select(Assessment.ecu_id, func.count(Comment.id))
-            .join(
-                newest,
-                and_(Assessment.ecu_id == newest.c.ecu_id, Assessment.version == newest.c.version),
-            )
+            .join(newest, self._is_newest(newest))
             .join(Comment, Comment.assessment_id == Assessment.id)
             .outerjoin(
                 CommentRead,
@@ -705,13 +695,17 @@ class SqlRepository:
         )
         return dict(rows.all())
 
+    # ---- 利用者・会社のロックと登録 ----
+
     def user_by_id(self, user_id: int) -> User | None:
         return self.session.get(User, user_id)
 
     def reload_user(self, user: User, *, lock: bool) -> None:
+        # 共有のロック（FOR SHARE）：同じ人の操作どうしは待たせず、管理者の変更だけを待たせる
         self.session.refresh(user, with_for_update={"read": True} if lock else None)
 
     def lock_user_for_update(self, user: User) -> None:
+        # FOR NO KEY UPDATE：利用者を参照するだけの書き込み（コメントなど）は待たせない
         self.session.refresh(user, with_for_update={"key_share": True})
 
     def find_company(self, company_id: int) -> Company | None:
@@ -758,6 +752,8 @@ class SqlRepository:
         return self._added(
             MeasureItem(code=code, title=title, description=description, sort_order=sort_order)
         )
+
+    # ---- 管理の対象を、会社の範囲で絞って読む（範囲の外は None。API が 404 にする） ----
 
     def user_in_scope(self, user_id: int, *, company_id: int | None) -> User | None:
         query = select(User).where(User.id == user_id)

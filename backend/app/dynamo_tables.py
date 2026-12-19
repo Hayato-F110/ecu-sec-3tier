@@ -1,7 +1,7 @@
-"""DynamoDB の表の形（SC3-22。キー設計は docs/dynamodb-design.md）。
+"""DynamoDB の表の形。キー設計と、文の中の K1〜K7 は docs/dynamodb-design.md。
 
 - 本体の表：すべての種類を1つの表に入れ、キーの頭に種類を書く（K1）。索引（GSI）は2つ
-- 監査ログの表：別の表にし、Lambda には追加と読み取りだけを許す（SC3-22 の L4。権限は Terraform）
+- 監査ログの表：別の表にし、Lambda には追加と読み取りだけを許す（権限は Terraform）
 - 容量を決めた方式（provisioned）で、表と索引の合計を読み 25・書き 25 以内にする（K6。無料の枠）
 
 ここの値は手元（DynamoDB Local）とテストで表を作るときに使う。AWS の表は Terraform

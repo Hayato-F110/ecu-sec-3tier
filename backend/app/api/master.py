@@ -1,6 +1,6 @@
-"""マスタ管理：会社・ECU・対策項目の一覧と登録（システム管理者だけ。SC3-16 ②）。
+"""マスタ管理：会社・ECU・対策項目の一覧と登録（システム管理者だけ）。
 
-守りの決まり（docs/test-plans/SC3-16.md）：
+守りの決まり：
 - 登録できる会社はサプライヤだけ（メーカーの会社を増やすと、全社を見られる人が増えるため）
 - 重複の決まりは DB の一意の索引の1つだけ。API は NFC にして保存し、索引の違反を 409 にする
 - 変更・取り消しは作らない。登録は監査ログに残す（名前・品番は残さない）
@@ -65,13 +65,13 @@ def save[Row: (Company, Ecu, MeasureItem)](
 ) -> Row:
     """登録して監査ログを残す。一意の索引の違反は 409 にし、何も残さない。
     PostgreSQL は登録したとき（flush）、DynamoDB は確定のとき（一意の印の条件つきの書き込み）に
-    重複が分かるので、確定も同じ try の中で行う（SC3-22）"""
+    重複が分かるので、確定も同じ try の中で行う"""
     try:
         row = add(repo)
         log(repo, request, admin, f"{kind}_created", f"{kind}:{row.id}")
         repo.commit()
     except Overlapped as exc:
-        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない）
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
@@ -121,6 +121,7 @@ def ecu_out(ecu: Ecu, company: Company) -> EcuMasterOut:
 def create_ecu(
     body: EcuCreateIn, admin: SysAdminUser, repo: Repo, request: Request
 ) -> EcuMasterOut:
+    # 会社をロックしてから確かめる（確かめたあとに変わらないようにする）
     company = lock_company_and_recheck(repo, admin, body.supplier_id)
     if company is None:
         raise unprocessable("会社がありません")
@@ -158,6 +159,7 @@ def create_item(
     lock_company_and_recheck(repo, admin, admin.company_id)
     code = clean(body.code, "番号", 30)
     title = clean(body.title, "名前", 100)
+    # 説明だけは改行を許す
     description = clean(body.description, "説明", 4000, lines=True)
     item = save(
         repo,

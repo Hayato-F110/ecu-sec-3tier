@@ -1,9 +1,9 @@
-"""PostgreSQL の中身を、同じ番号のまま DynamoDB の表に写す（SC3-22）。
+"""PostgreSQL の中身を、同じ番号のまま DynamoDB の表に写す。
 
 使いみち：
 - テスト：PostgreSQL に入れたダミーデータ（app.seed）を写し、同じデータで同じ API のテストを
-  DynamoDB でも流す（「動かす場所だけを変えた」ことを、同じテストが通ることで確かめる。L2）
-- AWS：手元の PostgreSQL のダミーデータを、AWS の DynamoDB に入れる（Day 16 の M1〜M5）
+  DynamoDB でも流す（「動かす場所だけを変えた」ことを、同じテストが通ることで確かめる）
+- AWS：手元の PostgreSQL のダミーデータを、AWS の DynamoDB に入れる
 
 写した表は空であること（すでに項目があれば、同じキーを上書きする）。キーの形は
 app/dynamo_repository.py と同じ関数で組み立てる（2か所で形がずれないように）。

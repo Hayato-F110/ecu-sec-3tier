@@ -1,12 +1,12 @@
-"""ユーザー管理（サプライヤ管理者は自社、システム管理者は全社）と、自分のパスワードの変更（SC3-16）。
+"""ユーザー管理（サプライヤ管理者は自社、システム管理者は全社）と、自分のパスワードの変更。
 
-守りの決まり（docs/test-plans/SC3-16.md）：
+守りの決まり：
 - 会社ごとの絞り込みは app/deps.py の managed_user（他社の利用者も存在しない番号も同じ 404）
 - サプライヤ管理者が作る利用者は、いつも自社（本文で会社を選べない）
 - 利用者は消さずに無効にする（監査ログ・申請者の記録が残るように）
 - 操作は監査ログに残す。メールアドレス・パスワードは残さない
 
-- ログインの止めは、利用者の変更と同じ範囲の人が解ける（SC3-92。docs/test-plans/SC3-92.md）
+- ログインの止めは、利用者の変更と同じ範囲の人が解ける
 
 調べる順番：401 → 役割と会社の種類（403）→ 自社の利用者か（404）→ 本文の形（422）
 → 役割と会社の種類の組（422）→ 自分自身・重複（409）
@@ -132,10 +132,10 @@ def create_user(body: UserCreateIn, admin: AdminUser, repo: Repo, request: Reque
             role=body.role,
         )
         log(repo, request, admin, "user_created", f"user:{user.id}")
-        # DynamoDB では、メールアドレスの重複は確定のとき（一意の印の条件）に分かる（SC3-22）
+        # DynamoDB では、メールアドレスの重複は確定のとき（一意の印の条件）に分かる
         repo.commit()
     except Overlapped as exc:
-        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない。SC3-22）
+        # DynamoDB で、同じ会社への同時の登録と重なった（重複ではない）
         repo.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="ほかの操作と重なりました。やり直してください"
@@ -184,7 +184,7 @@ def unlock_login(
     request: Request,
     body: NoFieldsIn | None = None,
 ) -> UserOut:
-    """ログインの止めを解き、失敗の数を 0 に戻す（SC3-92）。止まっていない人でも 200。
+    """ログインの止めを解き、失敗の数を 0 に戻す。止まっていない人でも 200。
     自分にも使える（止まる前に受け取ったトークンが有効な間）"""
     recheck_user(repo, admin)
     # PostgreSQL は記録と同じ取引で解く。DynamoDB は取引（管理者の確かめ直し・記録）の確定のあと
@@ -200,7 +200,7 @@ def change_password(
 ) -> PasswordChangedOut:
     """自分のパスワードを変える。今のパスワードの誤りは 422（403 だと画面が「権限がない」と読み、
     401 だとログアウトになる）。失敗の回数は制限しない
-    （ログイン済みの人だけが呼べる。docs/test-plans/SC3-36.md の残るリスク）"""
+    （ログイン済みの人だけが呼べるため）"""
     # 同時の変更を1つずつにする（古いパスワードで2回通らないように）
     repo.lock_user_for_update(user)
     if not user.is_active:  # 待つ間に無効になった
