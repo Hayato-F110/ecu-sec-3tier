@@ -12,7 +12,7 @@ const LABELS: Record<Slot["kind"], string> = {
   reason: "修正依頼の理由",
 };
 
-/** もう送れない書きかけの文（SC3-62 の D4）。別の版に間違えて送らないように欄には入れず、
+/** もう送れない書きかけの文。別の版に間違えて送らないように欄には入れず、
  *  写せるように読むだけで出す。どの文を出すかは、呼ぶ側が isLeft で決める */
 export const LeftTexts = ({
   store,

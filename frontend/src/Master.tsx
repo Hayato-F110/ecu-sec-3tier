@@ -68,6 +68,7 @@ type FormProps = {
   onError: (error: unknown) => void;
 };
 
+/** 会社の登録。名前だけを送る（種類は API がサプライヤに決める） */
 const AddCompany = ({ token, onDone, onError }: FormProps) => {
   const [name, setName] = useState("");
   const { busy, submit } = useRegister(
@@ -101,6 +102,7 @@ const AddCompany = ({ token, onDone, onError }: FormProps) => {
   );
 };
 
+/** ECU の登録。会社は、登録済みのサプライヤから選ぶ */
 const AddEcu = ({
   token,
   onDone,
@@ -188,6 +190,7 @@ const AddEcu = ({
   );
 };
 
+/** 対策項目の登録。取り消せないので、送る前に確かめる */
 const AddItem = ({ token, onDone, onError }: FormProps) => {
   const [code, setCode] = useState("");
   const [title, setTitle] = useState("");

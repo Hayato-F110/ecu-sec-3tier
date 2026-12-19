@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { type EntryOut, getVersion, STATUS_LABELS } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
 
-/** 2つの版の、対策項目ごとの状態と根拠の文を並べる（SC3-17 B）。差分は画面で作る
- *  （2つの版の中身を比べるだけで、決まりがないため。設計案 B）。
+/** 2つの版の、対策項目ごとの状態と根拠の文を並べる。差分は画面で作る
+ *  （2つの版の中身を比べるだけで、決まりがないため）。
  *  行は「後」の版の項目の並び。「前」の版になかった項目は（なし） */
 const DiffTable = ({
   caption,
@@ -36,7 +36,7 @@ const DiffTable = ({
       <tbody>
         {after.map((a) => {
           const b = before.find((e) => e.item_id === a.item_id);
-          // 対応予定日も承認する中身（予定日だけの変更も見落とさない。レビュー1回目）
+          // 対応予定日も承認する中身（予定日だけの変更も見落とさない）
           const changed =
             (b?.status ?? null) !== a.status ||
             (b?.evidence ?? null) !== a.evidence ||
@@ -84,7 +84,7 @@ export const VersionDiff = ({
   const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(
     null,
   );
-  // 増えるたびに読み直す（失敗のあとの「読み直す」。レビュー1回目）
+  // 増えるたびに読み直す（失敗のあとの「読み直す」）
   const [reload, setReload] = useState(0);
   const afterKey = typeof after === "number" ? String(after) : "local";
   const key = `${token}:${ecuId}:${before}:${afterKey}:${reload}`;

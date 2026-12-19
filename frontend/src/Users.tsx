@@ -74,6 +74,7 @@ const AddUser = ({
   return (
     <form onSubmit={submit}>
       <h3>利用者の追加</h3>
+      {/* 会社を選べるのは、ほかの会社にも追加できる人だけ */}
       {chooses && (
         <p>
           <label>
