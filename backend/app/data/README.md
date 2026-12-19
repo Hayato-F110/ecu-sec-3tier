@@ -5,7 +5,7 @@
 作り方：`uv run python -m tools.make_common_passwords <元の一覧>`。平文は置かない（漏れた値には人の名前などが含まれうるため）。
 
 - 元：https://github.com/danielmiessler/SecLists
-- 許諾：MIT License（下）。許諾文と著作権の表示を付けることが条件なので、著作権者の名前だけは、人の名前を書かない決まりの例外とする（2026-11-30 にオーナーが決めた）
+- 許諾：MIT License（下）。許諾文と著作権の表示を付けることが条件なので、著作権者の名前だけは、人の名前を書かない決まりの例外とする
 
 ```text
 MIT License

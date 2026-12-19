@@ -121,6 +121,7 @@ def seed(session: Session, password: str | None = None) -> bool:
     rng = random.Random(SEED)  # noqa: S311
     clock = Clock()
 
+    # メーカーの会社と利用者
     oem = Company(name="架空自動車 株式会社", type="oem")
     session.add(oem)
     session.flush()
@@ -134,6 +135,7 @@ def seed(session: Session, password: str | None = None) -> bool:
     ]
     session.add_all(items)
 
+    # サプライヤの会社と、役割ごとに1人ずつの利用者
     suppliers: list[SupplierUsers] = []
     for letter in SUPPLIER_LETTERS:
         company = Company(name=f"架空電装 {letter.upper()} 社", type="supplier")
@@ -149,6 +151,7 @@ def seed(session: Session, password: str | None = None) -> bool:
         suppliers.append(su)
     session.flush()
 
+    # ECU と版の履歴。4つの型を順に割り当て、どの画面にも中身が出るようにする
     for su, letter, count in zip(suppliers, SUPPLIER_LETTERS, ECUS_PER_SUPPLIER, strict=True):
         for i in range(count):
             ecu = Ecu(
@@ -197,6 +200,7 @@ def add_history(
         return
 
     if pattern == 1:
+        # 質問と回答があり、確認完了のあとに、次の版を申請した
         question = add_comment(session, clock, v1, reviewer, "question", items[0])
         answer = add_comment(session, clock, v1, su.approver, "answer", items[0], question)
         session.add_all(
@@ -216,6 +220,7 @@ def add_history(
         add_version(session, rng, v2, items, su.editor)
         audit(session, su.editor, "submit", f"assessment:{v2.id}", v2.submitted_at)
     else:
+        # 修正依頼を受けて次の版を申請したが、差し戻された
         request = add_comment(session, clock, v1, reviewer, "change_request", items[1])
         session.add(CommentRead(user_id=su.editor.id, comment_id=request.id, read_at=clock.tick()))
         review(session, clock, v1, reviewer, "change_requested")
@@ -267,6 +272,7 @@ def add_version(
     for item in items:
         status = rng.choice(ENTRY_STATUSES)
         planned = None
+        # 対応中・未対応には対応予定日が要る（申請のときの決まりと同じ）
         if status in ("in_progress", "not_done"):
             planned = date(2027, 1, 1) + timedelta(days=rng.randrange(0, 180))
         session.add(
@@ -305,7 +311,7 @@ def add_comment(
     )
     session.add(comment)
     session.flush()
-    # コメントも監査ログに残す（守りの決まり5）
+    # コメントも監査ログに残す
     audit(session, author, f"comment_{kind}", f"comment:{comment.id}", comment.created_at)
     return comment
 

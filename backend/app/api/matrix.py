@@ -1,12 +1,12 @@
 """一括確認マトリクス（メーカー用）。行＝ECU、列＝対策項目、セル＝状態。
 
-守りの決まり（CLAUDE.md・docs/test-plans/SC3-11.md）：
+守りの決まり：
 - 呼べるのはメーカーの会社のシステム管理者・確認者だけ（app/deps.py の oem_user）
 - 承認済みの版だけを見せる。新しい版が承認されるまで、前の承認済みの版を見せる（決まり4）
 - 下書き・承認待ち・差し戻しの版の中身は、どの形でも返さない
 - 一覧は読むだけなので監査ログは書かない。確認完了・修正依頼は監査ログに残す
-- 絞り込み（SC3-17）は API で行う。値が決まりの外なら 422。知らない名前の条件は無視する
-- CSV の出力（SC3-17）は状態だけを出す（根拠の文・コメントは出さない）。表計算ソフトが式として
+- 絞り込みは API で行う。値が決まりの外なら 422。知らない名前の条件は無視する
+- CSV の出力は状態だけを出す（根拠の文・コメントは出さない）。表計算ソフトが式として
   動かさないよう、すべての値を " で囲み、式の始まりの文字で始まる値の先頭に ' を付ける。
   会社の外へ持ち出せる形なので、出力は監査ログに残す（条件と件数）
 """
@@ -38,7 +38,7 @@ from app.schemas import (
 
 router = APIRouter(prefix="/api/matrix", tags=["matrix"])
 
-# 絞り込みの条件（docs/test-plans/SC3-17.md の決めたこと Q・R）。省略は「すべて」
+# 絞り込みの条件。省略は「すべて」
 SupplierFilter = Annotated[int | None, Query(gt=0, le=BIGINT_MAX)]
 ReviewFilter = Annotated[Literal["unreviewed", "confirmed", "change_requested"] | None, Query()]
 ItemFilter = Annotated[EntryStatus | None, Query()]
@@ -80,7 +80,7 @@ def get_matrix(
 
 
 # CSV の値がこの文字で始まると、表計算ソフトが式として動かす（CSV injection）。
-# 全角の ＝＋－＠ も式とみなすソフトがあるので含める（SC3-17 レビュー1回目の6）
+# 全角の ＝＋－＠ も式とみなすソフトがあるので含める
 FORMULA_FIRST = ("=", "+", "-", "@", "\t", "\r", "＝", "＋", "－", "＠")
 # 読み込むときに先頭の空白を外すソフトがあるので、空白（半角・全角）を飛ばしてから見る
 LEADING_SPACES = " 　"
@@ -102,7 +102,7 @@ def export_matrix_csv(
     review_status: ReviewFilter = None,
     item_status: ItemFilter = None,
 ) -> Response:
-    """今の条件のマトリクスを CSV で返す（決めたこと M・P）。出力したことを監査ログに残す。
+    """今の条件のマトリクスを CSV で返す。出力したことを監査ログに残す。
     Excel で文字化けしないよう、先頭に BOM（UTF-8 の印）を付ける
     """
     view = build_matrix(repo, user, supplier_id, review_status, item_status)
@@ -186,7 +186,7 @@ def _whole_matrix(user: OemUser, repo: Repo) -> MatrixView:
     )
 
 
-# ---- 確認完了・修正依頼（docs/test-plans/SC3-15.md の #1〜#3） ----
+# ---- 確認完了・修正依頼 ----
 # 調べる順番：401 → メーカーの会社か（403）→ ECU があるか（404）→ 確認者か（403）
 # → 本文の形（422）→ 状態（409）
 

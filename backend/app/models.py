@@ -1,7 +1,6 @@
 """11 のテーブルの定義（docs/spec.md「データ（テーブル）」）。
 
-DB の制約は二重の守り。同じ決まりを API でも守る（Phase 4 の DynamoDB には制約がないため）。
-決まりの一覧と、DB では守らず API で守るものは docs/test-plans/SC3-8.md。
+DB の制約は二重の守り。同じ決まりを API でも守る（DynamoDB には制約がないため）。
 
 状態の値は PostgreSQL の ENUM 型ではなく、文字列＋CHECK 制約にする
 （ENUM 型は値を足すのに別の手順が要り、DynamoDB へもそのまま移せないため）。
@@ -49,7 +48,7 @@ COMMENT_KINDS = ("question", "answer", "change_request")
 
 # 空白以外の文字が1つ以上ある（PostgreSQL の正規表現）。
 # 空白には、半角・全角のほか、見えない文字の範囲もまとめて含める（文字コードの番号で指定するので、
-# DB の言語設定に左右されない）。これは二重の守りで、完全な判定は API（Day 8・9）で
+# DB の言語設定に左右されない）。これは二重の守りで、完全な判定は API で
 # Python の文字の分類を使って行う。
 # 「見える文字だけを許す」方式（[[:alnum:]] など）は、DB の言語設定によっては
 # 日本語まで拒むので採らない
@@ -91,7 +90,7 @@ class Company(Base):
     __tablename__ = "companies"
     __table_args__ = (
         CheckConstraint(one_of("type", COMPANY_TYPES), name="type"),
-        # 大文字・小文字を区別せずに一意（登録の重複。SC3-16 ②）
+        # 大文字・小文字を区別せずに一意（登録の重複）
         Index("uq_companies_name_lower", func.lower(text("name")), unique=True),
     )
 
@@ -111,14 +110,14 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     company_id: Mapped[int] = mapped_column(restrict("companies.id"), index=True)
     email: Mapped[str] = mapped_column(String(254))
-    # Day 6 から bcrypt のハッシュ。それまでは「!」（ログインできない印）
+    # bcrypt のハッシュ。まだ決めていない人は「!」（ログインできない印）
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
 
 
 class LoginAttempt(Base):
-    """ログインの続けての失敗の数と、止める期限（SC3-36）。users に入れないのは、
+    """ログインの続けての失敗の数と、止める期限。users に入れないのは、
     役割の変更・無効化などの操作と、同じ行の取り合いにしないため。"""
 
     __tablename__ = "login_attempts"
@@ -133,7 +132,7 @@ class LoginAttempt(Base):
 
 class Ecu(Base):
     __tablename__ = "ecus"
-    # 品番は、同じ会社の中で一意（別の会社の同じ品番は通る。SC3-16 ②）
+    # 品番は、同じ会社の中で一意（別の会社の同じ品番は通る）
     __table_args__ = (
         Index(
             "uq_ecus_supplier_id_part_no_lower",
@@ -144,7 +143,7 @@ class Ecu(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    # 会社ごとのデータ分離の起点（Day 7 の絞り込みはこの列を使う）
+    # 会社ごとのデータ分離の起点（API の絞り込みはこの列を使う）
     supplier_id: Mapped[int] = mapped_column(restrict("companies.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     part_no: Mapped[str] = mapped_column(String(50))
@@ -230,7 +229,7 @@ class Assessment(Base):
 
 
 class AssessmentEditor(Base):
-    """版を1回でも保存した人（SC3-16）。この人は、役割が承認者に変わっても、その版を承認できない。"""
+    """版を1回でも保存した人。この人は、役割が承認者に変わっても、その版を承認できない。"""
 
     __tablename__ = "assessment_editors"
 
@@ -261,7 +260,7 @@ class AssessmentEntry(Base):
 
 
 class AuditLog(Base):
-    """監査ログ。誰が・いつ・何を・どこから。書き込むのは API（Day 8〜10）。"""
+    """監査ログ。誰が・いつ・何を・どこから。書き込むのは API。"""
 
     __tablename__ = "audit_logs"
 
