@@ -151,7 +151,7 @@ jobs:
 
   api-dynamodb: # 同じ API のテストを、保存先を DynamoDB Local にして流す
     runs-on: ubuntu-24.04
-    # API の仕事と同時に流す。手元で 26 分かかった（12/9）ので、API の仕事（30 分）とは別の上限にする
+    # API の仕事と同時に流す。手元で 26 分かかったので、API の仕事（30 分）とは別の上限にする
     timeout-minutes: 45
     env:
       POSTGRES_DB: ecu_sec
