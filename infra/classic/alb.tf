@@ -1,6 +1,6 @@
-# ALB（入口で要求を受け、後ろの EC2 に振り分ける装置）（SC3-19）。
-# 独自ドメインを買わないので証明書を付けられず、今日は HTTP の 80 番。届くのはオーナーの PC だけ（D3）。
-# Day 14 で CloudFront（HTTPS）の後ろにする。
+# ALB（入口で要求を受け、後ろの EC2 に振り分ける装置）。
+# 独自ドメインを買わないので証明書を付けられず、HTTP の 80 番。
+# CloudFront（HTTPS）の後ろに置き、CloudFront からだけ受け付ける（security.tf）。
 
 resource "aws_lb" "main" {
   name               = "ecu-sec-classic"
@@ -42,7 +42,7 @@ resource "aws_lb_listener" "http" {
   port              = 80
   protocol          = "HTTP"
 
-  # 既定は 403（SC3-20 の D3）。下の規則（秘密のヘッダー）に当たった要求だけを EC2 に送る
+  # 既定は 403。下の規則（秘密のヘッダー）に当たった要求だけを EC2 に送る
   default_action {
     type = "fixed-response"
 

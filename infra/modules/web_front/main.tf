@@ -1,5 +1,5 @@
-# 画面と API の入口の部品（SC3-23）：S3（非公開）＋ CloudFront。従来型（infra/classic）とサーバーレス（infra/serverless）で使う。
-# SC3-20 の infra/classic/cloudfront.tf をそのまま移し、違い（名前の前置き・API の行き先・HTTP か HTTPS か・Host を渡すか）を入力にした。
+# 画面と API の入口の部品：S3（非公開）＋ CloudFront。従来型（infra/classic）とサーバーレス（infra/serverless）で使う。
+# 2つの構成の違い（名前の前置き・API の行き先・HTTP か HTTPS か・Host を渡すか）は入力で受け取る。
 #
 # オーナーのブラウザ ──HTTPS──▶ CloudFront ─┬─ /api/*  ──秘密のヘッダー──▶ API（従来型：ALB に HTTP、サーバーレス：API Gateway に HTTPS）
 #                                            └─ それ以外 ──OAC（署名つき）──▶ S3（非公開）
@@ -58,7 +58,7 @@ resource "aws_cloudfront_origin_access_control" "web" {
   signing_protocol                  = "sigv4"
 }
 
-# ---- 受け付けの関数（D4・D5） ----
+# ---- 受け付けの関数 ----
 
 resource "aws_cloudfront_function" "api_viewer" {
   name    = "${var.name_prefix}-api-viewer"
@@ -76,7 +76,7 @@ resource "aws_cloudfront_function" "web_viewer" {
   code    = templatefile("${path.module}/functions/web-viewer.js", { owner_ip = local.owner_ip })
 }
 
-# ---- 守りのヘッダー（D8。frontend/nginx.conf と同じ3つ） ----
+# ---- 守りのヘッダー（frontend/nginx.conf と同じ3つ） ----
 
 resource "aws_cloudfront_response_headers_policy" "security" {
   name    = "${var.name_prefix}-security-headers"
@@ -100,14 +100,14 @@ resource "aws_cloudfront_response_headers_policy" "security" {
 
 # ---- 管理された設定（AWS が中身を決める。公式の番号で指す） ----
 
-# 名前で引く（data）と、terraform test の偽のプロバイダでは番号が空になり、取り違えをテストで見つけられない（SC3-86）
+# 名前で引く（data）と、terraform test の偽のプロバイダでは番号が空になり、取り違えをテストで見つけられない
 # 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html
 #       https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html
 locals {
   # 保存の設定
   cache_policy_ids = {
     "Managed-CachingOptimized" = "658327ea-f89d-4fab-a63d-7e88639e58f6" # 画面のファイル：拠点で保存する
-    "Managed-CachingDisabled"  = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # API：保存しない（D6）
+    "Managed-CachingDisabled"  = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad" # API：保存しない
   }
   # API に渡すヘッダーの設定
   request_policy_ids = {
@@ -116,7 +116,7 @@ locals {
   }
 }
 
-# ---- API への秘密のヘッダー（D3。SC3-23 の Q1＝A） ----
+# ---- API への秘密のヘッダー ----
 
 # CloudFront が付け、API の手前（従来型は ALB、サーバーレスは API の中）が見る値。両方に同じ値が要るので、
 # state に残る random_password で作る（state は Hook と .gitignore で守る秘密のファイル。表示には出さない：result は sensitive）
@@ -141,7 +141,7 @@ resource "aws_cloudfront_distribution" "main" {
     origin_access_control_id = aws_cloudfront_origin_access_control.web.id
   }
 
-  # API：従来型は ALB（証明書がないので HTTP。D7）、サーバーレスは API Gateway（HTTPS）。秘密のヘッダーを付ける（D3）
+  # API：従来型は ALB（証明書がないので HTTP）、サーバーレスは API Gateway（HTTPS）。秘密のヘッダーを付ける
   origin {
     origin_id   = "api"
     domain_name = var.api_domain
@@ -175,7 +175,7 @@ resource "aws_cloudfront_distribution" "main" {
     }
   }
 
-  # /api/*：保存しない（D6）、ヘッダーを渡す、メソッド7つ（POST がないとログインも保存もできない）
+  # /api/*：保存しない、ヘッダーを渡す、メソッド7つ（POST がないとログインも保存もできない）
   ordered_cache_behavior {
     path_pattern               = "/api/*"
     target_origin_id           = "api"
@@ -192,8 +192,8 @@ resource "aws_cloudfront_distribution" "main" {
     }
   }
 
-  # エラーの応答の差し替え（custom_error_response）は書かない：API の 404 が画面の 200 に化ける（D5）
-  # アクセスの記録（logging_config）は書かない：記録が S3 に溜まり、消し残しになる（G1）
+  # エラーの応答の差し替え（custom_error_response）は書かない：API の 404 が画面の 200 に化ける
+  # アクセスの記録（logging_config）は書かない：記録が S3 に溜まり、消し残しになる
 
   restrictions {
     geo_restriction {

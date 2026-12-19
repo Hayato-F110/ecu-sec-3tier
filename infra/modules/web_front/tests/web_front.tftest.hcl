@@ -1,5 +1,5 @@
-# 画面と API の入口（S3 ＋ CloudFront）の部品のテスト（SC3-23。docs/test-plans/SC3-23.md の M1〜M9）。
-# 従来型（SC3-20 の T1〜T3・T6・T8）から移したものと、サーバーレスの入力（HTTPS・Host を渡さない）の確かめ。
+# 画面と API の入口（S3 ＋ CloudFront）の部品のテスト。
+# 従来型の入力の確かめと、サーバーレスの入力（HTTPS・Host を渡さない）の確かめ。
 # AWS にはつながない：偽のプロバイダ（mock_provider）で apply を作り、その中身を確かめる。
 # 流し方：terraform -chdir=infra/modules/web_front test
 # 書き方：https://developer.hashicorp.com/terraform/language/tests
@@ -26,7 +26,7 @@ mock_provider "aws" {
 mock_provider "random" {}
 
 # 管理された設定の番号（658327ea… など）は、main.tf の値を使い回さずにここに直接書く（同じ所を見ると、写し間違いを見つけられない）。
-# 出典（SC3-86。2026-12-13 に確かめた）：
+# 出典（2026-12-13 に確かめた）：
 #   https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html
 #   https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html
 
@@ -117,11 +117,11 @@ run "distribution" {
   }
   assert {
     condition     = length(aws_cloudfront_distribution.main.custom_error_response) == 0
-    error_message = "エラーの応答の差し替えを使わない（API の 404 が画面のファイルの 200 に化ける。D5）"
+    error_message = "エラーの応答の差し替えを使わない（API の 404 が画面のファイルの 200 に化ける）"
   }
   assert {
     condition     = length(aws_cloudfront_distribution.main.logging_config) == 0
-    error_message = "アクセスの記録を S3 に置かない（消し残しになる。G1）"
+    error_message = "アクセスの記録を S3 に置かない（消し残しになる）"
   }
   assert {
     condition     = one(aws_cloudfront_distribution.main.viewer_certificate).cloudfront_default_certificate == true
@@ -143,7 +143,7 @@ run "distribution" {
       for o in aws_cloudfront_distribution.main.origin : o.domain_name == var.api_domain && one(o.custom_origin_config).origin_protocol_policy == "http-only" && one(o.custom_origin_config).http_port == 80
       if o.origin_id == "api"
     ])
-    error_message = "従来型の API の行き先は ALB の 80 番（ALB に証明書がないので HTTP。D7）"
+    error_message = "従来型の API の行き先は ALB の 80 番（ALB に証明書がないので HTTP）"
   }
   assert {
     condition = (
@@ -168,7 +168,7 @@ run "distribution" {
   }
   assert {
     condition     = output.api_origin.request_policy == "Managed-AllViewer"
-    error_message = "出力 api_origin の設定の名前は、/api/* に実際に付けた番号から引く（呼ぶ側のテスト web_front_wiring が取り違えを見つけられる。SC3-86）"
+    error_message = "出力 api_origin の設定の名前は、/api/* に実際に付けた番号から引く（呼ぶ側のテスト web_front_wiring が取り違えを見つけられる）"
   }
   assert {
     condition = (
@@ -177,7 +177,7 @@ run "distribution" {
       one(aws_cloudfront_distribution.main.ordered_cache_behavior[0].function_association).event_type == "viewer-request" &&
       one(aws_cloudfront_distribution.main.ordered_cache_behavior[0].function_association).function_arn == aws_cloudfront_function.api_viewer.arn
     )
-    error_message = "2つの行き先の両方に、受け付けの関数を付ける（付け忘れた行き先はだれでも通る。D4）"
+    error_message = "2つの行き先の両方に、受け付けの関数を付ける（付け忘れた行き先はだれでも通る）"
   }
   assert {
     condition = (
@@ -291,7 +291,7 @@ run "names_classic" {
       aws_cloudfront_response_headers_policy.security.name == "ecu-sec-security-headers" &&
       aws_cloudfront_distribution.main.comment == "ecu-sec-3tier classic"
     )
-    error_message = "従来型の名前と説明の文は SC3-20 のまま（変えると作り直し・書き換えになる）"
+    error_message = "従来型の名前と説明の文（変えると作り直し・書き換えになる）"
   }
   assert {
     condition     = output.owner_ip == "203.0.113.10"

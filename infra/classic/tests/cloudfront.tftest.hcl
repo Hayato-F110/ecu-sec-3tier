@@ -1,5 +1,5 @@
-# ALB を CloudFront からだけにする決まりと、画面と API の入口の部品（infra/modules/web_front）へのつなぎのテスト（SC3-20・23）。
-# S3・ディストリビューション・守りのヘッダー・関数の中身（T1〜T3・T6・T8）は、SC3-23 で部品のテスト（M1〜M6）へ移した。
+# ALB を CloudFront からだけにする決まりと、画面と API の入口の部品（infra/modules/web_front）へのつなぎのテスト（docs/test-plans/SC3-20.md・SC3-23.md）。
+# S3・ディストリビューション・守りのヘッダー・関数の中身は、部品のテスト（infra/modules/web_front/tests）で確かめる。
 # AWS にはつながない：偽のプロバイダ（mock_provider）で apply を作り、その中身を確かめる。
 # 流し方：terraform -chdir=infra/classic test
 # 書き方：https://developer.hashicorp.com/terraform/language/tests
@@ -118,11 +118,11 @@ run "seed_password" {
       Action   = ["ssm:GetParameter"]
       Resource = [aws_ssm_parameter.db_password.arn, aws_ssm_parameter.app_db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn]
     }]
-    error_message = "EC2 が読めるのは、DB の持ち主のパスワード・API 用のパスワード（SC3-27）・JWT の鍵・画面のパスワードの4つだけ"
+    error_message = "EC2 が読めるのは、DB の持ち主のパスワード・API 用のパスワード・JWT の鍵・画面のパスワードの4つだけ"
   }
 }
 
-# T7b 画面のパスワードも、ほかの2つと同じく番号を上げれば作り直せる（レビュー2回目。番号が 1 の固定だと作り直せない）
+# T7b 画面のパスワードも、ほかの2つと同じく番号を上げれば作り直せる（番号が 1 の固定だと作り直せない）
 run "seed_password_version" {
   command = apply
 
@@ -136,7 +136,7 @@ run "seed_password_version" {
   }
 }
 
-# W1 部品へのつなぎ（SC3-23）：API の行き先は ALB の 80 番（HTTP。ALB に証明書がない）、Host も渡す、名前は ecu-sec
+# W1 部品へのつなぎ：API の行き先は ALB の 80 番（HTTP。ALB に証明書がない）、Host も渡す、名前は ecu-sec
 run "web_front_wiring" {
   command = apply
 
@@ -150,11 +150,11 @@ run "web_front_wiring" {
   }
   assert {
     condition     = module.web_front.owner_ip == "203.0.113.10"
-    error_message = "受け付けの関数に埋める IP は、従来型の allowed_cidr（レビュー1回目の1。決め打ちの IP を渡さない）"
+    error_message = "受け付けの関数に埋める IP は、従来型の allowed_cidr（決め打ちの IP を渡さない）"
   }
   assert {
     condition     = module.web_front.bucket == "ecu-sec-web-123456789012"
-    error_message = "画面のバケットの名前は SC3-20 のまま（ecu-sec の前置き）"
+    error_message = "画面のバケットの名前は ecu-sec の前置き（変えると作り直しになる）"
   }
   assert {
     condition     = output.cloudfront_domain_name == module.web_front.domain_name && output.web_bucket == module.web_front.bucket

@@ -1,5 +1,5 @@
-# DynamoDB の2つの表（SC3-22。キー設計は docs/dynamodb-design.md、形は backend/app/dynamo_tables.py と同じ）。
-# 容量を決めた方式（PROVISIONED）で、表と索引の合計を読み 25・書き 25 以内にする（K6。無料の枠）。
+# DynamoDB の2つの表（キー設計は docs/dynamodb-design.md、形は backend/app/dynamo_tables.py と同じ）。
+# 容量を決めた方式（PROVISIONED）で、表と索引の合計を読み 25・書き 25 以内にする（無料の枠）。
 # 呼んだ分だけの方式（PAY_PER_REQUEST）にしない：無料の枠がなく、呼ばれた分だけ課金される。
 
 locals {
@@ -53,7 +53,7 @@ resource "aws_dynamodb_table" "main" {
   deletion_protection_enabled = false # terraform destroy で消せるようにする（練習で毎回消す）
 }
 
-# 監査ログの表：別の表にし、Lambda には追加と読み取りだけを許す（L4。権限は lambda.tf）
+# 監査ログの表：別の表にし、Lambda には追加と読み取りだけを許す（権限は lambda.tf）
 resource "aws_dynamodb_table" "audit" {
   name           = "ecu-sec-audit"
   billing_mode   = "PROVISIONED"

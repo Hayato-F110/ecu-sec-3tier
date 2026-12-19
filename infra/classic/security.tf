@@ -1,4 +1,4 @@
-# セキュリティグループ（SG。通してよい相手と番号を決める見張り）（SC3-18）。
+# セキュリティグループ（SG。通してよい相手と番号を決める見張り）。
 # 0.0.0.0/0（だれでも）からの受け付けはどこにも作らない。相手は IP の範囲ではなく SG で決める。
 # 規則は1つずつ別のリソースで書く（aws_vpc_security_group_*_rule。SG の中に書く古い形は使わない）。
 
@@ -59,7 +59,7 @@ resource "aws_vpc_security_group_egress_rule" "admin_shell_to_db" {
   to_port                      = 5432
 }
 
-# ---- ALB と EC2（SC3-19） ----
+# ---- ALB と EC2 ----
 # 規則を足すときは tests/infra/guardrails.test.mjs の ALLOWED_RULES（規則の表）も直す
 
 # ALB に付ける SG
@@ -69,14 +69,14 @@ resource "aws_security_group" "alb" {
   vpc_id      = aws_vpc.main.id
 }
 
-# AWS が管理する「CloudFront の出口の IP の一覧」（SC3-20 の D3）。
+# AWS が管理する「CloudFront の出口の IP の一覧」。
 # SG の規則 55 個分として数える（上限 60）ので、この SG にはほかに5つまでしか足せない
 # 出典：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/LocationsOfEdgeServers.html
 data "aws_ec2_managed_prefix_list" "cloudfront" {
   name = "com.amazonaws.global.cloudfront.origin-facing"
 }
 
-# ALB の受け付け：80 番を、CloudFront の出口からだけ（SC3-20。前はオーナーの PC の IP だった）。
+# ALB の受け付け：80 番を、CloudFront の出口からだけ。
 # オーナーの IP の確かめは CloudFront の関数（functions/*.js）で行い、
 # ほかの人の CloudFront から来た要求は、ALB の秘密のヘッダーの規則（alb.tf）で 403 にする
 resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
@@ -105,7 +105,7 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
   to_port                      = 8000
 }
 
-# app の出口：443 番（Session Manager・Docker の部品・GitHub・PyPI・RDS の証明書。D1）。
+# app の出口：443 番（Session Manager・Docker の部品・GitHub・PyPI・RDS の証明書）。
 # 相手の IP の範囲が決まらないので 0.0.0.0/0。残るリスク：乗っ取られた EC2 が 443 番で外に出せる
 resource "aws_vpc_security_group_egress_rule" "app_https" {
   security_group_id = aws_security_group.app.id

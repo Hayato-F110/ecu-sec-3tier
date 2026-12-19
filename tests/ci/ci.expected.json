@@ -194,7 +194,7 @@
           "run": "uv sync --locked"
         },
         {
-          "name": "API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）",
+          "name": "API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す）",
           "working-directory": "backend",
           "run": "uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml > ../test-results/api-dynamodb.txt 2>&1"
         },
@@ -320,7 +320,7 @@
           "run": "terraform -chdir=infra/serverless test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-serverless.xml\" > test-results/terraform-serverless.txt 2>&1"
         },
         {
-          "name": "画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）",
+          "name": "画面と API の入口の部品のテスト（偽のプロバイダ）",
           "if": "${{ !cancelled() }}",
           "run": "terraform -chdir=infra/modules/web_front test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-web-front.xml\" > test-results/terraform-web-front.txt 2>&1"
         },

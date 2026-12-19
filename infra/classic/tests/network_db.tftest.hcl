@@ -1,4 +1,4 @@
-# VPC・セキュリティグループ・RDS の決まりのテスト（SC3-18。docs/test-plans/SC3-18.md の I1〜I6）。
+# VPC・セキュリティグループ・RDS の決まりのテスト。
 # AWS にはつながない：偽のプロバイダ（mock_provider）で plan を作り、その中身を確かめる。
 # 流し方：terraform -chdir=infra/classic test
 # 書き方：https://developer.hashicorp.com/terraform/language/tests
@@ -31,7 +31,7 @@ mock_provider "random" {}
 variables {
   # テストの中だけの値。実際の値は variables.tf の既定
   db_instance_class = "db.t4g.micro"
-  # SC3-19 で足した、既定のない値（文書用の IP の範囲。RFC 5737）
+  # 既定のない値（文書用の IP の範囲。RFC 5737）
   allowed_cidr   = "203.0.113.10/32"
   app_git_ref    = "0123456789abcdef0123456789abcdef01234567"
   app_repository = "https://github.com/example/ecu-sec-3tier.git"
@@ -43,7 +43,7 @@ run "rds_settings" {
 
   assert {
     condition     = aws_db_instance.main.engine == "postgres" && startswith(aws_db_instance.main.engine_version, "18")
-    error_message = "RDS は PostgreSQL 18（ローカルと同じ主の版。2026-12-03 にオーナーが決めた）"
+    error_message = "RDS は PostgreSQL 18（ローカルと同じ主の版）"
   }
   assert {
     condition     = endswith(aws_db_instance.main.instance_class, ".micro")
@@ -124,7 +124,7 @@ run "password_not_in_state" {
   }
   # value は AWS が返す値の欄で、偽のプロバイダでは作り物が入るので見ない。
   # value・password を書いていないことは tests/infra/guardrails.test.mjs がファイルで確かめ、
-  # 記録に残らないことは本物の apply のあとに state で確かめる（docs/test-plans/SC3-18.md）
+  # 記録に残らないことは本物の apply のあとに state で確かめる
   assert {
     condition     = aws_ssm_parameter.db_password.type == "SecureString" && aws_ssm_parameter.db_password.tier == "Standard" && aws_ssm_parameter.db_password.value_wo_version == 1
     error_message = "パスワードは SSM の標準（無料）の SecureString に、書き込みだけの value_wo で置く"
@@ -146,7 +146,7 @@ run "tags" {
   }
 }
 
-# VPC の範囲は /16 だけ（レビュー2回目。ほかの大きさでは、サブネットの計算が壊れる）
+# VPC の範囲は /16 だけ（ほかの大きさでは、サブネットの計算が壊れる）
 run "vpc_cidr_must_be_16" {
   command = plan
   variables {

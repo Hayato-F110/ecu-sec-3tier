@@ -1,6 +1,6 @@
-# ネットワーク（SC3-18・SC3-19）。
+# ネットワーク。
 # プライベートサブネット（RDS）には、インターネットへの道を作らない。
-# パブリックサブネット（ALB・EC2）だけ IGW につなぐ（SC3-19）。NAT Gateway は有料なので作らない。
+# パブリックサブネット（ALB・EC2）だけ IGW につなぐ。NAT Gateway は有料なので作らない。
 
 locals {
   # ALB は2か所の AZ のサブネットが要る（https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html）
@@ -40,7 +40,7 @@ resource "aws_db_subnet_group" "main" {
   subnet_ids = [for s in aws_subnet.private : s.id]
 }
 
-# ---- インターネットへの道（SC3-19。パブリックサブネットだけ） ----
+# ---- インターネットへの道（パブリックサブネットだけ） ----
 
 # VPC の出入口（IGW。時間の料金はない）。1つだけ（tests/infra で数える）
 resource "aws_internet_gateway" "main" {
