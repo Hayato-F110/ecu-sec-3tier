@@ -1,10 +1,10 @@
-"""CloudFront を通った印（X-Origin-Verify）のない要求を断る（SC3-23。docs/test-plans/SC3-23.md）。
+"""CloudFront を通った印（X-Origin-Verify）のない要求を断る。
 
 AWS サーバーレスでは、API Gateway の住所がだれからでも届く。直に呼ぶと、CloudFront の関数の
 IP の絞り込みを通らない。CloudFront が要求に付ける秘密の値を、ここで確かめる。
 従来型では ALB の規則が同じ値を確かめるので、この部品は付けない。
 
-この印は「CloudFront を通った」ことだけを示す。だれが呼んだかは、今までどおり JWT で確かめる。
+この印は「CloudFront を通った」ことだけを示す。だれが呼んだかは、JWT で確かめる。
 
 出典（CloudFront が付けるヘッダーで、行き先への直の呼び出しを断る）：
 https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/add-origin-custom-headers.html

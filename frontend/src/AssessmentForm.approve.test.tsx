@@ -75,7 +75,7 @@ const evidenceInDiff = () => {
     .textContent;
 };
 
-describe("承認者が見ていた中身だけを承認・差し戻しできる（SC3-99）", () => {
+describe("承認者が見ていた中身だけを承認・差し戻しできる", () => {
   it("承認で、見ていた応答の印を送る", async () => {
     const user = await open();
     await user.click(button("承認"));

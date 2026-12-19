@@ -138,7 +138,7 @@ class ChangeRequestIn(BaseModel):
     reason: ReasonText
 
 
-# ---- コメント（SC3-15） ----
+# ---- コメント ----
 
 # 本文の番号。PostgreSQL の BIGINT を超えると DB で 500 になるので、入口で止める
 RowId = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
@@ -206,7 +206,7 @@ class CommentsView(BaseModel):
     # 質問の対象に選べる対策項目（全社共通のマスタ）。承認済みの版がなければ空
     items: list[MatrixItem]
     threads: list[ThreadOut]
-    # この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う（SC3-57）
+    # この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う
     approved_versions: list[int] = []
 
 
@@ -239,19 +239,19 @@ class EntryOut(BaseModel):
 class AssessmentView(BaseModel):
     assessment: AssessmentOut | None
     entries: list[EntryOut]
-    # 中身の印（SC3-51）。画面は値の意味を読まず、保存のときにそのまま送り返す
+    # 中身の印。画面は値の意味を読まず、保存のときにそのまま送り返す
     revision: str
     # ログインした人がこの版を差し戻せるか（承認者で、申請者・保存した人でなく、承認待ち）と、
-    # 承認できるか（それに加えて全項目が入力済み。SC3-53）。
+    # 承認できるか（それに加えて全項目が入力済み）。
     # 画面はこの欄でボタンを出し分ける（決まりを API の1か所に置く）
     can_approve: bool = False
     can_reject: bool = False
-    # この ECU の承認済みの版の番号（小さい順）。画面が前の承認済みの版を読むのに使う（SC3-17 B）
+    # この ECU の承認済みの版の番号（小さい順）。画面が前の承認済みの版を読むのに使う
     approved_versions: list[int] = []
 
 
 class VersionView(BaseModel):
-    """承認済みの版の中身（読むだけ。SC3-17 B）。その版のあとに登録した対策項目は空（null）"""
+    """承認済みの版の中身（読むだけ）。その版のあとに登録した対策項目は空（null）"""
 
     version: int
     # 承認済みの版では必ず入っている（DB の制約 approved_fields）。型の上だけ空を許す
@@ -260,8 +260,8 @@ class VersionView(BaseModel):
 
 
 # ---- 一括確認マトリクス（メーカー用）。返す欄はここで決めたものだけ ----
-# 根拠の説明・対応予定日・差し戻しの理由・申請者・承認者は、承認済みの版でも返さない
-# （docs/test-plans/SC3-11.md）。欄を足すときは、テストの決めた集合も直す
+# 根拠の説明・対応予定日・差し戻しの理由・申請者・承認者は、承認済みの版でも返さない。
+# 欄を足すときは、テストの決めた集合も直す
 
 
 class MatrixCell(BaseModel):
@@ -289,7 +289,7 @@ class MatrixView(BaseModel):
     rows: list[MatrixRow]
 
 
-# ---- ログイン（SC3-12） ----
+# ---- ログイン ----
 
 
 class LoginIn(BaseModel):
@@ -301,7 +301,7 @@ class LoginIn(BaseModel):
     password: Annotated[str, Field(max_length=1024), AfterValidator(storable_text)]
 
 
-# ---- ユーザー管理（SC3-16） ----
+# ---- ユーザー管理 ----
 
 Role = Literal["sys_admin", "reviewer", "supplier_admin", "editor", "approver"]
 
@@ -341,7 +341,7 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     is_me: bool
-    # 続けての失敗で、今ログインを止められているか（SC3-92）。期限と失敗の数は出さない
+    # 続けての失敗で、今ログインを止められているか。期限と失敗の数は出さない
     login_locked: bool
 
 
@@ -351,7 +351,7 @@ class CompanyOut(BaseModel):
     type: str
 
 
-# ---- マスタ管理（SC3-16 ②）。文字の値は、理由を日本語の文で返すため API の中で調べる ----
+# ---- マスタ管理。文字の値は、理由を日本語の文で返すため API の中で調べる ----
 
 
 class CompanyCreateIn(BaseModel):
@@ -362,6 +362,7 @@ class CompanyCreateIn(BaseModel):
     name: str
 
 
+# supplier_id が今ある会社か、サプライヤかは、API の中で確かめる
 class EcuCreateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -424,7 +425,7 @@ class TokenOut(BaseModel):
     role: str
 
 
-# ---- 監査ログ（SC3-16 ③）。読むだけ ----
+# ---- 監査ログ。読むだけ ----
 
 
 class AuditLogActor(BaseModel):

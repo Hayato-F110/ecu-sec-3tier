@@ -1,4 +1,4 @@
-"""API の応答すべてに `Cache-Control: no-store` を付ける（SC3-33。docs/test-plans/SC3-33.md）。
+"""API の応答すべてに `Cache-Control: no-store` を付ける。
 
 ブラウザ・CloudFront などの中継に、応答を保存させない。保存されると、ほかの人
 （別の会社）に同じ応答が返るおそれがある。CloudFront の設定（`/api/*` はキャッシュしない）
@@ -18,7 +18,7 @@ def app_path(scope: Scope) -> str:
     """入口の前に付いた住所（root_path。API Gateway のステージ名など）を外した住所。
 
     Starlette は scope["path"] に root_path を含める。道案内（Router）と同じく外してから見る。
-    外さないと /prod/api/... が /api/ で始まらず、no-store が付かない（SC3-33 レビュー2回目）。
+    外さないと /prod/api/... が /api/ で始まらず、no-store が付かない。
     判定は Starlette の道案内（starlette/_utils.py の get_route_path）に合わせる。
     内部用の関数なので読み込まず、同じ判定を書く（入口の住所のすぐ後が / のときだけ外す）
     """

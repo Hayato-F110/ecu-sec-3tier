@@ -21,11 +21,16 @@ import assessmentJson from "./fixtures/assessment-pending.json";
 import commentsJson from "./fixtures/comments-editor.json";
 import ecusJson from "./fixtures/ecus.json";
 import matrixJson from "./fixtures/matrix.json";
-import { like } from "./like";
+import { approvedOf, like } from "./like";
 
 const realComments = commentsJson as CommentsView;
 const realMatrix = matrixJson as MatrixView;
-const PENDING = assessmentJson as AssessmentView;
+const realPending = assessmentJson as AssessmentView;
+// コメントの見本の最新の承認済みの版（版2）の、次の版
+const PENDING = like(realPending, {
+  assessment: { ...realPending.assessment!, version: 3 },
+  approved_versions: [1, 2],
+});
 const ECUS = [like((ecusJson as EcuSummary[])[0]!, { id: 1, name: "ECU1" })];
 
 const question = (id: number, body: string) =>
@@ -43,7 +48,7 @@ const commentsOf = (ecuId: number, version = 2): CommentsView =>
     ecu_name: `ECU${ecuId}`,
     part_no: `DMY-A00${ecuId}`,
     version,
-    approved_versions: version === 2 ? [2] : [2, version],
+    approved_versions: approvedOf({ version, status: "approved" }),
     items: [{ id: 11, code: "SB", title: "セキュアブート" }],
     threads:
       version === 2
@@ -104,18 +109,19 @@ const makeServer = () => {
         body: JSON.parse(String(init.body ?? "{}")) as Sent["body"],
       });
       if (path.endsWith("/approve"))
-        return json({
-          ...PENDING,
-          assessment: { ...PENDING.assessment, status: "approved" },
-          can_approve: false,
-          can_reject: false,
-        });
+        return json(
+          like(PENDING, {
+            assessment: { ...PENDING.assessment!, status: "approved" },
+            approved_versions: [1, 2, 3],
+            can_approve: false,
+            can_reject: false,
+          }),
+        );
       return json({ id: 999 }, state.sendStatus);
     }
     if (path.endsWith("/comments"))
       return json(state.comments.get(ecuId), state.readStatus);
-    if (path.endsWith("/assessment"))
-      return json({ ...PENDING, approved_versions: [2] });
+    if (path.endsWith("/assessment")) return json(PENDING);
     if (path === "/api/matrix") {
       state.matrixReads += 1;
       return json({ items: [], rows: state.rows }, state.readStatus);

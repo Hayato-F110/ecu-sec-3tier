@@ -54,8 +54,7 @@ router = APIRouter(prefix="/api/ecus", tags=["ecus"])
 
 
 def open_version(repo: Repository, ecu_id: int, *, lock: bool = False) -> Assessment | None:
-    """作業中の版（下書き・承認待ち・差し戻し）。DB の索引で ECU ごとに1つまで。
-    中身は読み書きの層（SC3-22）。呼ぶ側を順に読み書きの層へ移すまでの包み"""
+    """作業中の版（下書き・承認待ち・差し戻し）。DB の索引で ECU ごとに1つまで。"""
     return repo.open_version(ecu_id, lock=lock)
 
 
@@ -64,7 +63,7 @@ def latest_approved(repo: Repository, ecu_id: int) -> Assessment | None:
 
 
 def approved_versions(repo: Repository, ecu_id: int) -> list[int]:
-    """承認済みの版の番号（小さい順）。下書き・承認待ち・差し戻しの版は入れない（SC3-17 B）"""
+    """承認済みの版の番号（小さい順）。下書き・承認待ち・差し戻しの版は入れない"""
     return repo.approved_version_numbers(ecu_id)
 
 
@@ -88,7 +87,7 @@ def record_editor(repo: Repository, assessment: Assessment, user: User) -> None:
 
 
 def own_work(repo: Repository, assessment: Assessment, user: User) -> str | None:
-    """職務分離で承認も差し戻しもできない理由。できるなら None（SC3-14・SC3-16）。
+    """職務分離で承認も差し戻しもできない理由。できるなら None。
     画面のボタンの出し分けと、承認・差し戻しの API の両方が、この1つの決まりを使う"""
     if assessment.submitted_by == user.id:
         return "申請者本人は承認・差し戻しできません"
@@ -99,7 +98,7 @@ def own_work(repo: Repository, assessment: Assessment, user: User) -> str | None
 
 def can_reject(repo: Repository, assessment: Assessment | None, user: User | None) -> bool:
     """承認者で、申請者本人でも保存・申請した人でもなく、承認待ちのときだけ差し戻せる。
-    承認はこれに加えて、全項目が入力済みのときだけ（SC3-53）"""
+    承認はこれに加えて、全項目が入力済みのときだけ"""
     return (
         assessment is not None
         and user is not None
@@ -131,7 +130,7 @@ def revision_of(
     assessment: Assessment | None,
     entries: Sequence[EntryOut | AssessmentEntry],
 ) -> str:
-    """中身の印（SC3-51）。版の番号・状態・入力の全部から計算するチェックサム。
+    """中身の印。版の番号・状態・入力の全部から計算するチェックサム。
     画面が読んだ時の印と、保存するときの印が違えば、間にほかの人が書き換えている。
     取得の応答では、応答に入れる入力そのものを渡す（読み直すと、その間の保存で
     「古い入力と新しい印」の組になり、上書きを見逃す）"""
@@ -161,7 +160,7 @@ def view_of(
             reject_reason=assessment.reject_reason if assessment.status == "rejected" else None,
         ),
         # 全項目が入力済みでないと承認は 409 になるので、承認のボタンは出さない
-        # （差し戻しはできるままにし、入力者に足してもらう。SC3-53）
+        # （差し戻しはできるままにし、入力者に足してもらう）
         can_approve=assessment is not None and rejectable and is_complete(repo, assessment),
         can_reject=rejectable,
         entries=entries,
@@ -222,7 +221,7 @@ VersionNo = Annotated[int, Path(gt=0, le=BIGINT_MAX)]
 
 @router.get("/{ecu_id}/versions/{version}", response_model=VersionView)
 def get_version(ecu: VisibleEcu, version: VersionNo, repo: Repo) -> VersionView:
-    """承認済みの版の中身（読むだけ。SC3-17 B）。その ECU を見られる人（自社のサプライヤと
+    """承認済みの版の中身（読むだけ）。その ECU を見られる人（自社のサプライヤと
     メーカー）だけ。他社の ECU・ない版・承認済みでない版は、どれも同じ 404"""
     found = approved_version(repo, ecu.id, version)
     return VersionView(
@@ -244,7 +243,7 @@ def save_draft(
     repo.lock_ecu(ecu.id)
     recheck_user(repo, user)
 
-    # 調べる順番：入力の誤り（422）→ 状態（409）。docs/test-plans/SC3-9.md
+    # 調べる順番：入力の誤り（422）→ 状態（409）
     known = repo.measure_item_ids()
     unknown = sorted({e.item_id for e in body.entries} - known)
     if unknown:
@@ -255,7 +254,7 @@ def save_draft(
     current = open_version(repo, ecu.id, lock=True)
     if current is not None and current.status == "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, detail="承認待ちの版は編集できません")
-    # 読んだ時と中身が違えば、書かずに断る（先に保存した人の値を知らずに上書きしない。SC3-51）。
+    # 読んだ時と中身が違えば、書かずに断る（先に保存した人の値を知らずに上書きしない）。
     # ECU をロックしたあとに比べるので、同時に来た保存も1つだけが通る
     base = current or latest_approved(repo, ecu.id)
     saved = [] if base is None else repo.entries(base.id)
@@ -315,7 +314,7 @@ def new_version(repo: Repository, ecu_id: int) -> Assessment:
     return draft
 
 
-# ---- 承認フロー（docs/test-plans/SC3-14.md） ----
+# ---- 承認フロー ----
 # 調べる順番：401 → 会社の種類と役割（403）→ 自社の ECU か（404）→ 操作の役割（403）
 # → 本文の形（422）→ 状態（409）→ 承認・差し戻しなら職務分離（403）
 # → 申請・承認なら全項目が入力済みか（409）
@@ -337,7 +336,7 @@ def locked_open_version(
 
 
 def is_complete(repo: Repository, assessment: Assessment) -> bool:
-    """全部の対策項目に、状態・空白だけでない根拠、対応中・未対応なら対応予定日がある（決めたこと6）"""
+    """全部の対策項目に、状態・空白だけでない根拠、対応中・未対応なら対応予定日がある"""
     entries = {e.item_id: e for e in repo.entries(assessment.id)}
     for item_id in repo.measure_item_ids():
         e = entries.get(item_id)
@@ -350,7 +349,7 @@ def is_complete(repo: Repository, assessment: Assessment) -> bool:
 
 
 def not_own_work(repo: Repository, assessment: Assessment, user: User) -> None:
-    """職務分離：申請者本人と、その版を保存・申請した人は、承認も差し戻しもできない（SC3-14・SC3-16）"""
+    """職務分離：申請者本人と、その版を保存・申請した人は、承認も差し戻しもできない"""
     reason = own_work(repo, assessment, user)
     if reason is not None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=reason)
@@ -387,7 +386,7 @@ def commit_with_log(
 def submit(
     target: Editor, repo: Repo, request: Request, body: NoFieldsIn | None = None
 ) -> AssessmentView:
-    """承認申請。申請者・申請日時は、いつも今の人・今の時刻に書き直す（SC3-25）"""
+    """承認申請。申請者・申請日時は、いつも今の人・今の時刻に書き直す"""
     ecu, user = target
     current = locked_open_version(repo, ecu, user, "draft", "申請できるのは下書きの版だけです")
     if not is_complete(repo, current):
@@ -423,7 +422,7 @@ def approve(body: ApproveIn, target: Approver, repo: Repo, request: Request) -> 
 
 @router.post("/{ecu_id}/reject", response_model=AssessmentView)
 def reject(body: RejectIn, target: Approver, repo: Repo, request: Request) -> AssessmentView:
-    """差し戻し。理由は最後のものだけを残す（決めたこと4）。理由は監査ログに入れない"""
+    """差し戻し。理由は最後のものだけを残す。理由は監査ログに入れない"""
     ecu, user = target
     current = locked_open_version(repo, ecu, user, "pending", "承認待ちの版がありません")
     not_own_work(repo, current, user)
