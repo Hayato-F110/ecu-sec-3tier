@@ -26,7 +26,7 @@ TRIGGERS = {
     # 脆弱性の検査（SC3-69）。main への push では流さない（PR で同じ中身を見ている）
     "audit": {
         "pull_request": None,
-        "schedule": [{"cron": "17 7 * * 1", "timezone": "Asia/Tokyo"}],
+        "schedule": [{"cron": "0 17 * * 6", "timezone": "Asia/Tokyo"}],
         "workflow_dispatch": None,
     },
 }
