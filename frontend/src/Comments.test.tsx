@@ -164,6 +164,61 @@ describe("コメント", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("質問").value).toBe("");
   });
 
+  // 人より速い操作（自動入力の道具やテスト）でも、書いた文を部品が知らないままにしない（SC3-97）。
+  // 欄が画面に足された直後は、useEffect がまだ動いていない。その時点で書いて押す
+  it("欄が出た直後に書いてすぐ押しても、送れる", async () => {
+    const calls = stubApi();
+    const disabled = new Promise<boolean>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const box = screen.queryByLabelText("質問");
+        if (box === null) return;
+        observer.disconnect();
+        fireEvent.change(box, { target: { value: "鍵の保管は？" } });
+        const button = screen.getByRole<HTMLButtonElement>("button", {
+          name: "質問する",
+        });
+        resolve(button.disabled);
+        fireEvent.click(button);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    show("reviewer");
+    expect(await disabled).toBe(false);
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]?.body).toEqual({
+      kind: "question",
+      version: 2,
+      body: "鍵の保管は？",
+    });
+  });
+
+  it("欄が出た直後に書いてすぐ対象を選んでも、書いた文が消えない", async () => {
+    stubApi();
+    const done = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const box = screen.queryByLabelText("質問");
+        if (box === null) return;
+        observer.disconnect();
+        fireEvent.change(box, { target: { value: "鍵の保管は？" } });
+        fireEvent.change(screen.getByLabelText("質問の対象"), {
+          target: { value: "12" },
+        });
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    show("reviewer");
+    await done;
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("質問の対象").value).toBe(
+        "12",
+      ),
+    );
+    expect(screen.getByLabelText<HTMLTextAreaElement>("質問").value).toBe(
+      "鍵の保管は？",
+    );
+  });
+
   it("回答は、質問の番号と一緒に送る", async () => {
     const calls = stubApi();
     show("approver");
