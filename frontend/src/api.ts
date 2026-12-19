@@ -226,8 +226,6 @@ const request = async <T>(
   return readResponse<T>(response);
 };
 
-/** ログイン。成功ならトークンを返す。失敗の 401 は「ログインし直し」の処理を呼ばない
- *  （ログイン画面のまま、違うことだけを伝える） */
 /** ログインした人。メモリーだけに置く（App） */
 export type Session = { token: string; email: string; role: string };
 
@@ -239,6 +237,8 @@ export const ADMIN_ROLES = new Set(["sys_admin", "supplier_admin"]);
 
 export const homeOf = (role: string) => (OEM_ROLES.has(role) ? "/matrix" : "/");
 
+/** ログイン。成功ならトークンを返す。失敗の 401 は「ログインし直し」の処理を呼ばない
+ *  （ログイン画面のまま、違うことだけを伝える） */
 export const login = async (
   email: string,
   password: string,
