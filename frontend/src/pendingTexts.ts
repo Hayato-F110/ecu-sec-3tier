@@ -1,4 +1,9 @@
-import { useState, useSyncExternalStore } from "react";
+import {
+  useLayoutEffect,
+  useReducer,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 /** 書きかけの文の見出し（どの欄の文か）。1つでも違えば別の文として扱う（SC3-62）。
  *  回答は質問の番号で決まる（質問は1つの版に属する）。version は「前の版の文か」を見るために持つ */
@@ -50,9 +55,15 @@ export class PendingTexts {
   }
 }
 
-/** 置き場の中身。書かれるたびに描き直す */
-export const usePendingTexts = (store: PendingTexts) =>
-  useSyncExternalStore(store.subscribe, store.snapshot);
+/** 置き場の中身。書かれるたびに描き直す。
+ *  useSyncExternalStore の購読は、欄が画面に出たあとに少し遅れて始まる。その間に書かれると
+ *  部品が気づかず、ボタンが押せないままになる。そこで、欄が画面に出るのと同じ処理の中
+ *  （useLayoutEffect）でも購読し、すき間をなくす（SC3-97） */
+export const usePendingTexts = (store: PendingTexts) => {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => store.subscribe(redraw), [store]);
+  return useSyncExternalStore(store.subscribe, store.snapshot);
+};
 
 /** 渡された置き場か、なければこの部品だけの置き場 */
 export const useStore = (given?: PendingTexts) => {
