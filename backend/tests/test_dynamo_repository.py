@@ -119,7 +119,7 @@ def operation_by(repo, user_id: int, target: str) -> DynamoRepository:
 
 def test_同じ人の同時の操作は両方とも確定できる(repo):
     # PostgreSQL の共有のロック（FOR SHARE）と同じ：同じ人の操作どうしは重ならない
-    # （2つのタブで別の ECU を同時に保存しても、片方が 409 にならない。レビュー1回目の指摘2）
+    # （2つのタブで別の ECU を同時に保存しても、片方が 409 にならない）
     _, user = add_company_and_user(repo)
     first = operation_by(repo, user.id, "ecu:1")
     second = operation_by(repo, user.id, "ecu:2")
@@ -142,7 +142,7 @@ def test_操作の途中で無効になった人の操作は確定で断る(repo
 
 def test_1項目の上限を超える書き込みは大きすぎるとして断る(repo):
     # DynamoDB の1項目は 400KB まで。超えたら 500 ではなく、API が 422 にできる例外にする
-    # （版の入力は1つの項目に入れるので、根拠を長く書くと超えうる。レビュー1回目の指摘3）
+    # （版の入力は1つの項目に入れるので、根拠を長く書くと超えうる）
     from app.repository import TooLarge
 
     repo.add_company(name="架" * 150_000, type="supplier")  # UTF-8 で約 450KB
@@ -181,7 +181,7 @@ def test_監査ログは別の表に_番号の大きい順に読める(repo):
     assert not any(i["PK"]["S"].startswith("AUDIT") for i in items)
 
 
-# ---- レビュー2回目の指摘（2026-12-11） ----
+# ---- 同時の操作と、上限 ----
 
 
 class RecordingClient:
@@ -225,7 +225,7 @@ def canceled(*codes: tuple[str, str]):
 
 def test_取引の中で項目が大きすぎると断られたら大きすぎるとして断る(repo):
     # AWS は 400KB を超える項目を、取引の取り消しの理由 ValidationError で返す
-    # （DynamoDB Local は ValidationException で返す。両方とも 422 にする。指摘1）
+    # （DynamoDB Local は ValidationException で返す。両方とも 422 にする）
     from app.repository import TooLarge
 
     repo.add_company(name="架空サプライヤA", type="supplier")
@@ -270,7 +270,7 @@ def test_一意の印と重なったときは重複として断る(repo):
 
 def test_同じ会社への同時の登録は重複ではなく重なりとして断る(repo):
     # 会社の「ロック」は版の条件で行うので、別々のメールアドレスでも、あとの方が断られる。
-    # そのとき「メールアドレスは使われています」と言わない（指摘3）
+    # そのとき「メールアドレスは使われています」と言わない
     from app.repository import Overlapped
 
     company, _ = add_company_and_user(repo)
@@ -288,7 +288,7 @@ def test_同じ会社への同時の登録は重複ではなく重なりとし�
 
 
 def test_対策項目の一覧は最新を読む(repo):
-    # 登録した直後の項目が抜けると、全部の項目の入力がない版を承認できてしまう（指摘2）
+    # 登録した直後の項目が抜けると、全部の項目の入力がない版を承認できてしまう
     recording = RecordingClient(repo.client)
     repo.client = recording
     repo.all_measure_items()
@@ -298,7 +298,7 @@ def test_対策項目の一覧は最新を読む(repo):
 
 
 def test_確かめただけの利用者は版を上げず_続けて変えられる(repo):
-    # 書かずに確かめた（ConditionCheck）項目の版を、手元だけ上げない（指摘6）
+    # 書かずに確かめた（ConditionCheck）項目の版を、手元だけ上げない
     _, user = add_company_and_user(repo)
     mine = DynamoRepository(repo.client, repo.names)
     me = mine.user_by_id(user.id)

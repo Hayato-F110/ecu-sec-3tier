@@ -20,7 +20,7 @@ from app.seed import seed
 
 
 def with_revision(client: Any, path: str, body: object, headers: dict) -> object:
-    """下書きの保存の本文に、今の中身の印を足す（画面が、読んだ応答の印を送るのと同じ。SC3-51）。
+    """下書きの保存の本文に、今の中身の印を足す（画面が、読んだ応答の印を送るのと同じ）。
     印を書いた本文・読めない ECU はそのまま（印の誤りは test_api_save_conflict.py で確かめる）"""
     if not path.endswith("/draft") or not isinstance(body, dict) or "revision" in body:
         return body
@@ -36,7 +36,7 @@ class Api:
 
     client: Any  # fastapi.testclient.TestClient
     session: Session
-    # 今の保存先の読み書きの層を新しく作る（API が書いた結果をテストで読むときに使う。SC3-22）。
+    # 今の保存先の読み書きの層を新しく作る（API が書いた結果をテストで読むときに使う）。
     # 保存先が PostgreSQL ならテストの接続の上、DynamoDB ならテスト用の表
     repo: Callable[[], Any]
     backend: str = "postgres"

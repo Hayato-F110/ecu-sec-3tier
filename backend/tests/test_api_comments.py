@@ -138,7 +138,7 @@ def test_question_does_not_change_review_status(api: Api) -> None:
 
 
 def test_question_goes_to_approved_version_not_open_one(api: Api) -> None:
-    """作業中の版がある ECU でも、質問は承認済みの版に付く（決めたこと1）"""
+    """作業中の版がある ECU でも、質問は承認済みの版に付く"""
     ecu = api.ecu(PENDING)
     res = ask(api, ecu)
     assert res.status_code == 200, res.text

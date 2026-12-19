@@ -10,7 +10,7 @@ const RISKY = [
   /\.(inner|outer)HTML\s*\+?=/,
   /insertAdjacentHTML/,
   /\beval\s*\(/,
-  // new あり・なしの両方（SC3-17 レビュー2回目の3）
+  // new あり・なしの両方
   /\bFunction\s*\(/,
   /document\.write/,
   // iframe の中身を文字で渡す・javascript: の住所・文字を渡すタイマー（同じく2回目の3）
@@ -51,7 +51,7 @@ describe("検査 C4 画面のコードに、文字を HTML・プログラムと�
     ["eval(x);"],
     ["const f = new Function('return 1');"],
     ["document.write(x);"],
-    // SC3-17 レビュー2回目の3：書き足し・new なしの Function・iframe の中身・javascript: の住所・文字のタイマー
+    // 書き足し・new なしの Function・iframe の中身・javascript: の住所・文字のタイマー
     ["el.innerHTML += x;"],
     ["const f = Function('return 1');"],
     ["<iframe srcdoc={x} />"],

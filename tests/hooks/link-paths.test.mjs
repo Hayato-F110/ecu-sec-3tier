@@ -84,7 +84,7 @@ describe("link-paths", () => {
     for (const t of [undefined, null, "", 3]) assert.deepEqual(find(t), []);
   });
 
-  // SC3-84：リンク先がプロジェクトの根から開けないものを見つける（2026-12-10 にオーナーが承認。外へのリンクも止める）
+  // リンク先がプロジェクトの根から開けないものを見つける（2026-12-10 にオーナーが承認。外へのリンクも止める）
   describe("開けないリンク（SC3-84）", () => {
     const bad = (text) => findBrokenLinks(text, (p) => FILES.has(p));
     test("1：根から見つからないリンクを見つける", () => {

@@ -129,7 +129,7 @@ def test_models_match_migrations(migrations_url: URL) -> None:
 
 
 def test_editors_are_filled_from_audit_logs_and_submitters(migrations_url: URL) -> None:
-    """SC3-16 #18：版を保存した人を、監査ログの保存の記録と申請者から移す"""
+    """版を保存した人を、監査ログの保存の記録と申請者から移す"""
     cfg = alembic_config(migrations_url)
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "3abdc64d9531")

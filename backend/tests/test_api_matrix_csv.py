@@ -242,7 +242,6 @@ def test_csv_quotes_every_value_and_neutralizes_formulas(api: Api) -> None:
 
 TRICKY_SPACED = [
     # 表計算ソフトによっては、読み込むときに先頭の空白を外したり、全角の ＝ を式とみなしたりする
-    # （SC3-17 レビュー1回目の6）
     (' =HYPERLINK("http://example.invalid","x")', "CSV-T-5"),
     ("＝1+1", "CSV-T-6"),
     ("　@SUM(A1)", "CSV-T-7"),

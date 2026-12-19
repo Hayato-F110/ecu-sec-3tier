@@ -13,7 +13,7 @@ import itemsJson from "./fixtures/measure-items.json";
 import { type Loose } from "./like";
 import { Master } from "./Master";
 
-// docs/test-plans/SC3-16.md の画面 M1〜M3。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-16.md の画面 M1〜M3。応答の形は、API の実際の応答から取る
 const companies = companiesJson satisfies Loose<CompanyRow[]> as CompanyRow[];
 const ecus = ecusJson satisfies Loose<EcuMasterRow[]> as EcuMasterRow[];
 const items = itemsJson satisfies Loose<MeasureItemRow[]> as MeasureItemRow[];

@@ -28,7 +28,7 @@ import matrixJson from "./fixtures/matrix.json";
 import { like, type Loose } from "./like";
 import { Matrix } from "./Matrix";
 
-// SC3-30：API の実際の応答（backend/tests/test_fixtures_export.py が書き出し、違えば落とす）で画面を動かす。
+// API の実際の応答（backend/tests/test_fixtures_export.py が書き出し、違えば落とす）で画面を動かす。
 // satisfies：API が欄を消した・名前を変えたら、型の検査（npm run build）が落ちる。
 // as：JSON の文字の欄は string になるので、決まった値（状態など）の型を付け直す
 const approved = approvedJson satisfies Loose<AssessmentView> as AssessmentView;

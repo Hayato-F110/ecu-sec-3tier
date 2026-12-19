@@ -7,7 +7,7 @@ import type { AssessmentView } from "./api";
 import assessmentDraft from "./fixtures/assessment-draft.json";
 import { like } from "./like";
 
-// 応答の形は、API の実際の応答（SC3-30）から取る。このテストで見る値だけを上書きする
+// 応答の形は、API の実際の応答から取る。このテストで見る値だけを上書きする
 const real = assessmentDraft as AssessmentView;
 const entry = (
   index: number,
@@ -221,7 +221,7 @@ describe("対策状況の入力", () => {
       await screen.findByRole("button", { name: "下書きを保存" }),
     );
     const alert = await screen.findByRole("alert");
-    // 申請・承認の 409 にも同じ文言が出るので、「保存」に限らない言い方（SC3-14）
+    // 申請・承認の 409 にも同じ文言が出るので、「保存」に限らない言い方
     expect(within(alert).getByText("操作できませんでした")).toBeTruthy();
     expect(
       within(alert).getByText("承認待ちの版は編集できません"),
@@ -670,7 +670,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
     stubFetch(
       { status: 200, body: view() },
       { status: 409, body: { detail: "未入力の項目があります" } },
-      { status: 200, body: view() }, // 409 のあとの読み直し（SC3-53）
+      { status: 200, body: view() }, // 409 のあとの読み直し
       { status: 200, body: view() },
     );
     renderAs("editor");
@@ -687,7 +687,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
     stubFetch(
       { status: 200, body: view() },
       { status: 409, body: { detail: "ほかの操作と重なりました" } },
-      { status: 200, body: view() }, // 409 のあとの読み直し（SC3-51）
+      { status: 200, body: view() }, // 409 のあとの読み直し
       {
         status: 200,
         body: view({ assessment: { id: 7, version: 2, status: "pending" } }),
@@ -844,7 +844,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
   });
 });
 
-// SC3-54：保存できない人（入力者でない・役割が分からない）と承認待ちの版では、入力欄と保存のボタンを読むだけにする
+// 保存できない人（入力者でない・役割が分からない）と承認待ちの版では、入力欄と保存のボタンを読むだけにする
 describe("読むだけの入力の画面（docs/test-plans/SC3-54.md）", () => {
   const fields = () => [
     ...screen.getAllByRole("combobox"),
@@ -921,7 +921,7 @@ describe("読むだけの入力の画面（docs/test-plans/SC3-54.md）", () => 
         "done",
       );
       await user.click(screen.getByRole("button", { name: "下書きを保存" }));
-      // 保存が終わるのを待つ（応答があとの テストに漏れないように。レビュー1回目の6）
+      // 保存が終わるのを待つ（応答があとのテストに漏れないように）
       expect(await screen.findByText("保存しました")).toBeTruthy();
       expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("PUT");
       expect(
@@ -971,7 +971,6 @@ describe("読むだけの入力の画面：保存の説明（SC3-54）", () => {
   });
 });
 
-// SC3-54 のレビュー1回目の2〜4
 describe("読むだけの入力の画面：レビューの直し（SC3-54）", () => {
   const draft = view({ assessment: { id: 7, version: 2, status: "draft" } });
 

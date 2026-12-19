@@ -178,7 +178,7 @@ def test_reject_pending_then_save_returns_to_draft(api: Api) -> None:
 
 
 def test_second_reject_overwrites_reason(api: Api) -> None:
-    """決めたこと4：理由は最後のものだけを残す"""
+    """理由は最後のものだけを残す"""
     ecu = api.ecu(PENDING)
     assert reject(api, ecu, "1回目の理由").status_code == 200
     assert api.put(draft_url(ecu), full_body(api.session, "done"), A_EDITOR).status_code == 200
@@ -289,7 +289,7 @@ def test_resubmit_rewrites_submitter(api: Api) -> None:
     res = approve(api, ecu, y)
     assert res.status_code == 403
     assert res.json()["detail"] == SELF_REVIEW
-    # 前の申請者 x も、この版を保存した人なので承認できない（2026-11-30 にオーナーが決めた。SC3-16）
+    # 前の申請者 x も、この版を保存した人なので承認できない（2026-11-30 にオーナーが決めた）
     res = approve(api, ecu, x)
     assert res.status_code == 403
     assert res.json()["detail"] == "この版を保存・申請した人は承認・差し戻しできません"
@@ -548,7 +548,7 @@ def test_cannot_review_own_submission_in_get(api: Api) -> None:
 
 
 def test_old_reject_reason_not_shown_after_approval(api: Api) -> None:
-    """承認済みの版に残る前の差し戻しの理由は、取得にもマトリクスにも出さない（決めたこと4）"""
+    """承認済みの版に残る前の差し戻しの理由は、取得にもマトリクスにも出さない"""
     secret = "テスト用の差し戻しの理由（外に出さない）"
     ecu = api.ecu(PENDING)
     assert reject(api, ecu, secret).status_code == 200

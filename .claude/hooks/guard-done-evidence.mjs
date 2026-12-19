@@ -55,7 +55,7 @@ const cellsOf = (line) =>
  */
 // PR の書き方：PR #42・pr #42・PR ＃42（全角）・PR-42・PR42・Pull Request #42。「#42」だけは、課題などほかの
 // 番号と見分けられないので数えない
-// レビュー2回目の指摘3：PR と数字の間に空白があるときは「#」「-」を求める（「PR 2 本」を番号とみなさない）
+// PR と数字の間に空白があるときは「#」「-」を求める（「PR 2 本」を番号とみなさない）
 const PR_MENTION = /(?<![A-Za-z])(?:PR|pull[\s-]*request)(?:\s*[-#]\s*)?(\d+)/gi;
 export const unlinkedPrsOf = (raw) => {
   // 全角の英数字・＃を半角にそろえる

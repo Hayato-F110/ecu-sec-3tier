@@ -343,7 +343,7 @@ def test_change_request_comment_time_is_review_time(api: Api) -> None:
     assert comment.created_at == a.reviewed_at
 
 
-# ---- レビュー2回目の直し ----
+# ---- DB の制約での失敗、古い版の番号、確認の時刻 ----
 
 
 @pytest.mark.parametrize("step", ["flush", "commit"])

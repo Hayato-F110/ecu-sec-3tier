@@ -76,7 +76,7 @@ def test_見張る対象のファイルの名前を見分ける() -> None:
 
 @pytest.mark.parametrize("ecosystem", list(TARGETS))
 def test_dependabot_は対象のファイルがある全部のフォルダだけを見張る(ecosystem: str) -> None:
-    """ファイルのないフォルダを書くと実行が失敗し（SC3-87）、フォルダが漏れると古い版のまま残る"""
+    """ファイルのないフォルダを書くと実行が失敗し、フォルダが漏れると古い版のまま残る"""
     updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
     watched = [
         folder
@@ -122,7 +122,7 @@ def test_uv_の版は_Dockerfile_と_CI_で同じ() -> None:
     手で上げるときの食い違いを見る"""
     docker = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     [in_docker] = re.findall(r"^COPY --from=ghcr\.io/astral-sh/uv:(\S+) ", docker, re.MULTILINE)
-    # ci.yml と audit.yml（SC3-69）。.yaml も読む
+    # ci.yml と audit.yml。.yaml も読む
     flows = (ROOT / ".github" / "workflows").glob("*.y*ml")
     in_ci = [
         step["with"]["version"]
@@ -136,7 +136,7 @@ def test_uv_の版は_Dockerfile_と_CI_で同じ() -> None:
 
 
 def test_dependabot_の題の先頭は依存の更新の課題のキーにする() -> None:
-    """仮の文字（SC3-TBD）のままだと、PR とコミットが Jira の課題につながらない（SC3-89）"""
+    """仮の文字（SC3-TBD）のままだと、PR とコミットが Jira の課題につながらない"""
     updates = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))["updates"]
     prefixes = {u["package-ecosystem"]: u["commit-message"]["prefix"] for u in updates}
     assert prefixes == dict.fromkeys(prefixes, "SC3-89")

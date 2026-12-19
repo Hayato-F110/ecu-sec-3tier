@@ -61,7 +61,7 @@ def test_conflict_on_registration_commit_keeps_its_message(
 
 
 def test_too_large_on_commit_is_422(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
-    """保存先の1項目の上限（DynamoDB は 400KB）を超えたら、500 ではなく 422（レビュー1回目）"""
+    """保存先の1項目の上限（DynamoDB は 400KB）を超えたら、500 ではなく 422"""
     from app.repository import TooLarge
 
     target = api.user(A_EDITOR)

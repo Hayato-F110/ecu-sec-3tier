@@ -127,7 +127,7 @@ def approve_refusal(who: str, part_no: str | None) -> tuple[int, str | None]:
     """承認できないときの（状態コード、理由）。
     200 でなければ何でもよい、にしない（500 を見逃さないため）。
     承認者でない役割・職務分離は 403（理由は見ない）。承認者には、承認待ちでない版は「承認待ちの版が
-    ありません」、項目が増えた承認待ちの版は「未入力の項目があります」の 409（レビュー2回目）"""
+    ありません」、項目が増えた承認待ちの版は「未入力の項目があります」の 409"""
     if who != A_APPROVER:
         return 403, None
     return 409, INCOMPLETE if part_no == PENDING else NOT_PENDING
@@ -178,7 +178,7 @@ def test_writing_responses_have_both_flags(api: Api, path: str) -> None:
     """保存・申請・承認・差し戻しの応答でも2つの値を返し、直後に同じ人が読んだ値と一致する。
     書いた人が承認・差し戻しできる版は応答に来ない（入力者は承認者でなく、承認・差し戻しのあとは
     承認待ちでない）ので、値はどれも False。
-    True の組は上の表と test_reject_then_fill_then_approve で確かめる（レビュー2回目）"""
+    True の組は上の表と test_reject_then_fill_then_approve で確かめる"""
     ecu = api.ecu(DRAFT if path in ("draft", "submit") else PENDING)
     caller = A_EDITOR if path in ("draft", "submit") else A_APPROVER
     res = {

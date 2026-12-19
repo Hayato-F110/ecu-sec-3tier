@@ -13,7 +13,7 @@ import sysJson from "./fixtures/users-sys-admin.json";
 import { like, type Loose } from "./like";
 import { Users } from "./Users";
 
-// docs/test-plans/SC3-16.md の画面 1〜4。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-16.md の画面 1〜4。応答の形は、API の実際の応答から取る
 const supplier = supplierJson satisfies Loose<UsersView> as UsersView;
 const sys = sysJson satisfies Loose<UsersView> as UsersView;
 const other = supplier.users.find((u) => u.role === "editor")!;
@@ -578,7 +578,7 @@ describe("役割の変更と無効化", () => {
   });
 });
 
-// docs/test-plans/SC3-92.md：ログインの止めを解く
+// ログインの止めを解く
 describe("ログインの止め", () => {
   const locked: UserRow = { ...other, login_locked: true };
   const UNLOCK = "止めを解く";

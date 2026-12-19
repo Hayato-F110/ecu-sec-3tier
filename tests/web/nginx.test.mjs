@@ -4,7 +4,7 @@
 //   PowerShell：$env:SEED_USER_PASSWORD = "…"; node --test tests/web/
 // 3層が動いていなければ、すべて飛ばす（落とさない）。
 // WEB_BASE_URL は手元の nginx（http、名前は 127.0.0.1 か localhost）だけ。AWS では nginx を使わない。
-// ほかの名前にすると nginx が接続を切る（SC3-29）ので、飛ばさずに落とす。
+// ほかの名前にすると nginx が接続を切るので、飛ばさずに落とす。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -45,7 +45,7 @@ const check = (name, fn) =>
     await fn(t);
   });
 
-// 失敗の確かめは、いない利用者で送る。a-editor で送ると、くり返し流したときに回数の制限（SC3-36）で
+// 失敗の確かめは、いない利用者で送る。a-editor で送ると、くり返し流したときに回数の制限で
 // a-editor が10分止まり、ログインの確かめや画面の操作ができなくなる
 const NO_SUCH_USER = "no-such-user@example.com";
 
@@ -139,7 +139,7 @@ const psql = (sql) =>
     `psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "${sql}"`,
   ]).trim();
 
-// API は PC に公開していない（SC3-41）ので、API のコンテナの中から、nginx を通さずに API を呼ぶ。
+// API は PC に公開していないので、API のコンテナの中から、nginx を通さずに API を呼ぶ。
 // 相手を名前（api）で呼ぶので、接続元はネットワークの中のこのコンテナのアドレスになる。応答の番号を返す
 const CALL_API = [
   "import json, sys, urllib.error, urllib.request",

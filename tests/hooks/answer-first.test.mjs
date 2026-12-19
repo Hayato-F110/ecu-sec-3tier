@@ -22,7 +22,7 @@ const assistant = JSON.stringify({ type: "assistant", message: { content: [{ typ
 
 const hook = fileURLToPath(new URL("../../.claude/hooks/answer-first.mjs", import.meta.url));
 const dir = mkdtempSync(path.join(os.tmpdir(), "answer-first-"));
-after(() => rmSync(dir, { recursive: true, force: true })); // 一時の記録を残さない（指摘8）
+after(() => rmSync(dir, { recursive: true, force: true })); // 一時の記録を残さない
 const runHook = (lines, toolName = "Bash") => {
   const file = path.join(dir, `t-${Math.random().toString(36).slice(2)}.jsonl`);
   writeFileSync(file, lines.join("\n"));
@@ -43,7 +43,7 @@ describe("answer-first：答えを求めるメッセージか", () => {
     "今どこまで進んだ？",
     "残りの作業を見せて",
     "なぜ落ちたか説明して",
-    "これで合ってる？", // 全角の？だけで終わる（言葉の一覧にない。レビュー1回目の指摘7）
+    "これで合ってる？", // 全角の？だけで終わる（言葉の一覧にない）
   ]) {
     test(`答えを求める：${text.replace(/\n/g, " ")}`, () => assert.equal(asksForAnswer(text), true));
   }
@@ -53,14 +53,14 @@ describe("answer-first：答えを求めるメッセージか", () => {
     "スプリント7の各作業項目の開始日と期限を更新して。",
     "スプリント7を開始した。",
     "効率を上げるところは3つあります\nOK",
-    // 言葉を含むが、答えではなく作業を頼んでいる（レビュー1回目の指摘1）
+    // 言葉を含むが、答えではなく作業を頼んでいる
     "残りの課題も進めて",
     "一覧を更新して",
     "表の列を足して",
     "説明は不要、続けて",
     "代表と発表の資料を直して",
-    "?の記号を消して", // ? が行の途中（指摘7）
-    // 貼り付け・コード・URL の中の ? や言葉（指摘4）
+    "?の記号を消して", // ? が行の途中
+    // 貼り付け・コード・URL の中の ? や言葉
     "このログで CI を直して\n<pasted_content>\nGET /api/items?\n状況は failed\n</pasted_content>",
     "この URL を開いて https://example.com/a?b=1\n直して",
     "このコマンドで直して\n```\ngrep -n 'x?'\n```",
@@ -88,7 +88,7 @@ describe("answer-first：Hook として動かす", () => {
     assert.match(r.stderr, /返答を終えて答え/);
     assert.match(r.stderr, /終了日を教えて/);
   });
-  // レビュー1回目の指摘2（2026-12-10 にオーナーが Q2 を変えた）：答えに要る読むだけの道具は通し、作業を進める道具は止める
+  // 答えに要る読むだけの道具は通し、作業を進める道具は止める
   for (const tool of [
     "Read",
     "Grep",
@@ -132,12 +132,12 @@ describe("answer-first：Hook として動かす", () => {
     assert.equal(run({ agent_id: "a1" }).status, 0);
     assert.equal(run({}).status, 2);
   });
-  // レビュー2回目の指摘4：裏の処理の進み具合を読む道具・MCP の読むだけの道具（小文字と _ の名前）も通す
+  // 裏の処理の進み具合を読む道具・MCP の読むだけの道具（小文字と _ の名前）も通す
   for (const tool of ["TaskOutput", "TaskList", "TaskGet", "BashOutput", "mcp__claude-artifacts__read_artifact", "mcp__claude-artifacts__list_files", "mcp__claude-artifacts__get_artifact"])
     test(`読むだけの道具は通す（2回目の指摘4）：${tool}`, () => {
       assert.equal(runHook([stopSummary, queued("一覧で見せて")], tool).status, 0);
     });
-  // レビュー2回目の指摘1：answer-first が止めた回は、no-idle-stop が返答を終えるのを止めない（2つの Hook が逆を言わない）
+  // answer-first が止めた回は、no-idle-stop が返答を終えるのを止めない（2つの Hook が逆を言わない）
   test("no-idle-stop：答えを求めるメッセージが届いた回は、裏の処理がなくても返答を終えてよい（2回目の指摘1）", () => {
     const noIdle = fileURLToPath(new URL("../../.claude/hooks/no-idle-stop.mjs", import.meta.url));
     const run = (lines) => {

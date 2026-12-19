@@ -49,7 +49,7 @@ export const findPathReason = (pathLike, cwd, root) => {
 // 一覧を出すコマンド（ls・find・Get-ChildItem）で infra のフォルダを選び、パイプや find -exec で
 // 写すコマンドに渡すのも止める。
 // 限界：変数で組み立てたパス、cd で infra に入ってから相対のパスで写す（`cd infra && cp -r classic …`）、
-// 空白を含むパスを引用符でくくったもの（空白で分けて読む）などは見抜けない（レビュー2回目で直さないとした）。
+// 空白を含むパスを引用符でくくったもの（空白で分けて読む）などは見抜けない。
 
 // 写すコマンド（最後の引数が写す先）と、固めるコマンド（引数はどれも写す元になりうる）
 const COPY_VERBS = new Set(["cp", "copy-item", "copy", "cpi", "xcopy", "rsync", "scp"]);
@@ -77,7 +77,7 @@ const ROBOCOPY_LIST_FLAGS = new Set(["/xf", "/xd"]);
 const stripQuotes = (token) => token.replace(/^["'`]+|["'`]+$/g, "");
 
 // 写す元に infra が入る親のフォルダ（リポジトリの根、.claude、作業場所の置き場・作業場所）か
-// レビュー1回目：`cp -r . tmp/x`・`tar -czf x.tgz .`・`cp -r .claude/worktrees/SC3-19 tmp/x` が通った
+// `cp -r . tmp/x`・`tar -czf x.tgz .`・`cp -r .claude/worktrees/SC3-19 tmp/x` が通った
 const containsInfra = (absolute, root) => {
   const rel = toSlash(path.relative(root, absolute)).toLowerCase();
   if (rel === "" || rel === ".claude" || /^\.claude\/worktrees(\/[^/]+)?$/.test(rel)) return true;

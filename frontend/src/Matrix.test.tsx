@@ -13,7 +13,7 @@ import matrixJson from "./fixtures/matrix.json";
 import { like } from "./like";
 import { Matrix } from "./Matrix";
 
-// docs/test-plans/SC3-11.md の #12〜#16。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-11.md の #12〜#16。応答の形は、API の実際の応答から取る
 const real = matrixJson as MatrixView;
 const ITEMS = [
   like(real.items[0]!, { id: 11, code: "SB", title: "セキュアブート" }),
@@ -171,7 +171,7 @@ describe("一括確認マトリクス", () => {
     expect(within(tr).getByText("承認済みの版なし")).toBeTruthy();
   });
 
-  // SC3-17 画面 C1：絞り込みは API に条件を渡して読み直す（決めたこと Q）。画面では絞らない
+  // SC3-17 画面 C1：絞り込みは API に条件を渡して読み直す。画面では絞らない
   it("画面 C1 条件を変えると、その条件で API を読み直し、応答の行をそのまま出す", async () => {
     const fetchMock = stubMatrixServer();
     renderMatrix();
@@ -288,13 +288,13 @@ describe("一括確認マトリクス", () => {
     const anchor = click.mock.contexts[0] as HTMLAnchorElement;
     expect(anchor.download).toBe("matrix.csv");
     expect(anchor.href).toBe("blob:matrix");
-    // 取り消しはクリックの少しあと（レビュー1回目の1）
+    // 取り消しはクリックの少しあと
     await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:matrix"), {
       timeout: 3000,
     });
   });
 
-  // SC3-17 レビュー1回目の1・3：ブラウザによっては、クリックのあとで保存のための読み込みが始まる。
+  // ブラウザによっては、クリックのあとで保存のための読み込みが始まる。
   // 一時的な住所をすぐ取り消すと保存されない。また、画面に置いていないリンクの click を無視するブラウザがある
   it("画面 C2 保存のリンクは画面に置いてから押し、一時的な住所はクリックのあとで取り消す", async () => {
     stubMatrixServer();
@@ -331,7 +331,7 @@ describe("一括確認マトリクス", () => {
     expect(anchor.isConnected).toBe(false);
   });
 
-  // SC3-17 レビュー1回目の2：条件を変えた取り直しの間・失敗のとき、前の条件の行を新しい条件の下に出さない
+  // 条件を変えた取り直しの間・失敗のとき、前の条件の行を新しい条件の下に出さない
   it("画面 C1 条件を変えた取り直しが失敗したら、前の条件の行を出さない", async () => {
     const fetchMock = stubMatrixServer();
     renderMatrix();
@@ -359,7 +359,7 @@ describe("一括確認マトリクス", () => {
     await waitFor(() => expect(partNos()).toEqual(["DMY-B001", "DMY-B004"]));
   });
 
-  // SC3-17 レビュー2回目の1：条件を変えた取り直しが 403・404 でも、条件の欄は残し、ほかの条件に戻せる
+  // 条件を変えた取り直しが 403・404 でも、条件の欄は残し、ほかの条件に戻せる
   it.each([403, 404])(
     "画面 C1 条件を変えた取り直しが %i でも、条件の欄を残し、前の条件に戻せる",
     async (status) => {
@@ -390,7 +390,7 @@ describe("一括確認マトリクス", () => {
     },
   );
 
-  // SC3-17 レビュー1回目の4：前の CSV の失敗の表示を、条件を変えたあとに残さない
+  // 前の CSV の失敗の表示を、条件を変えたあとに残さない
   it("画面 C2 CSV の出力の失敗の表示は、条件を変えると消える", async () => {
     const fetchMock = stubMatrixServer();
     renderMatrix();
@@ -408,7 +408,7 @@ describe("一括確認マトリクス", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // SC3-17 レビュー1回目の5：ログインし直したら、前の人の応答から作った選択肢を使わない
+  // ログインし直したら、前の人の応答から作った選択肢を使わない
   it("画面 C1 ログインが変わったら、サプライヤの選択肢を作り直す", async () => {
     const fetchMock = stubMatrixServer();
     const { rerender } = renderMatrix();

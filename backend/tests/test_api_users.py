@@ -65,7 +65,7 @@ NEW = {"email": "new-user@example.com", "password": NEW_PASSWORD, "role": "edito
 
 def full_body(api: Api) -> dict:
     # ダミーデータの版は全部の項目が入力済みなので、1項目の保存でも申請できる。
-    # 中身の印（SC3-51）は ECU ごとに違うので外し、Api.put に保存先の印を付けさせる
+    # 中身の印は ECU ごとに違うので外し、Api.put に保存先の印を付けさせる
     return {"entries": draft_body(api.session)["entries"]}
 
 
@@ -717,7 +717,7 @@ def test_overlap_is_not_reported_as_duplicate_email(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # DynamoDB で同じ会社への同時の登録が断られたとき（一意の印ではなく版の条件）、
-    # 「メールアドレスは使われています」と言わない（SC3-22 のレビュー2回目の指摘3）
+    # 「メールアドレスは使われています」と言わない
     from app.api import users
     from app.repository import Overlapped
 
@@ -1188,7 +1188,7 @@ def test_change_password_extra_fields_are_422(api: Api, extra: dict) -> None:
 def test_twenty_logins_at_once_check_the_password_ten_times(
     concurrent_engine: Engine,
 ) -> None:
-    """同時に送っても、照合の結果を使うのは10回まで（SC3-36。先に数えてから照合する）"""
+    """同時に送っても、照合の結果を使うのは10回まで（先に数えてから照合する）"""
     # 同じ DB の前のテストが入力者を止めたまま残すので、失敗の数を 0 から始める
     user_id = with_password(concurrent_engine)
     client = client_on(concurrent_engine)
@@ -1239,7 +1239,7 @@ def with_password(engine: Engine) -> int:
 def test_right_password_is_refused_while_ten_checks_are_running(
     concurrent_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """照合の前に数える（SC3-36 の D5）。照合中の10回のあとの11回目は、正しくても断る"""
+    """照合の前に数える。照合中の10回のあとの11回目は、正しくても断る"""
     with_password(concurrent_engine)
     client = client_on(concurrent_engine)
     arrived, release = threading.Semaphore(0), threading.Event()
