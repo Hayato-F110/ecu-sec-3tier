@@ -34,6 +34,7 @@ from app.models import (
 )
 from app.repository import CONFLICT_ERRORS, Repository
 from app.schemas import (
+    ApproveIn,
     AssessmentOut,
     AssessmentView,
     DraftIn,
@@ -354,6 +355,17 @@ def not_own_work(repo: Repository, assessment: Assessment, user: User) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=reason)
 
 
+def same_as_seen(repo: Repository, assessment: Assessment, revision: str) -> None:
+    """承認者が見ていた中身と、今の中身が同じか。違えば 409。
+    差し戻しと再申請をはさむと、版の番号も状態（承認待ち）も同じまま中身だけが変わる。
+    ECU をロックしたあとに呼ぶ（比べてから確定するまでの間に書き換えられないように）"""
+    if revision != revision_of(assessment.ecu_id, assessment, repo.entries(assessment.id)):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="版の中身が変わりました。今の内容を確かめてから、もう一度操作してください",
+        )
+
+
 def commit_with_log(
     repo: Repository, user: User, action: str, assessment: Assessment, request: Request
 ) -> None:
@@ -389,13 +401,13 @@ def submit(
 
 
 @router.post("/{ecu_id}/approve", response_model=AssessmentView)
-def approve(
-    target: Approver, repo: Repo, request: Request, body: NoFieldsIn | None = None
-) -> AssessmentView:
-    """承認。メーカーの確認状況は「未確認」から始める"""
+def approve(body: ApproveIn, target: Approver, repo: Repo, request: Request) -> AssessmentView:
+    """承認。メーカーの確認状況は「未確認」から始める。
+    本文の revision は、承認者が見ていた応答の印（今の中身と違えば 409）"""
     ecu, user = target
     current = locked_open_version(repo, ecu, user, "pending", "承認待ちの版がありません")
     not_own_work(repo, current, user)
+    same_as_seen(repo, current, body.revision)
     # 承認待ちのあいだに対策項目が増えることがあるので、承認でも確かめ直す
     # （空のセルのまま承認しない）。職務分離（403）のあと
     if not is_complete(repo, current):
@@ -414,6 +426,7 @@ def reject(body: RejectIn, target: Approver, repo: Repo, request: Request) -> As
     ecu, user = target
     current = locked_open_version(repo, ecu, user, "pending", "承認待ちの版がありません")
     not_own_work(repo, current, user)
+    same_as_seen(repo, current, body.revision)
     current.status = "rejected"
     current.reject_reason = body.reason
     commit_with_log(repo, user, "reject", current, request)
