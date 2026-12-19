@@ -10,6 +10,7 @@ import type {
   VersionView,
 } from "./api";
 import { Comments } from "./Comments";
+import { like } from "./like";
 
 // docs/test-plans/SC3-17.md の B（画面 B1・B2）。前の承認済みの版との差分と、前の版のコメント
 
@@ -131,7 +132,10 @@ describe("画面 B1：承認者は、前の承認済みの版との差分を見�
 
   it("前の承認済みの版がなければ「初めての承認」と出し、版の API を呼ばない", async () => {
     const calls = stubRoutes({
-      "/api/ecus/12/assessment": { ...PENDING, approved_versions: [] },
+      "/api/ecus/12/assessment": like(PENDING, {
+        assessment: { ...PENDING.assessment!, version: 1 },
+        approved_versions: [],
+      }),
     });
     render(<AssessmentForm token="5" ecuId={12} role="approver" />);
     await screen.findByText("初めての承認です（前の承認済みの版はありません）");

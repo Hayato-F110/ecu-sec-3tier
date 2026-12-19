@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
 import assessmentDraft from "./fixtures/assessment-draft.json";
-import { like } from "./like";
+import { approvedOf, like } from "./like";
 
 const real = assessmentDraft as AssessmentView;
 const [FIRST, SECOND] = ["a", "b"].map((c) => c.repeat(64)) as [string, string];
@@ -25,6 +25,7 @@ const view = (
       version: 2,
       status: status as "draft",
     }),
+    approved_versions: approvedOf({ version: 2, status }),
     revision,
     entries: [0, 1].map((i) =>
       like(real.entries[i]!, {
@@ -220,6 +221,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
           version: 3,
           status: "draft",
         }),
+        approved_versions: [1, 2],
       }),
     ],
   ])(
@@ -241,6 +243,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
   const draftOf = (version: number) =>
     like(view(SECOND, ["先の人1", "元2"]), {
       assessment: like(real.assessment!, { id: 9, version, status: "draft" }),
+      approved_versions: approvedOf({ version, status: "draft" }),
     });
 
   it("承認済みの版から始めて、2つ先の版の下書きができていたら、入力を欄に戻さず文で出す", async () => {
