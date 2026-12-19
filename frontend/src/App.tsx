@@ -29,7 +29,7 @@ import { PasswordForm } from "./PasswordForm";
 import { PendingTexts, usePendingTexts, useStore } from "./pendingTexts";
 import { Users } from "./Users";
 
-/** 保存していない入力（変えた行と、そのときの版）と、誰の・どの ECU の入力か（SC3-38） */
+/** 保存していない入力（変えた行と、そのときの版）と、誰の・どの ECU の入力か */
 type Draft = KeptInput & { email: string; ecuId: number };
 
 const sameEmail = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -49,7 +49,7 @@ export const OemCommentsPage = ({
 }: {
   token: string;
   role: string;
-  /** 書きかけのコメントの置き場（SC3-62） */
+  /** 書きかけのコメントの置き場 */
   pending?: PendingTexts;
 }) => {
   const id = toEcuId(useParams().ecuId);
@@ -87,13 +87,13 @@ export const AssessmentPage = ({
 }: {
   token: string;
   email?: string;
-  /** ログインした人の役割（承認フローのボタンの出し分け。SC3-14） */
+  /** ログインした人の役割（承認フローのボタンの出し分け） */
   role?: string;
   /** 預かっている入力。同じ人・同じ ECU のときだけ入力の部品に渡す */
   kept?: Draft | null;
   onRestored?: () => void;
   onDraftChange?: (draft: Draft | null) => void;
-  /** 書きかけのコメントの置き場（SC3-62） */
+  /** 書きかけのコメントの置き場 */
   pending?: PendingTexts;
 }) => {
   const store = useStore(pending);
@@ -167,12 +167,12 @@ export const App = () => {
     email: string;
     path: string;
   } | null>(null);
-  // SC3-38：入力の画面の、保存していない入力（入力の部品が知らせる）。
+  // 入力の画面の、保存していない入力（入力の部品が知らせる）。
   // 401 のときにだけ kept へ写し、同じ人がログインし直したら入力の部品に返す。
   // どちらもメモリーだけに置く（トークンと同じ理由で、ブラウザの保存場所には書かない）
   const liveDraft = useRef<Draft | null>(null);
   const [kept, setKept] = useState<Draft | null>(null);
-  // SC3-62：書きかけのコメントの置き場。401 では残し、同じ人がログインし直したら欄に戻る。
+  // 書きかけのコメントの置き場。401 では残し、同じ人がログインし直したら欄に戻る。
   // ログアウト・別の人のログインでは、置き場ごと作り直す
   const [pending, setPending] = useState(() => new PendingTexts());
   const navigate = useNavigate();
@@ -197,7 +197,7 @@ export const App = () => {
           : { email: now.email, path: here.current },
       );
       // 入力の画面が開いていなければ（liveDraft が null）、まだ戻していない同じ人の入力を残す
-      // （ログインし直した直後にまた 401 になっても失わない。SC3-38 のレビュー2回目）
+      // （ログインし直した直後にまた 401 になっても失わない）
       const draft = liveDraft.current;
       setKept((k) =>
         draft !== null && sameEmail(draft.email, now.email)
@@ -262,6 +262,7 @@ export const App = () => {
 
   return (
     <>
+      {/* 役割で出し分けるのはリンクだけ。開けるかどうかは API が決める */}
       <header>
         <h1>ECU セキュリティ対策状況</h1>
         <p>ログイン中：{email}</p>

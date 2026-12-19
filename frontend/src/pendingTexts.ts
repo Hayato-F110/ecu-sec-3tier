@@ -5,7 +5,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
-/** 書きかけの文の見出し（どの欄の文か）。1つでも違えば別の文として扱う（SC3-62）。
+/** 書きかけの文の見出し（どの欄の文か）。1つでも違えば別の文として扱う。
  *  回答は質問の番号で決まる（質問は1つの版に属する）。version は「前の版の文か」を見るために持つ */
 export type Slot =
   | { kind: "question" | "reason"; ecuId: number; version: number }
@@ -19,8 +19,8 @@ export const slotKey = (slot: Slot) =>
     ? `answer:${slot.ecuId}:${slot.questionId}`
     : `${slot.kind}:${slot.ecuId}:${slot.version}`;
 
-/** 1人分の、書きかけのコメントの置き場（SC3-62）。画面の部品が消えても文が残る。
- *  メモリーだけに置く（PC を共有したときに、前の人の文をブラウザの保存場所に残さない。SC3-38 と同じ）。
+/** 1人分の、書きかけのコメントの置き場。画面の部品が消えても文が残る。
+ *  メモリーだけに置く（PC を共有したときに、前の人の文をブラウザの保存場所に残さない）。
  *  人が替わったら中身を消すのではなく、置き場ごと作り直す（前の人の部品があとから書いても混ざらない） */
 export class PendingTexts {
   readonly email: string;
@@ -58,7 +58,7 @@ export class PendingTexts {
 /** 置き場の中身。書かれるたびに描き直す。
  *  useSyncExternalStore の購読は、欄が画面に出たあとに少し遅れて始まる。その間に書かれると
  *  部品が気づかず、ボタンが押せないままになる。そこで、欄が画面に出るのと同じ処理の中
- *  （useLayoutEffect）でも購読し、すき間をなくす（SC3-97） */
+ *  （useLayoutEffect）でも購読し、すき間をなくす */
 export const usePendingTexts = (store: PendingTexts) => {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   useLayoutEffect(() => store.subscribe(redraw), [store]);

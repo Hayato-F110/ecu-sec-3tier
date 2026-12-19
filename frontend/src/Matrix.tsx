@@ -17,7 +17,7 @@ import { type PendingTexts, useStore } from "./pendingTexts";
 import { ReviewCell } from "./ReviewCell";
 
 /** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるか・どの行が条件に
- *  当たるかは API が決める（SC3-17。決まりを API の1か所に持つ）。画面は条件を送り、
+ *  当たるかは API が決める（決まりを API の1か所に持つ）。画面は条件を送り、
  *  受け取った行をそのまま並べるだけ */
 export const Matrix = ({
   token,
@@ -27,7 +27,7 @@ export const Matrix = ({
   token: string;
   /** ログインした人の役割。確認のボタンを出し分けるだけで、できるかどうかは API が決める */
   role?: string;
-  /** 書きかけの理由の置き場。上の部品が持つ（絞り込み・ページの移動・期限切れでも残る。SC3-62） */
+  /** 書きかけの理由の置き場。上の部品が持つ（絞り込み・ページの移動・期限切れでも残る） */
   pending?: PendingTexts;
 }) => {
   const store = useStore(pending);
@@ -35,7 +35,7 @@ export const Matrix = ({
   const [review, setReview] = useState<"" | ReviewStatus>("");
   const [item, setItem] = useState<"" | EntryStatus>("");
   // 読んだ表と失敗は、どのログイン・条件のものかと一緒に持つ。今の条件と違う表は出さない
-  // （条件を変えた取り直しの間や失敗のときに、前の条件の行を新しい条件の下に出さない。SC3-17 レビュー1回目の2）
+  // （条件を変えた取り直しの間や失敗のときに、前の条件の行を新しい条件の下に出さない）
   const key = JSON.stringify([token, supplier, review, item]);
   const [loaded, setLoaded] = useState<{
     key: string;
@@ -47,14 +47,14 @@ export const Matrix = ({
   // 増えるたびに読み直す（確認のあと）
   const [reload, setReload] = useState(0);
   // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）。
-  // ログインが変わったら作り直す（前の人の応答から作った選択肢を使わない。レビュー1回目の5）
+  // ログインが変わったら作り直す（前の人の応答から作った選択肢を使わない）
   const [suppliers, setSuppliers] = useState<{
     token: string;
     list: [number, string][];
   }>({ token, list: [] });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
-  // 確認が 404 で断られた理由。その行は消えるので、表の上に出す（SC3-63）
+  // 確認が 404 で断られた理由。その行は消えるので、表の上に出す
   const [goneError, setGoneError] = useState<unknown>(null);
 
   useEffect(() => {
@@ -80,7 +80,7 @@ export const Matrix = ({
         if (!active) return;
         // 同じ条件の一時的な失敗では、前に読んだ表と書きかけの理由を残す。
         // 403・404 で消すのは、同じ条件の表だけ（ほかの条件の表は、今の条件の下にもともと出さない。
-        // 全部消すと条件の欄も消え、ほかの条件に戻せない。SC3-17 レビュー2回目の1）
+        // 全部消すと条件の欄も消え、ほかの条件に戻せない）
         if (isHidden(e)) setLoaded((prev) => (prev?.key === key ? null : prev));
         setFailed({ key, error: e });
       },
@@ -94,7 +94,7 @@ export const Matrix = ({
   const fresh = loaded?.key === key; // 表が今のログイン・条件のものか
   const error = failed?.key === key ? failed.error : null;
   const supplierList = suppliers.token === token ? suppliers.list : [];
-  // 条件を変えたら、前の CSV の失敗の表示を消す（レビュー1回目の4）
+  // 条件を変えたら、前の CSV の失敗の表示を消す
   const changeFilter = (apply: () => void) => {
     setExportError(null);
     setGoneError(null);
@@ -154,6 +154,7 @@ export const Matrix = ({
 
   return (
     <>
+      {/* 絞り込みの条件。変えるたびに API から読み直す */}
       <div className="filters">
         <label>
           サプライヤ

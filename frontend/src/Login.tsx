@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 
 import { ApiError, login, messageOf, type Session } from "./api";
 
-// 回数の制限（SC3-36）で止まっているときも同じ文。止まっていることは区別して知らせない
+// 回数の制限で止まっているときも同じ文。止まっていることは区別して知らせない
 const FAILED =
   "メールアドレスかパスワードが違います。続けて間違えたときは、10分待ってから試してください";
 
