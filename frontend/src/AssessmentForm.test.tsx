@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AssessmentForm } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
 import assessmentDraft from "./fixtures/assessment-draft.json";
-import { like } from "./like";
+import { approvedOf, like, withVersions } from "./like";
 
 // 応答の形は、API の実際の応答（SC3-30）から取る。このテストで見る値だけを上書きする
 const real = assessmentDraft as AssessmentView;
@@ -17,6 +17,7 @@ const entry = (
 const base: AssessmentView = {
   ...real,
   assessment: like(real.assessment!, { id: 7, version: 2 }),
+  approved_versions: [1],
   entries: [
     entry(0, {
       status: "done",
@@ -36,8 +37,12 @@ const base: AssessmentView = {
     }),
   ],
 };
+/** 承認済みの版の一覧は、重ねた版に合わせる */
 const view = (overrides: Partial<AssessmentView> = {}): AssessmentView =>
-  like(base, overrides);
+  like(base, {
+    approved_versions: approvedOf({ ...base, ...overrides }.assessment),
+    ...overrides,
+  });
 
 type Reply = { status: number; body: unknown };
 /** 呼ばれた順に応答を返す fetch（1回目は取得、2回目は保存） */
@@ -47,7 +52,7 @@ const stubFetch = (...replies: Reply[]) => {
     const reply = queue.shift() ?? { status: 500, body: {} };
     return new Response(JSON.stringify(reply.body), { status: reply.status });
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", withVersions(fetchMock));
   return fetchMock;
 };
 
@@ -634,7 +639,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー1回目）",
       void input;
       return new Promise<Response>((resolve) => pendingReplies.push(resolve));
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", withVersions(fetchMock));
     return {
       fetchMock,
       reply: (i: number, body: unknown, status = 200) =>
@@ -762,7 +767,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
         ? Promise.resolve(new Response(JSON.stringify(first), { status: 200 }))
         : new Promise<Response>((resolve) => replies.push(resolve));
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", withVersions(fetchMock));
     return (body: unknown) =>
       act(() => replies.shift()!(new Response(JSON.stringify(body))));
   };

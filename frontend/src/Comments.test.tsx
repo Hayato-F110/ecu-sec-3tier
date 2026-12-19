@@ -7,7 +7,7 @@ import type { CommentsView } from "./api";
 import { Comments } from "./Comments";
 import changeRequestJson from "./fixtures/comments-change-request.json";
 import commentsJson from "./fixtures/comments-editor.json";
-import { like } from "./like";
+import { like, withVersions } from "./like";
 
 // docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答（SC3-30）から取る
 const real = commentsJson as CommentsView;
@@ -18,6 +18,7 @@ const VIEW: CommentsView = like(real, {
   ecu_name: "ゲートウェイ ECU",
   part_no: "DMY-A001",
   version: 2,
+  approved_versions: [1, 2],
   items: [
     { id: 11, code: "SB", title: "セキュアブート" },
     { id: 12, code: "SECOC", title: "メッセージ認証" },
@@ -63,22 +64,24 @@ const stubApi = (view: unknown = VIEW, postStatus = 200, detail = "理由") => {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      calls.push({
-        url,
-        method,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      });
-      if (method === "GET") return new Response(JSON.stringify(view));
-      if (url.endsWith("/read"))
-        return new Response(JSON.stringify({ unread_count: 0 }));
-      return new Response(
-        JSON.stringify(postStatus === 200 ? { id: 99 } : { detail }),
-        { status: postStatus },
-      );
-    }),
+    withVersions(
+      vi.fn<typeof fetch>(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({
+          url,
+          method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        });
+        if (method === "GET") return new Response(JSON.stringify(view));
+        if (url.endsWith("/read"))
+          return new Response(JSON.stringify({ unread_count: 0 }));
+        return new Response(
+          JSON.stringify(postStatus === 200 ? { id: 99 } : { detail }),
+          { status: postStatus },
+        );
+      }),
+    ),
   );
   return calls;
 };
@@ -324,13 +327,15 @@ describe("コメント", () => {
 const stubGets = (gets: (() => Response)[]) => {
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (_input, init) => {
-      if ((init?.method ?? "GET") !== "GET")
-        return new Response(JSON.stringify({}));
-      const next = gets.shift();
-      if (next === undefined) throw new Error("決めた数より多く読んだ");
-      return next();
-    }),
+    withVersions(
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if ((init?.method ?? "GET") !== "GET")
+          return new Response(JSON.stringify({}));
+        const next = gets.shift();
+        if (next === undefined) throw new Error("決めた数より多く読んだ");
+        return next();
+      }),
+    ),
   );
 };
 
@@ -426,8 +431,14 @@ describe("コメント（レビュー1回目の直し）", () => {
     },
   );
 
+  const THREE = like(TWO, {
+    version: 3,
+    approved_versions: [1, 2, 3],
+    threads: [],
+  });
+
   it("版が変わったら、前の版について書いた質問を残さない", async () => {
-    stubGets([ok(TWO), ok({ ...TWO, version: 3, threads: [] })]);
+    stubGets([ok(TWO), ok(THREE)]);
     show("reviewer");
     fireEvent.change(await screen.findByLabelText("質問"), {
       target: { value: "版2についての質問" },
@@ -439,7 +450,7 @@ describe("コメント（レビュー1回目の直し）", () => {
   });
 
   it("上の部品が知らせたら（版の承認など）、読み直す", async () => {
-    stubGets([ok(TWO), ok({ ...TWO, version: 3, threads: [] })]);
+    stubGets([ok(TWO), ok(THREE)]);
     const page = (refresh: number) => (
       <Comments token="t" ecuId={3} role="approver" refresh={refresh} />
     );
@@ -460,7 +471,14 @@ describe("コメント（レビュー1回目の直し）", () => {
 
   it("承認済みの版がないときも、読み直せて、失敗したら理由を出す", async () => {
     stubGets([
-      ok({ ...TWO, version: null, items: [], threads: [] }),
+      ok(
+        like(TWO, {
+          version: null,
+          approved_versions: [],
+          items: [],
+          threads: [],
+        }),
+      ),
       fail(502),
       ok(TWO),
     ]);
