@@ -7,7 +7,7 @@ name: audit
 on:
   pull_request: # PR を出した・更新したとき
   schedule: # 変更がなくても、新しく公開された脆弱性に気づくため週1回
-    - cron: "17 7 * * 1" # 月曜 7:17（毎時0分は混んで遅れやすいので、ずらす）
+    - cron: "0 17 * * 6" # 土曜 17:00（オーナーが決めた時刻。毎時0分は混むと遅れて始まることがある）
       timezone: "Asia/Tokyo"
   workflow_dispatch: # 手で起動する
 
