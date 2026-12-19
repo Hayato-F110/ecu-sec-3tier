@@ -20,11 +20,19 @@ from app.seed import seed
 
 
 def with_revision(client: Any, path: str, body: object, headers: dict) -> object:
-    """下書きの保存の本文に、今の中身の印を足す（画面が、読んだ応答の印を送るのと同じ。SC3-51）。
-    印を書いた本文・読めない ECU はそのまま（印の誤りは test_api_save_conflict.py で確かめる）"""
-    if not path.endswith("/draft") or not isinstance(body, dict) or "revision" in body:
+    """下書きの保存・承認・差し戻しの本文に、今の中身の印を足す（画面が、読んだ応答の印を送るのと同じ）。
+    印を書いた本文はそのまま（印の誤りは test_api_save_conflict.py・test_api_approve_conflict.py で
+    確かめる）"""
+    base, _, action = path.rpartition("/")
+    if action == "approve" and body is None:
+        body = {}
+    if (
+        action not in ("draft", "approve", "reject")
+        or not isinstance(body, dict)
+        or "revision" in body
+    ):
         return body
-    res = client.get(path.removesuffix("draft") + "assessment", headers=headers)
+    res = client.get(f"{base}/assessment", headers=headers)
     # 読めない人（他社・権限なし）にも、形は正しい印を付ける。形の誤り（422）で先に断られない
     revision = res.json().get("revision") if res.status_code == 200 else "0" * 64
     return body | {"revision": revision}
@@ -71,8 +79,10 @@ class Api:
         email: str | None = None,
         headers: dict | None = None,
     ):
-        """body が None なら本文なしで送る（申請・承認は本文なしで呼ぶ）"""
-        return self.client.post(path, json=body, headers=headers or self.headers(email))
+        """body が None なら本文なしで送る（申請は本文なしで呼ぶ。承認には今の印を足す）"""
+        headers = headers or self.headers(email)
+        body = with_revision(self.client, path, body, headers)
+        return self.client.post(path, json=body, headers=headers)
 
 
 def sql_api(client: Any, session: Session) -> Api:

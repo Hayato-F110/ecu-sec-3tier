@@ -461,7 +461,8 @@ export const AssessmentForm = ({
   if (answerNotice && !unsentAnswer) setAnswerNotice(false);
   const onApprove = () => {
     setAnswerNotice(unsentAnswer);
-    if (!unsentAnswer) actOnSaved(() => approveAssessment(token, ecuId));
+    if (!unsentAnswer)
+      actOnSaved(() => approveAssessment(token, ecuId, view.revision));
   };
 
   return (
@@ -478,7 +479,8 @@ export const AssessmentForm = ({
       )}
       {role === "approver" && status === "pending" && (
         <VersionDiff
-          key={`${view.assessment?.id}`}
+          // 中身が変わったら作り直す（差分の表は、同じ目印の間は読んだ中身のまま）
+          key={view.revision}
           token={token}
           ecuId={ecuId}
           before={previous}
@@ -627,7 +629,9 @@ export const AssessmentForm = ({
           <button
             type="button"
             onClick={() =>
-              actOnSaved(() => rejectAssessment(token, ecuId, reason))
+              actOnSaved(() =>
+                rejectAssessment(token, ecuId, reason, view.revision),
+              )
             }
             disabled={busy || reason.trim() === ""}
           >

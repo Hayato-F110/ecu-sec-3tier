@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Assessment, AssessmentEntry, AuditLog, Ecu, MeasureItem, User
-from tests.api_helpers import Api
+from tests.api_helpers import Api, with_revision
 from tests.test_api_ecus import (
     A_ADMIN,
     A_APPROVER,
@@ -238,8 +238,11 @@ def test_missing_reject_reason_is_422(api: Api) -> None:
 def test_lone_surrogate_in_reason_is_422(api: Api) -> None:
     ecu = api.ecu(PENDING)
     headers = {**api.headers(A_APPROVER), "Content-Type": "application/json"}
-    res = api.client.post(url(ecu, "reject"), content='{"reason":"\\ud800"}', headers=headers)
+    content = '{"reason":"\\ud800","revision":"' + "0" * 64 + '"}'
+    res = api.client.post(url(ecu, "reject"), content=content, headers=headers)
     assert res.status_code == 422
+    # 断った理由は、印ではなく理由の欄だけ
+    assert [e["loc"] for e in res.json()["detail"]] == [["body", "reason"]]
 
 
 def test_reason_of_exactly_2000_chars_is_ok(api: Api) -> None:
@@ -332,7 +335,9 @@ def test_workflow_audit_log(api: Api, part_no: str, action: str, email: str) -> 
     client = TestClient(app, client=("203.0.113.5", 50000))
     ecu = api.ecu(part_no)
     body = {"reason": REASON} if action == "reject" else None
-    res = client.post(url(ecu, action), json=body, headers=api.headers(email))
+    headers = api.headers(email)
+    body = with_revision(client, url(ecu, action), body, headers)
+    res = client.post(url(ecu, action), json=body, headers=headers)
     assert res.status_code == 200, res.text
 
     log = last_log(api.session)
@@ -367,9 +372,8 @@ def test_only_approver_can_review(api: Api, email: str, action: str) -> None:
 
 
 @pytest.mark.parametrize("body", [None, {}])
-def test_submit_and_approve_accept_no_body_or_empty(api: Api, body: object) -> None:
+def test_submit_accepts_no_body_or_empty(api: Api, body: object) -> None:
     assert submit(api, api.ecu(DRAFT), body=body).status_code == 200
-    assert approve(api, api.ecu(PENDING), body=body).status_code == 200
 
 
 @pytest.mark.parametrize("extra", [{"submitted_by": 1}, {"approved_by": 1}, {"status": "approved"}])

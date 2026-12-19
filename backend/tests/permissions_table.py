@@ -120,8 +120,12 @@ def ecu_probes_v1(s: Session) -> list[Params]:
     return [params | {"version": 1} for params in ecu_probes(s)]
 
 
-def reject_body(_s: Session) -> dict:
-    return {"reason": "権限のテスト"}
+def approve_body(s: Session) -> dict:
+    return {"revision": open_revision(s, ecu_pending(s))}
+
+
+def reject_body(s: Session) -> dict:
+    return approve_body(s) | {"reason": "権限のテスト"}
 
 
 def ecu_unreviewed(s: Session) -> Params:
@@ -145,18 +149,18 @@ def read_body(_s: Session) -> dict:
 def draft_body(s: Session) -> dict:
     first_item = s.scalars(select(MeasureItem.id).order_by(MeasureItem.sort_order)).first()
     entries = [{"item_id": first_item, "status": "done", "evidence": "権限のテスト"}]
-    return {"entries": entries, "revision": draft_revision(s)}
+    return {"entries": entries, "revision": open_revision(s, ecu_own(s))}
 
 
-def draft_revision(s: Session) -> str:
-    """ecu_own の ECU の、今の中身の印（SC3-51）"""
+def open_revision(s: Session, params: Params) -> str:
+    """作業中の版の、今の中身の印"""
     from app.api.ecus import revision_of
     from app.repository import SqlRepository
 
-    repo, ecu_id = SqlRepository(s), ecu_own(s)["ecu_id"]
-    draft = repo.open_version(ecu_id)
-    assert draft is not None
-    return revision_of(ecu_id, draft, repo.entries(draft.id))
+    repo, ecu_id = SqlRepository(s), params["ecu_id"]
+    version = repo.open_version(ecu_id)
+    assert version is not None
+    return revision_of(ecu_id, version, repo.entries(version.id))
 
 
 def no_params(_s: Session) -> Params:
@@ -333,6 +337,7 @@ ROUTES: tuple[Route, ...] = (
         foreign=ecu_foreign,
         missing=ecu_missing,
         probes=ecu_probes,
+        body=approve_body,
     ),
     Route(
         "POST",

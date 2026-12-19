@@ -470,11 +470,13 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
         approver_id = s.scalars(select(User.id).where(User.email == A_APPROVER)).one()
         assert submitter != approver_id
     results: list[int] = []
-    thread = threading.Thread(
-        target=lambda: results.append(
-            client.post(f"/api/ecus/{ecu_id}/approve", headers=approver).status_code
-        )
-    )
+    url = f"/api/ecus/{ecu_id}"
+
+    def review(action: str, body: dict):
+        sent = with_revision(client, f"{url}/{action}", body, approver)
+        return client.post(f"{url}/{action}", json=sent, headers=approver)
+
+    thread = threading.Thread(target=lambda: results.append(review("approve", {}).status_code))
     with concurrent_engine.connect() as holder:
         # 監査ログへの書き込みを止める：確かめ（全項目）が終わり、書き込みで待つ
         holder.execute(text("LOCK TABLE audit_logs IN SHARE MODE"))
@@ -494,7 +496,6 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
     rows = client.get("/api/matrix", headers=reviewer).json()["rows"]
     row = next(r for r in rows if r["ecu_id"] == ecu_id)
     assert next(c["status"] for c in row["cells"] if c["item_id"] == new_item) is None
-    url = f"/api/ecus/{ecu_id}"
     partial = {"entries": [e for e in body["entries"] if e["item_id"] != new_item]}
 
     def save(entries: dict) -> int:
@@ -508,9 +509,9 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
     # 登録が先に確定していれば、承認は 409 で承認待ちのまま。差し戻しはできる（SC3-53）
     late = {"code": "LATE", "title": "後", "description": "x", "sort_order": 901}
     assert client.post(ITEMS, json=late, headers=admin).status_code == 200
-    assert client.post(f"{url}/approve", headers=approver).status_code == 409
+    assert review("approve", {}).status_code == 409
     assert client.get(f"{url}/assessment", headers=approver).json()["can_reject"] is True
-    res = client.post(f"{url}/reject", json={"reason": "項目が増えた"}, headers=approver)
+    res = review("reject", {"reason": "項目が増えた"})
     assert res.status_code == 200
 
 
@@ -539,7 +540,11 @@ def test_registration_and_other_work_do_not_block_each_other(
             headers=h[A_EDITOR],
         ),
         lambda i: client.post(f"{url}/submit", headers=h[A_EDITOR]),
-        lambda i: client.post(f"{url}/approve", headers=h[A_APPROVER]),
+        lambda i: client.post(
+            f"{url}/approve",
+            json=with_revision(client, f"{url}/approve", {}, h[A_APPROVER]),
+            headers=h[A_APPROVER],
+        ),
         lambda i: client.post(f"{url}/comments", json=question, headers=h[OEM_REVIEWER]),
     ]
     statuses: list[int] = []

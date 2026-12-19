@@ -345,14 +345,19 @@ const postWorkflow = (
 export const submitAssessment = (token: string, ecuId: number) =>
   postWorkflow(token, ecuId, "submit");
 
-export const approveAssessment = (token: string, ecuId: number) =>
-  postWorkflow(token, ecuId, "approve");
+/** 承認・差し戻しの revision は、承認者が見ていた応答の印（今の中身と違えば 409） */
+export const approveAssessment = (
+  token: string,
+  ecuId: number,
+  revision: string,
+) => postWorkflow(token, ecuId, "approve", { revision });
 
 export const rejectAssessment = (
   token: string,
   ecuId: number,
   reason: string,
-) => postWorkflow(token, ecuId, "reject", { reason });
+  revision: string,
+) => postWorkflow(token, ecuId, "reject", { reason, revision });
 
 const postJson = <T>(token: string, path: string, body: unknown) =>
   request<T>(token, path, {
