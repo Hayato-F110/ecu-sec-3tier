@@ -1,9 +1,9 @@
-"""コメント（質問・回答）と既読（サプライヤとメーカーの両方が呼ぶ。docs/test-plans/SC3-15.md）。
+"""コメント（質問・回答）と既読（サプライヤとメーカーの両方が呼ぶ）。
 
 守りの決まり（CLAUDE.md）：
 - 会社ごとの絞り込みは app/deps.py の visible_ecu（サプライヤは自社の ECU だけ。
   他社も存在しない番号も同じ 404。メーカーは全社）
-- コメントは最新の承認済みの版に付ける（決めたこと1）。質問・回答は状態を変えない
+- コメントは最新の承認済みの版に付ける。質問・回答は状態を変えない
 - 書いた人は、ログインした本人。返すのは会社の名前だけ（メールアドレス・利用者の番号は返さない）
 - 質問・回答は監査ログに残す（本文は入れない）
 
@@ -49,7 +49,7 @@ def get_comments(
     version: Annotated[int | None, Query(gt=0, le=BIGINT_MAX)] = None,
 ) -> CommentsView:
     """承認済みの版のコメント。version がなければ最新の承認済みの版。読むだけで、既読にはしない。
-    前の版（SC3-57）は読むだけで、未読の印を付けない（未読は最新の版だけ。決めたこと L）。
+    前の版は読むだけで、未読の印を付けない（未読は最新の版だけ）。
     承認済みでない版・ない版は、ない ECU と同じ 404（中身も有無も見せない）"""
     latest = latest_approved(repo, ecu.id)
     current = latest if version is None else approved_version(repo, ecu.id, version)

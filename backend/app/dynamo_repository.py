@@ -1,4 +1,4 @@
-"""DynamoDB 用の読み書きの層（SC3-22 の L1。キー設計は docs/dynamodb-design.md）。
+"""DynamoDB 用の読み書きの層。キー設計と、文の中の K1〜K7 は docs/dynamodb-design.md。
 
 PostgreSQL 用（app/repository.py の SqlRepository）と同じ関数を持ち、同じ入れ物（app/models.py の
 User・Ecu など）を返す。API は入れ物の欄を書き換えて commit を呼ぶので、この層は次のように動く。
@@ -50,7 +50,7 @@ _de = TypeDeserializer()
 
 # 取引に入れられる件数の上限（出典：https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html）
 MAX_TRANSACTION_ITEMS = 100
-# ログインの失敗を数えるとき、同時の要求と重なってやり直す回数の上限（SC3-36）
+# ログインの失敗を数えるとき、同時の要求と重なってやり直す回数の上限
 COUNT_RETRIES = 20
 # まとめ読み（BatchGetItem）は1回に100件まで。混雑で残りが返ったら、間隔を倍にしながら読み直す
 # 出典：https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html
@@ -131,7 +131,7 @@ def user_key(user_id: int) -> tuple[str, str]:
 
 
 def login_key(user_id: int) -> tuple[str, str]:
-    """ログインの失敗の数（SC3-36）。利用者の本体（META）とは別の項目にする"""
+    """ログインの失敗の数。利用者の本体（META）とは別の項目にする"""
     return f"USER#{user_id}", "LOGIN"
 
 
@@ -247,7 +247,7 @@ class DynamoRepository:
         self._checked: dict[tuple[str, str], int] = {}
         # commit のあとに書く既読（何度書いても同じ。取引の件数の上限に入れない）
         self._reads: list[dict] = []
-        # commit のあとに、ログインの失敗の数を 0 に戻す利用者と、その人が何回目か（SC3-36）
+        # commit のあとに、ログインの失敗の数を 0 に戻す利用者と、その人が何回目か
         self._logins_to_clear: list[tuple[int, int]] = []
         # commit のあとに、ログインの止めを解く利用者（取引が確定したときだけ解く）
         self._logins_to_unlock: list[int] = []
@@ -260,7 +260,7 @@ class DynamoRepository:
         self._now: datetime | None = None
 
     def _forget_reads(self) -> None:
-        """同じ要求の中で使い回すために覚えた読み取り（SC3-85）を捨てる。確定・取り消しで全部、
+        """同じ要求の中で使い回すために覚えた読み取りを捨てる。確定・取り消しで全部、
         ECU のロックでその ECU の分を捨てる（ロックの間に増えた版を見落とさないため）。
         すでに読んだ版の中身は、読み直しても最初に読んだもののまま（_remember）。その間にほかの
         要求が変えていれば、書き込みのときに版の番号（rev）の条件で断られる"""
@@ -346,7 +346,7 @@ class DynamoRepository:
         )
 
     def _append_audit(self, log: AuditLog) -> None:
-        """監査ログは別の表に、追加だけ（書き換えない。L4）"""
+        """監査ログは別の表に、追加だけ（書き換えない）"""
         item = {"PK": "AUDIT", "SK": pad(log.id), **to_fields(log)}
         self._pending.append(
             {
@@ -453,6 +453,7 @@ class DynamoRepository:
             loaded.rev = 1 if loaded.rev == NEW else loaded.rev + 1
         if self._reads:
             self._write_reads()
+        # ログインの失敗の数は、別の項目なので取引のあとに書く
         for user_id, attempt in self._logins_to_clear:
             self._clear_login(user_id, attempt)
         self._logins_to_clear = []
@@ -586,7 +587,7 @@ class DynamoRepository:
             return None
         return user
 
-    # ---- ログインの失敗の数（SC3-36） ----
+    # ---- ログインの失敗の数 ----
 
     def _update_login(
         self, user_id: int, update: str, values: dict[str, Any], condition: str | None = None
@@ -710,7 +711,7 @@ class DynamoRepository:
         # 読めなかった人を「止まっていない」と見せない
         raise RuntimeError("DynamoDB の混雑で、まとめ読みが終わらなかった")
 
-    # ---- 監査ログ（別の表。L4） ----
+    # ---- 監査ログ（別の表） ----
 
     def add_audit_log(
         self, *, user_id: int | None, action: str, target: str, ip: str | None
@@ -849,6 +850,7 @@ class DynamoRepository:
         )
         self._put_new(ecu_key(supplier_id, ecu.id), ecu, self._ecu_index(ecu))
         self._ecu_companies[ecu.id] = supplier_id
+        # ECU の番号だけから会社の番号を引くための項目（本体のキーには会社の番号が要る）
         self._pending.append(
             {
                 "Put": {
@@ -910,6 +912,7 @@ class DynamoRepository:
                 self._version_keys[row.id] = key
         return sorted(rows, key=lambda a: a.version)
 
+    # 承認済み・最新などの絞り込みは、読んだ版の一覧から選ぶ（索引を増やさない）
     def _approved(self, ecu_id: int) -> list[Assessment]:
         return [a for a in self._versions(ecu_id) if a.status == "approved"]
 
@@ -976,6 +979,7 @@ class DynamoRepository:
         self._version_keys[draft.id] = key
         return draft
 
+    # 版の入力と保存した人は、版の項目の中に持つ。ここで書き換えると、commit が版ごと書く
     def _extra(self, assessment_id: int) -> dict[str, Any]:
         key = self._version_keys.get(assessment_id)
         if key is None:
@@ -1040,6 +1044,7 @@ class DynamoRepository:
         pk, _ = self._version_keys[assessment_id]
         found = self._version_of(assessment_id)
         prefix = f"{version_sk(found.version)}#C#"
+        # 版を読んだときに一緒に読んだ分があれば、DB を読み直さない
         known_items = self._ecu_items.get(found.ecu_id)
         if known_items is not None:
             items = [i for i in known_items if i["SK"].startswith(prefix)]

@@ -67,6 +67,43 @@ describe("見本に重ねる道具（like）", () => {
     expect(like(real, { a: 2 })).toEqual({ a: 2 });
     expect(() => like(real, { b: 2 })).toThrow("API の実際の応答にない欄：b");
   });
+
+  const of = (version: number, status: "draft" | "approved") => ({
+    ...approved.assessment!,
+    version,
+    status,
+  });
+
+  it.each([
+    ["番号が飛んでいる", () => like(byEditor, { approved_versions: [1, 3] })],
+    ["見ている版が一覧にない", () => like(byEditor, { version: 2 })],
+    ["承認済みの版があるのに null", () => like(byEditor, { version: null })],
+    [
+      "作業中の版が、承認済みの版の次ではない",
+      () => like(draft, { assessment: of(2, "draft") }),
+    ],
+    [
+      "承認済みの版が、一覧の最新ではない",
+      () => like(approved, { assessment: of(2, "approved") }),
+    ],
+    [
+      "承認済みの版があるのに、版がない",
+      () => like(approved, { assessment: null }),
+    ],
+  ])("起こらない版の組み合わせなら落とす：%s", (_, make) => {
+    expect(make).toThrow("起こらない版の組み合わせ");
+  });
+
+  it("実際に起こる版の組み合わせは通す", () => {
+    like(byEditor, { version: 1, approved_versions: [1, 2] }); // 前の版を見る
+    like(byEditor, { version: null, approved_versions: [] });
+    like(draft, { assessment: of(3, "draft"), approved_versions: [1, 2] });
+    like(approved, {
+      assessment: of(2, "approved"),
+      approved_versions: [1, 2],
+    });
+    like(approved, { assessment: null, approved_versions: [] });
+  });
 });
 
 describe("API の実際の応答で：対策状況の入力", () => {

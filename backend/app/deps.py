@@ -1,8 +1,8 @@
 """API の共通の部品：DB の接続、本人確認、会社ごとの絞り込み。
 
-調べる順番（docs/test-plans/SC3-9.md・SC3-13.md）：ログイン（401）→ 会社の種類と役割が合うか（403）
+調べる順番：ログイン（401）→ 会社の種類と役割が合うか（403）
 → 自社の ECU か（404）→ 操作の役割（403）。
-メーカー用で URL に ECU の番号がある API（確認。SC3-15）は：ログイン（401）→ メーカーの会社か（403）
+メーカー用で URL に ECU の番号がある API（確認）は：ログイン（401）→ メーカーの会社か（403）
 → ECU があるか（404。メーカーには全社の ECU が見える）→ 確認者か（403）。
 サプライヤとメーカーの両方が呼ぶ API（コメント）は：ログイン（401）→ 役割と会社の種類が合うか
 （403）→ 見える ECU か（サプライヤは自社だけ、メーカーは全社。404）→ 操作の役割（403）。
@@ -48,7 +48,7 @@ Db = Annotated[Session | None, Depends(get_db)]
 
 
 def get_repo(request: Request, db: Db) -> Repository:
-    """読み書きの層（SC3-22 の L1）。設定の DB_BACKEND で選ぶ。
+    """読み書きの層。設定の DB_BACKEND で選ぶ。
 
     PostgreSQL では、同じ要求の中は Db と同じ接続を使う。DynamoDB では要求ごとに1つ作る
     （読んだ項目の覚えを、要求をまたいで持ち越さない）"""
@@ -112,7 +112,7 @@ def recheck_user(repo: Repository, user: User, *, lock: bool = True) -> None:
 def supplier_user(user: Annotated[User, Depends(current_user)], repo: Repo) -> User:
     """サプライヤ用の API。サプライヤの会社の、サプライヤの役割の利用者だけ。
 
-    役割に加えて会社の種類も確かめる（SC3-34。役割と会社の種類が合うことは DB の制約で守っていない。
+    役割に加えて会社の種類も確かめる（役割と会社の種類が合うことは DB の制約で守っていない。
     メーカーの会社に「入力者」ができても、サプライヤ用の API を通さない）。
     それ以外の利用者は ECU を探す前に 403（ECU の有無を明かさない）。
     """
@@ -132,7 +132,7 @@ def oem_user(user: Annotated[User, Depends(current_user)], repo: Repo) -> User:
 
     役割に加えて会社の種類も確かめる（役割と会社の種類が合うことは DB の制約で守っていない。
     サプライヤの会社に「確認者」ができても、全社のデータを読ませない）。
-    メーカー以外は、ECU を探す前に 403（docs/test-plans/SC3-11.md）。URL に ECU の番号がある
+    メーカー以外は、ECU を探す前に 403。URL に ECU の番号がある
     メーカー用の API（確認）でも同じで、他社の ECU でも存在しない番号でも同じ 403 になり、
     存在は漏れない。
     """
@@ -184,7 +184,7 @@ UserId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
 
 def managed_user(user_id: UserId, admin: AdminUser, repo: Repo) -> User:
     """サプライヤ管理者は自社の利用者だけ、システム管理者は全社の利用者。
-    他社の利用者も、存在しない番号も、同じ 404（守りの決まり2・7）"""
+    他社の利用者も、存在しない番号も、同じ 404（あるかどうかを明かさない）"""
     # 全社を見せるのは、システム管理者だと分かったときだけ（分からなければ自社に絞る）
     scope = None if admin.role == "sys_admin" else admin.company_id
     found = repo.user_in_scope(user_id, company_id=scope)
@@ -198,7 +198,7 @@ ManagedUser = Annotated[User, Depends(managed_user)]
 
 def visible_ecu(ecu_id: EcuId, user: MemberUser, repo: Repo) -> Ecu:
     """サプライヤは自社の ECU だけ、メーカーは全社の ECU。
-    他社の ECU も、存在しない番号も、同じ 404（守りの決まり2・7）"""
+    他社の ECU も、存在しない番号も、同じ 404（あるかどうかを明かさない）"""
     # 全社を見せるのは、メーカーの役割だと分かったときだけ（分からなければ自社に絞る）
     scope = None if user.role in OEM_ROLES else user.company_id
     ecu = repo.ecu_in_scope(ecu_id, company_id=scope)

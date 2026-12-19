@@ -418,3 +418,8 @@
 | PR | 観点 | 直したファイル | 直さなかったファイルと理由 |
 | --- | --- | --- | --- |
 | 1-1 | 13（ライセンス） | `LICENSE`（新しく作った）、`README.md`（ライセンスの節と、外から持ってきたものの条件） | 外から持ってきたもの（スクラムガイドの写し、パスワードの一覧）は、元のライセンスのまま |
+| 2 | 2（経緯） | `backend/app/` の28ファイルと `backend/Dockerfile`・`backend/pyproject.toml`。課題番号・レビューの回・決めた日・守りの決まりの番号を消し、理由だけを残した | `backend/alembic/versions/` は、DB に適用した順の記録なので変えない。`dynamo_*.py` の K1〜K7 は、`docs/dynamodb-design.md` の表を指すので残し、そのことを先頭に書いた |
+| 2 | 3（コメント） | `repository.py`・`dynamo_repository.py`・`seed.py`・`schemas.py`・`api/master.py` に、区切りの見出しと「なぜか」を足した | 名前だけで意味が分かる短い関数・入れ物の定義が並ぶ所には足さない |
+| 2 | 4（長さ） | なし | `db_roles.py` の `verify`・`set_role`、`seed.py` の `seed` などは、上から順に1回だけ流す手順なので分けない。`repository.py`・`dynamo_repository.py` は、同じ関数の組を1つのファイルで見比べるので分けない |
+| 2 | 5（重なり） | `repository.py`：「ECU ごとの最新の版」の問い合わせ4か所を、1つの関数（`_newest`）に寄せた | `repository.py` と `dynamo_repository.py` は DB の仕組みが違うので寄せない。同じ動きであることは、同じテストを両方で流して確かめる |
+| 2 | 6（古い記述） | `repository.py`（「今は PostgreSQL 用だけ」）、`models.py`（「Day 6 から」）、`config.py`・`origin_verify.py`（「今までどおり」） | — |

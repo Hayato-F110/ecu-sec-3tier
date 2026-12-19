@@ -1,7 +1,7 @@
 """アプリの入口。
 
 API だけを PC で動かす：uv run uvicorn app.main:create_app --factory --no-proxy-headers
-（docker-compose.yml の先頭に、付ける理由と注意がある。SC3-41）
+（docker-compose.yml の先頭に、付ける理由と注意がある）
 （読み込んだだけで .env を読まないよう、アプリは関数で作る）
 """
 
@@ -22,7 +22,7 @@ from app.repository import Conflict, TooLarge
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     security.warm_up()
-    # API の説明の画面を出さないときは、/docs・/redoc・/openapi.json の3つとも外す（SC3-37）。
+    # API の説明の画面を出さないときは、/docs・/redoc・/openapi.json の3つとも外す。
     # openapi_url=None で /docs・/redoc も動かなくなるが、行き先が 404 になるよう
     # 3つとも None にする。
     # 出典：https://fastapi.tiangolo.com/tutorial/metadata/
@@ -35,7 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs else None,
     )
     app.state.settings = settings
-    # 保存先を選ぶ（SC3-22 の L1）。どちらも、接続はここでは開かない（最初の問い合わせのときに開く）
+    # 保存先を選ぶ。どちらも、接続はここでは開かない（最初の問い合わせのときに開く）
     app.state.session_factory = None
     app.state.dynamo = None
     if settings.db_backend == "dynamodb":
@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         client = make_client(endpoint_url=endpoint, local=settings.dynamodb_local)
         app.state.dynamo = (client, names)
     else:
-        # API 用の DB ユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ。SC3-27）
+        # API 用の DB ユーザーでつなぐ（表を持たず、監査ログは追加と読み取りだけ）
         app.state.session_factory = make_session_factory(make_engine(settings.app_database_url()))
     app.include_router(auth.router)
     app.include_router(ecus.router)
@@ -56,16 +56,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(audit.router)
     app.include_router(health.router)
     app.add_exception_handler(RequestValidationError, validation_error)
-    # 確定のときに書き込みが断られた（同時の操作など）ら、
-    # 個別に扱っていない API でも 409（SC3-22）。
+    # 確定のときに書き込みが断られたら（同時の操作など）、個別に扱っていない API でも 409。
     # 出典：https://fastapi.tiangolo.com/tutorial/handling-errors/#install-custom-exception-handlers
     app.add_exception_handler(Conflict, conflict_error)
     # 保存先の1項目の上限を超える入力（DynamoDB は 400KB）は 422（500 にしない）
     app.add_exception_handler(TooLarge, too_large_error)
-    # CloudFront を通った印のない要求を断る（SC3-23。AWS サーバーレスだけ）
+    # CloudFront を通った印のない要求を断る（AWS サーバーレスだけ）
     if settings.origin_verify_secret is not None:
         app.add_middleware(OriginVerifyMiddleware, secret=settings.origin_verify_secret)
-    # API の応答を中継・ブラウザに保存させない（SC3-33）
+    # API の応答を中継・ブラウザに保存させない
     app.add_middleware(NoStoreMiddleware)
     return app
 

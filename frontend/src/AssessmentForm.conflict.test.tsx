@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AssessmentForm, type KeptInput } from "./AssessmentForm";
 import type { AssessmentView } from "./api";
 import assessmentDraft from "./fixtures/assessment-draft.json";
-import { like } from "./like";
+import { approvedOf, like } from "./like";
 
 const real = assessmentDraft as AssessmentView;
 const [FIRST, SECOND] = ["a", "b"].map((c) => c.repeat(64)) as [string, string];
@@ -25,6 +25,7 @@ const view = (
       version: 2,
       status: status as "draft",
     }),
+    approved_versions: approvedOf({ version: 2, status }),
     revision,
     entries: [0, 1].map((i) =>
       like(real.entries[i]!, {
@@ -85,6 +86,13 @@ const type = async (
   await user.clear(box(title));
   await user.type(box(title), text);
 };
+
+/** 上の部品に預けた入力を確かめる。欄が出たあとに少し遅れて届く（useEffect）ので、
+ *  届くのを待つ（SC3-97） */
+const lastDraft = (
+  onDraftChange: ReturnType<typeof vi.fn<(input: KeptInput | null) => void>>,
+  expected: unknown,
+) => vi.waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expected));
 
 describe("ほかの人が先に保存したとき（SC3-51）", () => {
   it("保存のとき、読んだ時の印を送り、次の保存では応答の新しい印を送る", async () => {
@@ -152,7 +160,8 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     await type(user, "セキュアブート", "私");
     await user.click(button());
     await screen.findByText(/あなたの入力は残しています/);
-    expect(onDraftChange).toHaveBeenLastCalledWith(
+    await lastDraft(
+      onDraftChange,
       expect.objectContaining({
         revision: SECOND,
         rows: [expect.objectContaining({ evidence: "私" })],
@@ -194,7 +203,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     expect(button().disabled).toBe(true);
     expect(sent()).toHaveLength(1);
     // 書けない版の入力は、ログインの期限切れに備えて預けない
-    expect(onDraftChange).toHaveBeenLastCalledWith(null);
+    await lastDraft(onDraftChange, null);
   });
 
   // レビュー1回目の指摘1：版が変わっていたら（申請・承認されて承認済みになった、次の版の下書きができた）、
@@ -212,6 +221,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
           version: 3,
           status: "draft",
         }),
+        approved_versions: [1, 2],
       }),
     ],
   ])(
@@ -233,6 +243,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
   const draftOf = (version: number) =>
     like(view(SECOND, ["先の人1", "元2"]), {
       assessment: like(real.assessment!, { id: 9, version, status: "draft" }),
+      approved_versions: approvedOf({ version, status: "draft" }),
     });
 
   it("承認済みの版から始めて、2つ先の版の下書きができていたら、入力を欄に戻さず文で出す", async () => {
@@ -306,7 +317,8 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     );
     expect(box("セキュアブート").value).toBe("私");
     // もう一度期限が切れても、元の印のまま預ける
-    expect(onDraftChange).toHaveBeenLastCalledWith(
+    await lastDraft(
+      onDraftChange,
       expect.objectContaining({ revision: FIRST }),
     );
     await user.click(button());

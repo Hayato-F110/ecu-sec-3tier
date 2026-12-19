@@ -3,7 +3,7 @@
 FROM python:3.14-slim
 
 # 土台のイメージに古いまま入っている OS の部品（shadow-utils の CVE-2026-150246、DSA-6714-1）を、
-# Debian の直った版へ上げる（SC3-95）。土台が直った版で作り直されたら、この行は消してよい。
+# Debian の直った版へ上げる。土台が直った版で作り直されたら、この行は消してよい。
 # 1行目：取得先を https にする（EC2 の出口は 443 番だけ。infra/classic/security.tf）
 # --error-on=any：取れなければビルドを止める（既定では、取れなくても古い版のまま成功する）
 # --only-upgrade：今ある部品を上げるだけで、新しい部品は入れない
@@ -16,7 +16,7 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|' /etc/apt/sources.li
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /bin/
 
 # 依存は uv で入れるので、元のイメージの pip は使わない。残すと、pip の中の部品の一覧に
-# 古い setuptools（CVE-2025-47273）があり、脆弱性の検査で見つかる（SC3-69）
+# 古い setuptools（CVE-2025-47273）があり、脆弱性の検査で見つかる
 RUN python -m pip uninstall --yes --root-user-action=ignore pip
 
 # 起動を速くするため事前にコンパイル／キャッシュを使うときの警告を消す／開発用の依存は入れない／

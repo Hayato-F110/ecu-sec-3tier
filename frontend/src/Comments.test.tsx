@@ -7,7 +7,7 @@ import type { CommentsView } from "./api";
 import { Comments } from "./Comments";
 import changeRequestJson from "./fixtures/comments-change-request.json";
 import commentsJson from "./fixtures/comments-editor.json";
-import { like } from "./like";
+import { like, withVersions } from "./like";
 
 // docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答（SC3-30）から取る
 const real = commentsJson as CommentsView;
@@ -18,6 +18,7 @@ const VIEW: CommentsView = like(real, {
   ecu_name: "ゲートウェイ ECU",
   part_no: "DMY-A001",
   version: 2,
+  approved_versions: [1, 2],
   items: [
     { id: 11, code: "SB", title: "セキュアブート" },
     { id: 12, code: "SECOC", title: "メッセージ認証" },
@@ -63,22 +64,24 @@ const stubApi = (view: unknown = VIEW, postStatus = 200, detail = "理由") => {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      calls.push({
-        url,
-        method,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      });
-      if (method === "GET") return new Response(JSON.stringify(view));
-      if (url.endsWith("/read"))
-        return new Response(JSON.stringify({ unread_count: 0 }));
-      return new Response(
-        JSON.stringify(postStatus === 200 ? { id: 99 } : { detail }),
-        { status: postStatus },
-      );
-    }),
+    withVersions(
+      vi.fn<typeof fetch>(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({
+          url,
+          method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        });
+        if (method === "GET") return new Response(JSON.stringify(view));
+        if (url.endsWith("/read"))
+          return new Response(JSON.stringify({ unread_count: 0 }));
+        return new Response(
+          JSON.stringify(postStatus === 200 ? { id: 99 } : { detail }),
+          { status: postStatus },
+        );
+      }),
+    ),
   );
   return calls;
 };
@@ -162,6 +165,61 @@ describe("コメント", () => {
       { kind: "question", version: 2, body: "鍵の保管は？" },
     ]);
     expect(screen.getByLabelText<HTMLTextAreaElement>("質問").value).toBe("");
+  });
+
+  // 人より速い操作（自動入力の道具やテスト）でも、書いた文を部品が知らないままにしない（SC3-97）。
+  // 欄が画面に足された直後は、useEffect がまだ動いていない。その時点で書いて押す
+  it("欄が出た直後に書いてすぐ押しても、送れる", async () => {
+    const calls = stubApi();
+    const disabled = new Promise<boolean>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const box = screen.queryByLabelText("質問");
+        if (box === null) return;
+        observer.disconnect();
+        fireEvent.change(box, { target: { value: "鍵の保管は？" } });
+        const button = screen.getByRole<HTMLButtonElement>("button", {
+          name: "質問する",
+        });
+        resolve(button.disabled);
+        fireEvent.click(button);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    show("reviewer");
+    expect(await disabled).toBe(false);
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0]?.body).toEqual({
+      kind: "question",
+      version: 2,
+      body: "鍵の保管は？",
+    });
+  });
+
+  it("欄が出た直後に書いてすぐ対象を選んでも、書いた文が消えない", async () => {
+    stubApi();
+    const done = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const box = screen.queryByLabelText("質問");
+        if (box === null) return;
+        observer.disconnect();
+        fireEvent.change(box, { target: { value: "鍵の保管は？" } });
+        fireEvent.change(screen.getByLabelText("質問の対象"), {
+          target: { value: "12" },
+        });
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    show("reviewer");
+    await done;
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("質問の対象").value).toBe(
+        "12",
+      ),
+    );
+    expect(screen.getByLabelText<HTMLTextAreaElement>("質問").value).toBe(
+      "鍵の保管は？",
+    );
   });
 
   it("回答は、質問の番号と一緒に送る", async () => {
@@ -269,13 +327,15 @@ describe("コメント", () => {
 const stubGets = (gets: (() => Response)[]) => {
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (_input, init) => {
-      if ((init?.method ?? "GET") !== "GET")
-        return new Response(JSON.stringify({}));
-      const next = gets.shift();
-      if (next === undefined) throw new Error("決めた数より多く読んだ");
-      return next();
-    }),
+    withVersions(
+      vi.fn<typeof fetch>(async (_input, init) => {
+        if ((init?.method ?? "GET") !== "GET")
+          return new Response(JSON.stringify({}));
+        const next = gets.shift();
+        if (next === undefined) throw new Error("決めた数より多く読んだ");
+        return next();
+      }),
+    ),
   );
 };
 
@@ -371,8 +431,14 @@ describe("コメント（レビュー1回目の直し）", () => {
     },
   );
 
+  const THREE = like(TWO, {
+    version: 3,
+    approved_versions: [1, 2, 3],
+    threads: [],
+  });
+
   it("版が変わったら、前の版について書いた質問を残さない", async () => {
-    stubGets([ok(TWO), ok({ ...TWO, version: 3, threads: [] })]);
+    stubGets([ok(TWO), ok(THREE)]);
     show("reviewer");
     fireEvent.change(await screen.findByLabelText("質問"), {
       target: { value: "版2についての質問" },
@@ -384,7 +450,7 @@ describe("コメント（レビュー1回目の直し）", () => {
   });
 
   it("上の部品が知らせたら（版の承認など）、読み直す", async () => {
-    stubGets([ok(TWO), ok({ ...TWO, version: 3, threads: [] })]);
+    stubGets([ok(TWO), ok(THREE)]);
     const page = (refresh: number) => (
       <Comments token="t" ecuId={3} role="approver" refresh={refresh} />
     );
@@ -405,7 +471,14 @@ describe("コメント（レビュー1回目の直し）", () => {
 
   it("承認済みの版がないときも、読み直せて、失敗したら理由を出す", async () => {
     stubGets([
-      ok({ ...TWO, version: null, items: [], threads: [] }),
+      ok(
+        like(TWO, {
+          version: null,
+          approved_versions: [],
+          items: [],
+          threads: [],
+        }),
+      ),
       fail(502),
       ok(TWO),
     ]);
