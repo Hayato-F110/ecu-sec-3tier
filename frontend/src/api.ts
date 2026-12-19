@@ -1,5 +1,5 @@
-// API を呼ぶ関数。応答の形は backend/app/schemas.py に合わせて手で書く（API が3つだけのため。
-// API が増える Day 7 以降に、OpenAPI からの自動生成を見直す）。
+// API を呼ぶ関数。応答の形は backend/app/schemas.py に合わせて手で書く
+// （schemas.py の欄を変えたら、ここも変える）。
 // パスは「/api/…」で、画面と同じオリジンに送る（nginx・開発用のサーバーが API へ中継する）。
 
 export type EntryStatus =
@@ -41,20 +41,20 @@ export type AssessmentView = {
     id: number;
     version: number;
     status: AssessmentStatus;
-    /** 差し戻しの理由。状態が差し戻しのときだけ API が入れる（SC3-14） */
+    /** 差し戻しの理由。状態が差し戻しのときだけ API が入れる */
     reject_reason?: string | null;
   } | null;
   entries: EntryOut[];
-  /** 中身の印（SC3-51）。保存のときにそのまま送り返す。違えば、ほかの人が先に保存した（409） */
+  /** 中身の印。保存のときにそのまま送り返す。違えば、ほかの人が先に保存した（409） */
   revision: string;
-  /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API（SC3-14 の決めたこと5、SC3-53） */
+  /** ログインした人がこの版を承認・差し戻しできるか。決めるのは API */
   can_approve?: boolean;
   can_reject?: boolean;
-  /** この ECU の承認済みの版の番号（小さい順。SC3-17 B） */
+  /** この ECU の承認済みの版の番号（小さい順） */
   approved_versions?: number[];
 };
 
-/** 承認済みの版の中身（schemas.py の VersionView。読むだけ。SC3-17 B） */
+/** 承認済みの版の中身（schemas.py の VersionView。読むだけ） */
 export type VersionView = {
   version: number;
   approved_at: string | null;
@@ -102,7 +102,7 @@ export type CommentsView = {
   /** 質問の対象に選べる対策項目（承認済みの版がなければ空） */
   items: { id: number; code: string; title: string }[];
   threads: (CommentOut & { answers: CommentOut[] })[];
-  /** この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う（SC3-57） */
+  /** この ECU の承認済みの版の番号（小さい順）。前の版のコメントを選ぶのに使う */
   approved_versions?: number[];
 };
 
@@ -116,7 +116,7 @@ export type CommentIn =
   | { kind: "question"; version: number; body: string; item_id?: number }
   | { kind: "answer"; parent_id: number; body: string };
 
-/** ユーザー管理（schemas.py の UserOut・UsersView。SC3-16） */
+/** ユーザー管理（schemas.py の UserOut・UsersView） */
 export type Role =
   "sys_admin" | "reviewer" | "supplier_admin" | "editor" | "approver";
 
@@ -128,7 +128,7 @@ export type UserRow = {
   role: Role;
   is_active: boolean;
   is_me: boolean;
-  /** 続けて10回の失敗で、今ログインを止められているか（SC3-92） */
+  /** 続けて10回の失敗で、今ログインを止められているか */
   login_locked: boolean;
 };
 
@@ -226,8 +226,6 @@ const request = async <T>(
   return readResponse<T>(response);
 };
 
-/** ログイン。成功ならトークンを返す。失敗の 401 は「ログインし直し」の処理を呼ばない
- *  （ログイン画面のまま、違うことだけを伝える） */
 /** ログインした人。メモリーだけに置く（App） */
 export type Session = { token: string; email: string; role: string };
 
@@ -239,6 +237,8 @@ export const ADMIN_ROLES = new Set(["sys_admin", "supplier_admin"]);
 
 export const homeOf = (role: string) => (OEM_ROLES.has(role) ? "/matrix" : "/");
 
+/** ログイン。成功ならトークンを返す。失敗の 401 は「ログインし直し」の処理を呼ばない
+ *  （ログイン画面のまま、違うことだけを伝える） */
 export const login = async (
   email: string,
   password: string,
@@ -257,7 +257,7 @@ export const login = async (
 export const listEcus = (token: string) =>
   request<EcuSummary[]>(token, "/api/ecus");
 
-/** 一括確認マトリクスの条件（SC3-17）。空・省略は「すべて」。どの行が当たるかは API が決める */
+/** 一括確認マトリクスの条件。空・省略は「すべて」。どの行が当たるかは API が決める */
 export type MatrixFilters = {
   supplierId?: string;
   reviewStatus?: "" | ReviewStatus;
@@ -295,7 +295,7 @@ export const downloadMatrixCsv = async (
   const url = URL.createObjectURL(await response.blob());
   // リンクは画面に置いてから押す（置いていないリンクの click を無視するブラウザがある）。
   // 一時的な住所は、押したあと少し待ってから取り消す（ブラウザによっては、押したあとで保存のための
-  // 読み込みが始まり、すぐ取り消すと保存されない）。SC3-17 レビュー1回目の1・3
+  // 読み込みが始まり、すぐ取り消すと保存されない）
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = "matrix.csv";
@@ -312,7 +312,7 @@ export const downloadMatrixCsv = async (
 export const getAssessment = (token: string, ecuId: number) =>
   request<AssessmentView>(token, `/api/ecus/${ecuId}/assessment`);
 
-/** 下書きの保存。revision は、入力を読んだ時の応答の印（SC3-51） */
+/** 下書きの保存。revision は、入力を読んだ時の応答の印 */
 export const saveDraft = (
   token: string,
   ecuId: number,
@@ -325,7 +325,7 @@ export const saveDraft = (
     body: JSON.stringify({ entries, revision }),
   });
 
-/** 承認申請（入力者）・承認・差し戻し（承認者）。記録する人はログインした本人で、本文で送らない（SC3-14） */
+/** 承認申請（入力者）・承認・差し戻し（承認者）。記録する人はログインした本人で、本文で送らない */
 const postWorkflow = (
   token: string,
   ecuId: number,
@@ -412,7 +412,7 @@ export const patchUser = (
   change: { role: Role } | { is_active: boolean },
 ) => sendJson<UserRow>(token, "PATCH", `/api/users/${userId}`, change);
 
-/** ログインの止めを解く（失敗の数も 0 に戻る。SC3-92） */
+/** ログインの止めを解く（失敗の数も 0 に戻る） */
 export const unlockLogin = (token: string, userId: number) =>
   request<UserRow>(token, `/api/users/${userId}/login-lock`, {
     method: "DELETE",
@@ -428,7 +428,7 @@ export const changePassword = (
     new_password,
   });
 
-/** マスタ管理（SC3-16 ②）。API はシステム管理者だけに 200 を返す */
+/** マスタ管理。API はシステム管理者だけに 200 を返す */
 export type CompanyRow = { id: number; name: string; type: "oem" | "supplier" };
 export type EcuMasterRow = {
   id: number;
@@ -483,7 +483,7 @@ export const createMeasureItem = (
   item: Omit<MeasureItemRow, "id">,
 ) => postJson<MeasureItemRow>(token, "/api/measure-items", item);
 
-/** 監査ログ（SC3-16 ③）。API はシステム管理者だけに 200 を返す。読むだけ */
+/** 監査ログ。API はシステム管理者だけに 200 を返す。読むだけ */
 export type AuditLogRow = {
   id: number;
   created_at: string;
@@ -554,7 +554,7 @@ export class ReloadError extends Error {
   }
 }
 
-/** 失敗をオーナーに見せる文言。画面で隠すのではなく、API の判断をそのまま伝える */
+/** 失敗したときに、使っている人に見せる文。画面で隠すのではなく、API の判断をそのまま伝える */
 export const messageOf = (error: unknown): string => {
   if (error instanceof ReloadError) return error.message;
   if (!(error instanceof ApiError))
@@ -568,7 +568,7 @@ export const messageOf = (error: unknown): string => {
       return "見つかりません";
     case 409:
       // 理由（承認待ち・保存の重なり・未入力の項目など）は、API の detail を ErrorMessage が下に並べる。
-      // 保存のほか申請・承認でも出るので「保存」に限らない言い方にする（SC3-14）
+      // 保存のほか申請・承認でも出るので「保存」に限らない言い方にする
       return "操作できませんでした";
     case 422:
       return "入力を確かめてください";

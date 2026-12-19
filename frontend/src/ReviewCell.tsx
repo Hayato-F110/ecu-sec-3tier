@@ -24,13 +24,13 @@ export const ReviewCell = ({
 }: {
   token: string;
   ecuId: number;
-  /** 読み上げの名前（会社名 品番）。品番は会社ごとにしか重ならないため（SC3-63 のレビュー1回目の指摘1） */
+  /** 読み上げの名前（会社名 品番）。品番は会社ごとにしか重ならないため */
   name: string;
   version: number;
-  /** 書きかけの理由の置き場（この行が消えても残る。SC3-62） */
+  /** 書きかけの理由の置き場（この行が消えても残る） */
   store: PendingTexts;
   onDone: () => void;
-  /** 403・404 で断られた（この ECU は見られなくなった。SC3-63） */
+  /** 403・404 で断られた（この ECU は見られなくなった） */
   onGone: (error: unknown) => void;
 }) => {
   const slot: Slot = { kind: "reason", ecuId, version };
@@ -45,12 +45,12 @@ export const ReviewCell = ({
     try {
       await reviewEcu(token, ecuId, body);
       // 成功したら、押せないまま読み直しを待つ（もう一度押させない）。
-      // 読み直しに失敗しても、送れたことは分かるようにする（SC3-63）
+      // 読み直しに失敗しても、送れたことは分かるようにする
       if (body.result === "change_requested") store.removeSent(slot, reason);
       setSent(true);
       onDone();
     } catch (e: unknown) {
-      // 403 も 404 と同じく「見られなくなった」として扱う（読み直しと同じ。レビュー1回目の指摘2）
+      // 403 も 404 と同じく「見られなくなった」として扱う（読み直しと同じ）
       if (isHidden(e)) {
         onGone(e);
         return;
