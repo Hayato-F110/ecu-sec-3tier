@@ -1,3 +1,4 @@
+// Master.tsx のテスト：会社・ECU・対策項目の一覧と登録、見る権限がないとき
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

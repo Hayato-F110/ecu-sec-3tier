@@ -1,3 +1,5 @@
+// ログインの画面（/login）。メールアドレスとパスワードを送り、受け取ったトークンを App.tsx に渡す。
+// 失敗の文からは、利用者がいるかどうかが分からないようにする
 import { type FormEvent, useState } from "react";
 
 import { ApiError, login, messageOf, type Session } from "./api";
@@ -39,6 +41,7 @@ export const Login = ({
     }
   };
 
+  // 今の失敗を、この画面に戻された理由より先に出す
   const message = error ?? notice;
   return (
     <>

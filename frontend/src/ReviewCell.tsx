@@ -1,3 +1,5 @@
+// マトリクス（Matrix.tsx）の1行の中の、確認完了・修正依頼の操作。メーカーの確認者にだけ出す。
+// 修正依頼の理由の書きかけは pendingTexts.ts の置き場に置く（表を読み直しても消えない）
 import { useState } from "react";
 
 import { isHidden, type ReviewIn, reviewEcu } from "./api";

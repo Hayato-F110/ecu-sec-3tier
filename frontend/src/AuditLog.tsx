@@ -1,3 +1,5 @@
+// 監査ログの画面（/audit-logs。システム管理者だけ）：新しい順に出し、「続きを読む」で古いものを足す。
+// App.tsx から呼ばれる。操作の日本語の名前は api.ts の auditActionLabel にある
 import { useEffect, useState } from "react";
 
 import {
@@ -120,6 +122,7 @@ export const AuditLog = ({ token }: { token: string }) => {
           </tbody>
         </table>
       )}
+      {/* 次のページがある間だけ出す */}
       {next !== null && (
         <button type="button" onClick={readMore} disabled={busy}>
           続きを読む

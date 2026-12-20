@@ -1,3 +1,6 @@
+// ECU のコメントの部品：質問・回答・修正依頼の一覧と、書く欄。App.tsx から呼ばれ、サプライヤは入力の画面の下、
+// メーカーは /matrix/ecus/番号 で使う。書きかけの文は pendingTexts.ts の置き場に置き、画面を移っても失わない。
+// もう送れない書きかけは、LeftTexts.tsx が読むだけの文で出す
 import { useEffect, useState } from "react";
 
 import {
@@ -105,6 +108,7 @@ const Writer = ({
 
   return (
     <div>
+      {/* 質問のときだけ、対象（ECU 全体か、対策項目の1つ）を選ぶ */}
       {items !== undefined && (
         <select
           aria-label={`${label}の対象`}

@@ -1,3 +1,4 @@
+// api.ts のテスト：送る形（住所・トークン・本文）と、失敗の応答を画面用の文にする決まり
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {

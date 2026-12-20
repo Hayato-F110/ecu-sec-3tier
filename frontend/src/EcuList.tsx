@@ -1,3 +1,5 @@
+// 自社 ECU の一覧の画面（/。サプライヤがログインして最初に見る）。App.tsx から呼ばれる。
+// ECU の名前を押すと、対策状況の入力の画面（AssessmentForm.tsx）へ移る
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
@@ -32,6 +34,7 @@ export const EcuList = ({ token }: { token: string }) => {
   if (ecus === null) return <p>読み込み中…</p>;
   if (ecus.length === 0) return <p>ECU がありません</p>;
 
+  // 版がまだない ECU も「未入力」の行として出す（入力を始める入口になるため）
   return (
     <table>
       <thead>

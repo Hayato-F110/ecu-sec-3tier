@@ -1,3 +1,5 @@
+// ユーザー管理の画面（/users。管理者だけ）：利用者の一覧・追加・役割の変更・無効化・ログインの止めの解除。
+// App.tsx から呼ばれる。サプライヤの管理者には自社の人だけ、システム管理者には全社の人が出る（絞るのは API）
 import {
   type FormEvent,
   useCallback,
@@ -118,6 +120,7 @@ const AddUser = ({
         </label>
         <small>15文字以上。本人に伝え、ログインのあとに変えてもらう</small>
       </p>
+      {/* 選んだ会社の種類で使える役割だけを出す */}
       <p>
         <label>
           役割
@@ -229,6 +232,7 @@ export const Users = ({ token }: { token: string }) => {
   if (view === null)
     return error === null ? <p>読み込み中…</p> : <ErrorMessage error={error} />;
 
+  // 選べる役割は、会社の種類（メーカー・サプライヤ）で決まる
   const typeOf = new Map(view.companies.map((c) => [c.id, c.type]));
   const rolesOf = (u: UserRow) =>
     ROLES_OF[typeOf.get(u.company_id) ?? "supplier"];
