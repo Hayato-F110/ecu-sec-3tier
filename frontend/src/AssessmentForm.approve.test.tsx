@@ -1,3 +1,4 @@
+// AssessmentForm.tsx のテスト（承認・差し戻し）：承認者が見ていた中身と今の中身が違うとき、承認させない
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";

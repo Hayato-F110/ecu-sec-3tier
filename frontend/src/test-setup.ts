@@ -1,3 +1,4 @@
+// 画面のテストの全部のファイルで、最初に読み込む準備（vite.config.ts の setupFiles が指す）
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 

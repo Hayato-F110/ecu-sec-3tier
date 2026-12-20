@@ -1,3 +1,5 @@
+// 版が変わるなどして送れなくなった、書きかけの文を見せる部品。利用者が写すか、自分で消すまで残す。
+// Comments.tsx（質問・回答）と Matrix.tsx（修正依頼の理由）から呼ばれる。文の置き場は pendingTexts.ts
 import {
   type PendingText,
   type PendingTexts,

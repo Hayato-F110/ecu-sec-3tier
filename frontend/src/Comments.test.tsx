@@ -1,3 +1,4 @@
+// Comments.tsx のテスト：コメントの表示・既読・書く欄の出し分け。書きかけを失わないことは pendingTexts.test.tsx
 import { readFileSync } from "node:fs";
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";

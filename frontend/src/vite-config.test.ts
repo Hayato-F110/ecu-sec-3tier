@@ -1,3 +1,4 @@
+// vite.config.ts のテスト：開発用のサーバーが API へ中継する範囲
 import { describe, expect, it } from "vitest";
 
 import config from "../vite.config";

@@ -1,3 +1,4 @@
+// EcuList.tsx のテスト：自社 ECU の一覧の表と、読めなかったときの知らせ
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";

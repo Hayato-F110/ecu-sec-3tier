@@ -1,3 +1,6 @@
+// 一括確認マトリクスの画面（/matrix。メーカー用）：全サプライヤの承認済みの版を、行が ECU・列が対策項目の表で見る。
+// App.tsx から呼ばれる。絞り込み・CSV の出力もここ。行の中の確認の操作は ReviewCell.tsx、
+// 送れなくなった書きかけの理由は LeftTexts.tsx
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 
@@ -231,6 +234,7 @@ export const Matrix = ({
               <th>承認済みの版</th>
               <th>確認状況</th>
               <th>確認とコメント</th>
+              {/* ここから右は、対策項目ごとの列。下の行の cells と同じ並び */}
               {view.items.map((item) => (
                 <th key={item.id}>{item.title}</th>
               ))}
