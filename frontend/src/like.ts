@@ -1,5 +1,21 @@
 // テスト用：見本（fixtures/）の実際の応答に、テストで見る値だけを重ねる
 
+type Version = { version: number; status: string };
+
+/** 入力の画面の版が、承認済みの版の一覧と合うか。合わなければ理由を返す */
+const assessmentProblem = (
+  assessment: Version | null,
+  approved: number[],
+  list: string,
+): string | null => {
+  if (assessment === null)
+    return approved.length > 0 ? `${list} があるのに、版がない` : null;
+  const want = approved.length + (assessment.status === "approved" ? 0 : 1);
+  return assessment.version === want
+    ? null
+    : `版 ${assessment.version}（${assessment.status}）が、${list} と合わない（${want} のはず）`;
+};
+
 /** 版の組み合わせが、実際の応答で起こるものか。起こらなければ理由を返す。
  *  - 承認済みの版は、1 からの連番（作業中の版は ECU に1つだけで、承認されてから次の版ができる）
  *  - コメント：見ている版（version）は、承認済みの版のどれか。承認済みの版がなければ null
@@ -8,7 +24,7 @@ export const versionProblem = (view: object): string | null => {
   const { approved_versions: approved, ...rest } = view as {
     approved_versions?: number[];
     version?: number | null;
-    assessment?: { version: number; status: string } | null;
+    assessment?: Version | null;
   };
   if (approved === undefined) return null;
   const list = `承認済みの版 [${approved.join(", ")}]`;
@@ -19,14 +35,9 @@ export const versionProblem = (view: object): string | null => {
     return `${list} があるのに、見ている版が null`;
   if (typeof version === "number" && !approved.includes(version))
     return `見ている版 ${version} が、${list} にない`;
-  if (assessment === null && approved.length > 0)
-    return `${list} があるのに、版がない`;
-  if (assessment) {
-    const want = approved.length + (assessment.status === "approved" ? 0 : 1);
-    if (assessment.version !== want)
-      return `版 ${assessment.version}（${assessment.status}）が、${list} と合わない（${want} のはず）`;
-  }
-  return null;
+  return assessment === undefined
+    ? null
+    : assessmentProblem(assessment, approved, list);
 };
 
 /** その版があるときの、承認済みの版の番号の一覧（1 からの連番） */

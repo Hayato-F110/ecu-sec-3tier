@@ -19,6 +19,126 @@ import { LeftTexts } from "./LeftTexts";
 import { type PendingTexts, useStore } from "./pendingTexts";
 import { ReviewCell } from "./ReviewCell";
 
+type RowActions = {
+  token: string;
+  role: string;
+  store: PendingTexts;
+  /** 確認が済んだ */
+  onDone: () => void;
+  /** 見られなくなった ECU だった */
+  onGone: (ecuId: number, e: unknown) => void;
+};
+
+/** 表の1行（1つの ECU） */
+const Row = ({
+  row: r,
+  token,
+  role,
+  store,
+  onDone,
+  onGone,
+}: RowActions & { row: MatrixView["rows"][number] }) => {
+  const comments =
+    r.unread_count > 0 ? `コメント（未読 ${r.unread_count}）` : "コメント";
+  const canReview = role === "reviewer" && r.review_status === "unreviewed";
+  return (
+    <tr>
+      <td>{r.supplier_name}</td>
+      <td>{r.part_no}</td>
+      <td>{r.ecu_name}</td>
+      <td>{r.vehicle_model}</td>
+      {r.version === null ? (
+        <td colSpan={3 + r.cells.length}>承認済みの版なし</td>
+      ) : (
+        <>
+          <td>{`版 ${r.version}`}</td>
+          <td>
+            {r.review_status === null
+              ? ""
+              : (REVIEW_LABELS[r.review_status] ?? r.review_status)}
+          </td>
+          <td>
+            <Link
+              to={`/matrix/ecus/${r.ecu_id}`}
+              aria-label={`${comments}：${r.supplier_name} ${r.part_no}`}
+            >
+              {comments}
+            </Link>
+            {canReview && (
+              // 版が変わったら作り直す（前の版に書いた理由を、新しい版に送らない）
+              <ReviewCell
+                key={`${r.ecu_id}:${r.version}`}
+                token={token}
+                ecuId={r.ecu_id}
+                name={`${r.supplier_name} ${r.part_no}`}
+                version={r.version}
+                store={store}
+                onDone={onDone}
+                onGone={(e) => onGone(r.ecu_id, e)}
+              />
+            )}
+            <LeftTexts
+              store={store}
+              latest={r.version}
+              isLeft={({ slot }) =>
+                slot.kind === "reason" &&
+                slot.ecuId === r.ecu_id &&
+                !(canReview && slot.version === r.version)
+              }
+            />
+          </td>
+          {r.cells.map((c) => (
+            <td key={c.item_id}>
+              {c.status === null
+                ? "未入力"
+                : (STATUS_LABELS[c.status] ?? c.status)}
+            </td>
+          ))}
+        </>
+      )}
+    </tr>
+  );
+};
+
+/** 行が ECU・列が対策項目の表 */
+const MatrixTable = ({
+  rows,
+  items,
+  ...rest
+}: RowActions & Pick<MatrixView, "rows" | "items">) =>
+  rows.length === 0 ? (
+    <p>該当なし</p>
+  ) : (
+    <table>
+      <thead>
+        <tr>
+          <th>サプライヤ</th>
+          <th>品番</th>
+          <th>ECU</th>
+          <th>車種</th>
+          <th>承認済みの版</th>
+          <th>確認状況</th>
+          <th>確認とコメント</th>
+          {/* ここから右は、対策項目ごとの列。下の行の cells と同じ並び */}
+          {items.map((item) => (
+            <th key={item.id}>{item.title}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <Row key={r.ecu_id} row={r} {...rest} />
+        ))}
+      </tbody>
+    </table>
+  );
+
+type Failure = { key: string; error: unknown } | null;
+
+/** 今のログイン・条件（key）の失敗だけを出す。なければ null */
+const errorFor = (failure: Failure, key: string): unknown =>
+  failure?.key === key ? failure.error : null;
+
 /** 一括確認マトリクス（メーカー用）。どの版を見せるか・誰が見られるか・どの行が条件に
  *  当たるかは API が決める（決まりを API の1か所に持つ）。画面は条件を送り、
  *  受け取った行をそのまま並べるだけ */
@@ -44,9 +164,7 @@ export const Matrix = ({
     key: string;
     view: MatrixView;
   } | null>(null);
-  const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(
-    null,
-  );
+  const [failed, setFailed] = useState<Failure>(null);
   // 増えるたびに読み直す（確認のあと）
   const [reload, setReload] = useState(0);
   // 選択肢のサプライヤ。絞った応答で減らさない（ほかの会社へ切り替えられるように）。
@@ -93,9 +211,7 @@ export const Matrix = ({
     };
   }, [token, reload, supplier, review, item, key]);
 
-  const view = loaded?.view ?? null;
-  const fresh = loaded?.key === key; // 表が今のログイン・条件のものか
-  const error = failed?.key === key ? failed.error : null;
+  const error = errorFor(failed, key);
   const supplierList = suppliers.token === token ? suppliers.list : [];
   // 条件を変えたら、前の CSV の失敗の表示を消す
   const changeFilter = (apply: () => void) => {
@@ -144,16 +260,15 @@ export const Matrix = ({
       最新の表を表示
     </button>
   );
-  if (view === null && error !== null)
-    return (
+  if (loaded === null)
+    return error === null ? (
+      <p>読み込み中…</p>
+    ) : (
       <>
         {retry}
         <ErrorMessage error={error} />
       </>
     );
-  if (view === null) return <p>読み込み中…</p>;
-
-  const rows = fresh ? view.rows : [];
 
   return (
     <>
@@ -215,99 +330,22 @@ export const Matrix = ({
           CSV を出力
         </button>
       </div>
-      {error !== null && <ErrorMessage error={error} />}
-      {exportError !== null && <ErrorMessage error={exportError} />}
-      {goneError !== null && <ErrorMessage error={goneError} />}
-      {!fresh ? (
+      {Object.entries({ error, exportError, goneError }).map(
+        ([name, e]) => e !== null && <ErrorMessage key={name} error={e} />,
+      )}
+      {loaded.key === key ? (
+        <MatrixTable
+          rows={loaded.view.rows}
+          items={loaded.view.items}
+          token={token}
+          role={role}
+          store={store}
+          onDone={refresh}
+          onGone={onGone}
+        />
+      ) : (
         // 今の条件の表をまだ読めていない（取り直しの間・失敗）。前の条件の行は出さない
         error === null && <p>読み込み中…</p>
-      ) : rows.length === 0 ? (
-        <p>該当なし</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>サプライヤ</th>
-              <th>品番</th>
-              <th>ECU</th>
-              <th>車種</th>
-              <th>承認済みの版</th>
-              <th>確認状況</th>
-              <th>確認とコメント</th>
-              {/* ここから右は、対策項目ごとの列。下の行の cells と同じ並び */}
-              {view.items.map((item) => (
-                <th key={item.id}>{item.title}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const comments =
-                r.unread_count > 0
-                  ? `コメント（未読 ${r.unread_count}）`
-                  : "コメント";
-              const canReview =
-                role === "reviewer" && r.review_status === "unreviewed";
-              return (
-                <tr key={r.ecu_id}>
-                  <td>{r.supplier_name}</td>
-                  <td>{r.part_no}</td>
-                  <td>{r.ecu_name}</td>
-                  <td>{r.vehicle_model}</td>
-                  {r.version === null ? (
-                    <td colSpan={3 + r.cells.length}>承認済みの版なし</td>
-                  ) : (
-                    <>
-                      <td>{`版 ${r.version}`}</td>
-                      <td>
-                        {r.review_status === null
-                          ? ""
-                          : (REVIEW_LABELS[r.review_status] ?? r.review_status)}
-                      </td>
-                      <td>
-                        <Link
-                          to={`/matrix/ecus/${r.ecu_id}`}
-                          aria-label={`${comments}：${r.supplier_name} ${r.part_no}`}
-                        >
-                          {comments}
-                        </Link>
-                        {canReview && (
-                          // 版が変わったら作り直す（前の版に書いた理由を、新しい版に送らない）
-                          <ReviewCell
-                            key={`${r.ecu_id}:${r.version}`}
-                            token={token}
-                            ecuId={r.ecu_id}
-                            name={`${r.supplier_name} ${r.part_no}`}
-                            version={r.version}
-                            store={store}
-                            onDone={refresh}
-                            onGone={(e) => onGone(r.ecu_id, e)}
-                          />
-                        )}
-                        <LeftTexts
-                          store={store}
-                          latest={r.version}
-                          isLeft={({ slot }) =>
-                            slot.kind === "reason" &&
-                            slot.ecuId === r.ecu_id &&
-                            !(canReview && slot.version === r.version)
-                          }
-                        />
-                      </td>
-                      {r.cells.map((c) => (
-                        <td key={c.item_id}>
-                          {c.status === null
-                            ? "未入力"
-                            : (STATUS_LABELS[c.status] ?? c.status)}
-                        </td>
-                      ))}
-                    </>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
       )}
     </>
   );
