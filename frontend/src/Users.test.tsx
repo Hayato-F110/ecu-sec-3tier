@@ -1,3 +1,4 @@
+// Users.tsx のテスト：利用者の一覧・追加・役割の変更・無効化・ログインの止めの解除
 import {
   fireEvent,
   render,

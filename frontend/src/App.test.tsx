@@ -1,3 +1,4 @@
+// App.tsx のテスト：ログインの前後の画面の移り方、401 のあとに元のページと入力へ戻ること、役割ごとのリンク
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";

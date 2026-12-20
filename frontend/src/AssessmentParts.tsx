@@ -65,6 +65,7 @@ export const EntryTable = ({
                 })
               }
             >
+              {/* 一度保存した項目は、未選択に戻せない */}
               <option value="" disabled={r.saved}>
                 （未選択）
               </option>
@@ -88,6 +89,7 @@ export const EntryTable = ({
             />
           </td>
           <td>
+            {/* 予定日が要らない状態では、値があっても見せず、入力もさせない */}
             <input
               type="date"
               aria-label={`${r.title} の対応予定日`}

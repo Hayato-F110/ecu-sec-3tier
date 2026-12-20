@@ -1,3 +1,4 @@
+// ブラウザが最初に動かすファイル（index.html から読む）。画面の全体（App.tsx）を #root に描く
 import "./index.css";
 
 import { StrictMode } from "react";

@@ -1,3 +1,5 @@
+// 書きかけのコメント（質問・回答・修正依頼の理由）の置き場。App.tsx が1つ作り、Comments.tsx・Matrix.tsx・
+// ReviewCell.tsx・LeftTexts.tsx が読み書きする。画面を移る・期限切れでログインし直すときに、文を失わないため
 import {
   useLayoutEffect,
   useReducer,

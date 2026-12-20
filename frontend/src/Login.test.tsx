@@ -1,3 +1,4 @@
+// Login.tsx のテスト：ログインの成功・失敗と、パスワードを画面に残さないこと
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -1,3 +1,5 @@
+// 2つの版の差分の表。承認者が承認の前に見る（AssessmentForm.tsx）ときと、
+// メーカーが最新の版と1つ前の版を比べる（Comments.tsx）ときに使う
 import { useEffect, useState } from "react";
 
 import { type EntryOut, getVersion, STATUS_LABELS } from "./api";
