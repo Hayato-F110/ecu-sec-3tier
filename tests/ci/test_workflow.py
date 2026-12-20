@@ -71,6 +71,20 @@ def steps_of(flow: dict) -> list[dict]:
 
 def problems(flow: dict, text: str) -> list[str]:
     """決まりに反するところの一覧（空なら問題なし）"""
+    found = problems_of_whole(flow, text)
+    for name, job in flow["jobs"].items():
+        found += problems_of_job(name, job)
+    if flow.get("name") not in WITHOUT_GATE:
+        found += problems_of_gate(flow["jobs"])
+    for step in steps_of(flow):
+        found += problems_of_step(step)
+        if "uses" in step:
+            found += problems_of_action(step)
+    return found
+
+
+def problems_of_whole(flow: dict, text: str) -> list[str]:
+    """ワークフロー全体：きっかけ・権限・古い実行の止め方・秘密情報・action の固定"""
     found: list[str] = []
     # YAML 1.1 では on が真偽値の True になる
     on = flow.get("on", flow.get(True))
@@ -94,52 +108,71 @@ def problems(flow: dict, text: str) -> list[str]:
     for line in text.splitlines():
         if re.match(r"\s*(- )?uses:", line) and not USES_WITH_VERSION.search(line):
             found.append(f"action はコミットの SHA と版の注記で固定する：{line.strip()}")
-    for name, job in flow["jobs"].items():
-        if "permissions" in job:
-            found.append(f"{name}：job ごとの権限を足さない")
-        if job.get("runs-on") != "ubuntu-24.04":
-            found.append(f"{name}：OS を ubuntu-24.04 に固定する")
-        limit = LONG_JOBS.get(name, 30)
-        if not 1 <= job.get("timeout-minutes", 0) <= limit:
-            found.append(f"{name}：時間の上限を {limit} 分までで置く")
-        if job.get("continue-on-error"):
-            found.append(f"{name}：失敗を見のがさない")
-        if "defaults" in job:
-            found.append(f"{name}：シェルの決まりを job で変えない")
-        if name != GATE and "if" in job:
-            found.append(f"{name}：job を条件で飛ばさない")
-    if title not in WITHOUT_GATE:
-        gate = flow["jobs"].get(GATE, {})
-        if sorted(gate.get("needs", [])) != sorted(n for n in flow["jobs"] if n != GATE):
-            found.append("集計の job は、ほかの全部の job を待つ")
-        if gate.get("if") != "always()":
-            found.append("集計の job は、ほかが落ちても必ず動く")
-    for step in steps_of(flow):
-        uses, label = step.get("uses"), step.get("name") or step.get("uses")
-        if "run" in step and "${{" in step["run"]:
-            found.append(f"{label}：式を run に埋めず、環境変数で渡す")
-        if "shell" in step or re.search(r"\|\||set \+", step.get("run", "")):
-            found.append(f"{label}：失敗を成功に変えない")
-        if "report.py" in step.get("run", "") and step.get("if") != "always()":
-            found.append(f"{label}：検査が落ちても、漏れの確かめをする")
-        if step.get("continue-on-error"):
-            found.append(f"{label}：失敗を見のがさない")
-        if step.get("if") not in (None, "always()", "${{ !cancelled() }}", SCANNED):
-            found.append(f"{label}：手順を条件で飛ばさない")
-        if uses is None:
-            continue
-        if not PINNED.match(uses):
-            found.append(f"{label}：action は SHA で固定する")
-        args = step.get("with", {})
-        if uses.startswith("actions/checkout@") and args.get("persist-credentials") is not False:
-            found.append("checkout は認証の情報を残さない")
-        if uses.startswith("actions/upload-artifact@"):
-            if step.get("if") != SCANNED:
-                found.append("結果のファイルは、漏れの確かめが終わったときだけ、失敗しても上げる")
-            if args.get("if-no-files-found") != "error":
-                found.append("結果のファイルがなければ失敗にする")
-            if args.get("retention-days") != 90:
-                found.append("結果のファイルは 90 日残す")
+    return found
+
+
+def problems_of_job(name: str, job: dict) -> list[str]:
+    """job 1つ：権限・OS・時間の上限・失敗の扱い"""
+    found: list[str] = []
+    if "permissions" in job:
+        found.append(f"{name}：job ごとの権限を足さない")
+    if job.get("runs-on") != "ubuntu-24.04":
+        found.append(f"{name}：OS を ubuntu-24.04 に固定する")
+    limit = LONG_JOBS.get(name, 30)
+    if not 1 <= job.get("timeout-minutes", 0) <= limit:
+        found.append(f"{name}：時間の上限を {limit} 分までで置く")
+    if job.get("continue-on-error"):
+        found.append(f"{name}：失敗を見のがさない")
+    if "defaults" in job:
+        found.append(f"{name}：シェルの決まりを job で変えない")
+    if name != GATE and "if" in job:
+        found.append(f"{name}：job を条件で飛ばさない")
+    return found
+
+
+def problems_of_gate(jobs: dict) -> list[str]:
+    """集計の job：ほかの job が1つでも落ちたら、マージできないようにする"""
+    found: list[str] = []
+    gate = jobs.get(GATE, {})
+    if sorted(gate.get("needs", [])) != sorted(n for n in jobs if n != GATE):
+        found.append("集計の job は、ほかの全部の job を待つ")
+    if gate.get("if") != "always()":
+        found.append("集計の job は、ほかが落ちても必ず動く")
+    return found
+
+
+def problems_of_step(step: dict) -> list[str]:
+    """手順1つ：失敗を見のがす書き方と、式の埋め込み"""
+    found: list[str] = []
+    label = step.get("name") or step.get("uses")
+    if "run" in step and "${{" in step["run"]:
+        found.append(f"{label}：式を run に埋めず、環境変数で渡す")
+    if "shell" in step or re.search(r"\|\||set \+", step.get("run", "")):
+        found.append(f"{label}：失敗を成功に変えない")
+    if "report.py" in step.get("run", "") and step.get("if") != "always()":
+        found.append(f"{label}：検査が落ちても、漏れの確かめをする")
+    if step.get("continue-on-error"):
+        found.append(f"{label}：失敗を見のがさない")
+    if step.get("if") not in (None, "always()", "${{ !cancelled() }}", SCANNED):
+        found.append(f"{label}：手順を条件で飛ばさない")
+    return found
+
+
+def problems_of_action(step: dict) -> list[str]:
+    """外の action を呼ぶ手順：版の固定・認証の情報・結果のファイルの残し方"""
+    found: list[str] = []
+    uses, args = step["uses"], step.get("with", {})
+    if not PINNED.match(uses):
+        found.append(f"{step.get('name') or uses}：action は SHA で固定する")
+    if uses.startswith("actions/checkout@") and args.get("persist-credentials") is not False:
+        found.append("checkout は認証の情報を残さない")
+    if uses.startswith("actions/upload-artifact@"):
+        if step.get("if") != SCANNED:
+            found.append("結果のファイルは、漏れの確かめが終わったときだけ、失敗しても上げる")
+        if args.get("if-no-files-found") != "error":
+            found.append("結果のファイルがなければ失敗にする")
+        if args.get("retention-days") != 90:
+            found.append("結果のファイルは 90 日残す")
     return found
 
 

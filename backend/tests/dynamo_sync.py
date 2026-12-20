@@ -172,24 +172,7 @@ def pull(session: Session, main: list[dict], audit: list[dict]) -> None:
     session.flush()
 
     for item in by_kind["version"]:
-        aid = int(item["id"])
-        extra = _extra_from(item)
-        existing = {
-            e.item_id: e
-            for e in session.scalars(
-                select(AssessmentEntry).where(AssessmentEntry.assessment_id == aid)
-            )
-        }
-        for item_id, e in extra["entries"].items():
-            row = existing.get(item_id) or AssessmentEntry(assessment_id=aid, item_id=item_id)
-            row.status, row.evidence, row.planned_date = (
-                e["status"],
-                e["evidence"],
-                e["planned_date"],
-            )
-            session.add(row)
-        for user_id in extra["editors"]:
-            session.merge(AssessmentEditor(assessment_id=aid, user_id=user_id))
+        _pull_inside_of_version(session, item)
     session.flush()
 
     for item in by_kind["comment"]:
@@ -215,6 +198,28 @@ def pull(session: Session, main: list[dict], audit: list[dict]) -> None:
                 f"GREATEST((SELECT COALESCE(MAX(id), 0) FROM {table}), 1))"
             )
         )
+
+
+def _pull_inside_of_version(session: Session, item: dict) -> None:
+    """版の項目の中に入っている、対策項目ごとの入力と保存した人を、PostgreSQL の別の表に戻す"""
+    aid = int(item["id"])
+    extra = _extra_from(item)
+    existing = {
+        e.item_id: e
+        for e in session.scalars(
+            select(AssessmentEntry).where(AssessmentEntry.assessment_id == aid)
+        )
+    }
+    for item_id, e in extra["entries"].items():
+        row = existing.get(item_id) or AssessmentEntry(assessment_id=aid, item_id=item_id)
+        row.status, row.evidence, row.planned_date = (
+            e["status"],
+            e["evidence"],
+            e["planned_date"],
+        )
+        session.add(row)
+    for user_id in extra["editors"]:
+        session.merge(AssessmentEditor(assessment_id=aid, user_id=user_id))
 
 
 def _comparable(items: list[dict]) -> dict[tuple[str, str], dict]:

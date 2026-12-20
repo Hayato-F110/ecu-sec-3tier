@@ -71,6 +71,19 @@ def scan(folder: Path, values: list[str]) -> list[str]:
     return problems
 
 
+def read_cases(folder: Path) -> tuple[dict[str, list[ET.Element]], list[str]]:
+    """結果のファイルごとのテストの一覧と、読めなかったファイルの知らせ"""
+    cases: dict[str, list[ET.Element]] = {}
+    problems: list[str] = []
+    for path in sorted(folder.rglob("*.xml")):
+        try:
+            root = ET.parse(path).getroot()  # noqa: S314  この実行で作ったファイルだけ
+            cases[path.name] = list(root.iter("testcase"))
+        except ET.ParseError:
+            problems.append(f"{path.name} を読めない")
+    return cases, problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
@@ -87,13 +100,8 @@ def main() -> int:
     # ここまで来たら、全部のファイルを確かめ終わっている（途中で止まれば、成果物は上げない）
     tell("GITHUB_OUTPUT", "scanned=true\n")
 
-    cases = {}
-    for path in sorted(args.folder.rglob("*.xml")):
-        try:
-            root = ET.parse(path).getroot()  # noqa: S314  この実行で作ったファイルだけ
-            cases[path.name] = list(root.iter("testcase"))
-        except ET.ParseError:
-            problems.append(f"{path.name} を読めない")
+    cases, unreadable = read_cases(args.folder)
+    problems += unreadable
     for item in args.min_tests:
         name, _, number = item.rpartition("=")
         count = len(cases.get(name, []))
