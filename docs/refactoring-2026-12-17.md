@@ -420,6 +420,9 @@
 | 1-1 | 13（ライセンス） | `LICENSE`（新しく作った）、`README.md`（ライセンスの節と、外から持ってきたものの条件） | 外から持ってきたもの（スクラムガイドの写し、パスワードの一覧）は、元のライセンスのまま |
 | 1 | 2（経緯）・4（長さ） | `docs/design-decisions.md`（758行）を、目次とテーマ別の6ファイル（`docs/design/`）に分けた。`docs/claude-setup.md`・`SECURITY.md`・`docs/assurance/` の見出しと説明から経緯を外した（[PR #193](https://github.com/Hayato-F110/ecu-sec-3tier/pull/193)） | `docs/assurance/` の証拠の日付・コミットは、記録そのものなので残した。`docs/spec.md`・`docs/dynamodb-design.md` は未着手 |
 | 1 | 2（経緯） | `CLAUDE.md`（28か所）。決めた日と課題番号を外し、理由だけを残した。決まりを変えるときにオーナーの承認が要ることは、先頭の1文にまとめた | エピック・ストーリーのキーと、キーの書き方の例（このプロジェクトの作業で使う） |
+| 1 | 2（経緯）・6（古い記述） | `docs/spec.md`：日付・決めた人・課題番号を消し、今の仕様と理由だけを残した。API の入口・表の列・監査ログの操作名・上限の値をコードと突き合わせ、抜けていた CSV の出力の記録を足し、決める前の書き方のまま残っていた所（API の説明のページ）を直した | テストの一覧（`docs/test-plans/`）へのリンクは、根拠をたどるために残す |
+| 1 | 2（経緯）・6（古い記述） | `docs/dynamodb-design.md`：読み方・項目の中身・取引に入れるものをコードと突き合わせ、設計のときのまま実装と違っていた所を書き直した | 表の番号（K1 など）は、コードのコメントが指すので残す |
+| 1 | 6（古い記述） | `README.md`：スプリント8・9の行、DynamoDB 用の読み書きの行数。`env.example`・`docs/design/state-and-audit.md` は、課題番号・日付を外した | `README.md` の、AWS で値を測った日（いつの値かが要るため）。起動のコマンドは、この見直しでは流し直していない |
 | 2 | 2（経緯） | `backend/app/` の28ファイルと `backend/Dockerfile`・`backend/pyproject.toml`。課題番号・レビューの回・決めた日・守りの決まりの番号を消し、理由だけを残した | `backend/alembic/versions/` は、DB に適用した順の記録なので変えない。`dynamo_*.py` の K1〜K7 は、`docs/dynamodb-design.md` の表を指すので残し、そのことを先頭に書いた |
 | 2 | 3（コメント） | `repository.py`・`dynamo_repository.py`・`seed.py`・`schemas.py`・`api/master.py` に、区切りの見出しと「なぜか」を足した | 名前だけで意味が分かる短い関数・入れ物の定義が並ぶ所には足さない |
 | 2 | 4（長さ） | なし | `db_roles.py` の `verify`・`set_role`、`seed.py` の `seed` などは、上から順に1回だけ流す手順なので分けない。`repository.py`・`dynamo_repository.py` は、同じ関数の組を1つのファイルで見比べるので分けない |
@@ -433,6 +436,4 @@
 | 5 | 2（経緯） | Hook のうち、`answer-in-final`・`guard-aws-cost`・`guard-commit`・`guard-done-evidence`・`guard-jira-fields`・`guard-long-foreground`・`guard-merge-head`・`protect-secrets`・`main-checkout-stale`・`review-before-pr` のコメントと説明の文。`main-checkout-stale`・`guard-done-evidence` は、画面に出す文の課題番号も消した | 残した課題番号：`answer-first`（テストの一覧へのリンク）、`no-idle-stop`（受け入れた残るリスクの記録の場所と、キーの形の例）、`guard-aws-cost`（設計案へのリンク）、`guard-done-evidence`・`review-before-pr`・`protect-secrets`（キーやフォルダ名の例） |
 | 5 | 2（経緯） | スキル7本（`.claude/skills/` の42か所）。決めた日・課題番号・過去の出来事を外し、一般的な理由に言いかえた。手順の中身は変えていない | `story` の、課題キーとフォルダ名の書き方の例（2か所） |
 | 6 | 2（経緯） | `backend/tests/`・`frontend/src/` のテスト・`tests/`（hooks・ci・compose・infra・docs・web）のコメントから、課題番号・レビューの回・決めた日を外した。テストの中身（期待する値）は変えていない | テストの先頭の1行（D2）。`tests/` と画面のテストの題名にある番号（172件）は、D2 の対象がコメントなので残した。題名を変えると、前の CI の記録と名前で比べられなくなる。Hook に渡す見本の入力の課題キーも残した |
-| 1 | 2（経緯）・6（古い記述） | `docs/spec.md`：日付・決めた人・課題番号を消し、今の仕様と理由だけを残した。API の入口・表の列・監査ログの操作名・上限の値をコードと突き合わせ、抜けていた CSV の出力の記録を足し、決める前の書き方のまま残っていた所（API の説明のページ）を直した | テストの一覧（`docs/test-plans/`）へのリンクは、根拠をたどるために残す |
-| 1 | 2（経緯）・6（古い記述） | `docs/dynamodb-design.md`：読み方・項目の中身・取引に入れるものをコードと突き合わせ、設計のときのまま実装と違っていた所を書き直した | 表の番号（K1 など）は、コードのコメントが指すので残す |
-| 1 | 6（古い記述） | `README.md`：スプリント8・9の行、DynamoDB 用の読み書きの行数。`env.example`・`docs/design/state-and-audit.md` は、課題番号・日付を外した | `README.md` の、AWS で値を測った日（いつの値かが要るため）。起動のコマンドは、この見直しでは流し直していない |
+| 2・4・6 | 7（複雑さ） | ruff の C901（10まで）を検査に足し、超えていた Python の6つの関数を分けた（`dynamo_copy.py`・`dynamo_repository.py`、`tools/ci/` の `counts.py`・`report.py`、テストの `dynamo_sync.py`・`test_workflow.py`） | — |
