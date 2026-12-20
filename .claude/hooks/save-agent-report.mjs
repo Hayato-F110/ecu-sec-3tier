@@ -1,7 +1,6 @@
 // PostToolUse（matcher SubagentHandback）と SubagentStop の Hook：サブエージェントの報告の全文を、
 // Git の対象外のフォルダ .claude/agent-reports/ に自動で保存する。止めない（いつも終了コード 0）。
-// 理由：2026-11-14、セッションが切れて NORI-38・57 の初見レビューの報告を受け取れず、11/15 に
-// 「残っていない」と判断して回し直しを始めた（前のセッションの記録には残っていた）。書き写すのを忘れても残す。
+// 理由：セッションが切れると報告を受け取れず、同じ調べ物を回し直すことになる。書き写すのを忘れても残す。
 // 報告の本文の場所（公式の文書 https://code.claude.com/docs/en/hooks ）：
 // - SubagentHandback で返すときは、その道具の tool_input.message（last_assistant_message には入らない）
 // - それ以外は SubagentStop の last_assistant_message
@@ -50,6 +49,7 @@ const main = async () => {
   try {
     input = JSON.parse((await readStdin()) || "{}");
   } catch {
+    // 入力が読めなければ、残すものがない
     return;
   }
   const text = reportOf(input);

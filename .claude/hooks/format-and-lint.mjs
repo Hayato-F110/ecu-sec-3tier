@@ -1,10 +1,10 @@
 // PostToolUse の Hook：Claude がファイルを編集した直後に、整形と静的解析をかける。
-// 人や AI の注意に頼らず、毎回かならず実行するための仕組み（kids-play・nori-adventure の Hook をもとにしている）。
+// 人や AI の注意に頼らず、毎回かならず実行するための仕組み。
 // このプロジェクトでの対応：
 //   - Python（backend/・tests/・tools/ の .py）：ruff format → ruff check --fix（残った指摘を Claude に返す）
 //   - 画面（frontend/ の .ts・.tsx・.js・.css・.json など）：Prettier → ESLint（frontend/node_modules があるときだけ）
 //   - Terraform（infra/ の .tf）：terraform fmt（terraform が入っているときだけ）
-// 道具がまだ入っていないとき（Day 1 など）は、何もせずに通す。
+// 道具が入っていないとき（依存を入れる前など）は、何もせずに通す。
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";

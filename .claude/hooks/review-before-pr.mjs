@@ -3,7 +3,7 @@
 // gh pr create のとき、PR のブランチと origin/main の差分に CODE_DIRS（下）のファイルがあれば、
 // 会話の記録（ファイル全体）で、その場所の最後のコミットのあとに、その場所で成功した code-review の呼び出しがあるかを見る。
 // なければ止める（終了コード 2）。記録にその場所のコミットがなければ、その場所のレビューが 1 つあれば通す。
-// 例外（nori の NORI-83 の残り）：このブランチの最初のコミットよりあとに、その場所で
+// 例外：このブランチの最初のコミットよりあとに、その場所で
 // レビューを1回以上していて、PR の説明（--body-file のファイル）に「直しの証拠の表」があれば通す。最後のレビューのあとの
 // 直しは、回し直さずに表でオーナーが判断するため。
 // 前の会話のレビュー：同じフォルダの、ほかの会話の記録にあるレビューも数える。会話を
@@ -30,7 +30,7 @@
 // git checkout . でファイルを戻したときも数えない（引数にブランチを付けて呼び直せば通る）。
 // git checkout --detach <コミット>（古いコミットを取り出す）も切り替えに数える。直しを戻すと落ちるかを
 // 確かめるために取り出したあと、その前の ...HEAD のレビューを数えずに止めたのはこのため（テスト B21・B22）。
-// nori-adventureから引き継いだ。テストは tests/hooks/。
+// テストは tests/hooks/。
 // レビューの時刻：git のコミットの時刻とは、レビューの「結果」の時刻で
 // 比べる。「呼び出し」の時刻は Claude が書いた時刻なので、コミットと同じ返答で続けて呼ぶと、実行の順と逆になる
 // （呼び出しの時刻で比べると、レビュー済みの PR を止めてしまう）。ブランチの切り替えとは、どちらも呼び出しの時刻で比べる。
@@ -284,6 +284,7 @@ export const pastTranscripts = (current, branchStart) => {
         return st.isFile() && st.mtimeMs > start;
       });
   } catch {
+    // 前の会話の記録が読めなければ、レビューはなかったとみなす（止める側）
     return [];
   }
 };
@@ -357,7 +358,7 @@ export const reviewDecision = ({
   // このコマンドの中でコミットするなら、git から読んだ時刻はまだ古い
   const commitsNow = within(commitPlace(command, cwd), place);
   if (!commitsNow && pastReviews.some((r) => !r.commitAfter && afterGit(r, Date.parse(lastCommitAt ?? "")))) return { block: false, reason: "" };
-  // 最後のレビューのあとに直した PR（nori の NORI-83 の残り）：
+  // 最後のレビューのあとに直した PR：
   // このブランチの最初のコミット（branchStart）よりあとに、その場所でレビューを1回以上していて、PR の説明に
   // 「直しの証拠の表」があれば通す（オーナーが表で判断する）。前の PR のときのレビューは数えない。
   // branchStart が分からないときは、例外を使わない（安全な側）
@@ -447,6 +448,7 @@ export const prBodyOf = (command, dir, read = (f) => readFileSync(f, "utf8")) =>
     try {
       return read(resolveIn(dir, p));
     } catch {
+      // 説明のファイルが読めなければ、空とみなす（課題キーも表もないので、止める側）
       return "";
     }
   }
@@ -469,10 +471,12 @@ const readEntries = (file) => {
         try {
           return [JSON.parse(l)];
         } catch {
+          // 壊れた行（書きかけの記録など）は飛ばす
           return [];
         }
       });
   } catch {
+    // 記録が読めなければ空とする（レビューが見つからないので、止める側）
     return [];
   }
 };
@@ -504,6 +508,7 @@ const main = async () => {
       .map((l) => l.trim())
       .filter(Boolean);
   } catch {
+    // 差分が取れなければ null にし、reviewDecision が通して知らせる
     diffFiles = null;
   }
   const transcript = typeof input.transcript_path === "string" ? input.transcript_path : null;
@@ -514,6 +519,7 @@ const main = async () => {
     try {
       return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {
+      // git が答えなければ null にし、呼ぶ側が決める
       return null;
     }
   };

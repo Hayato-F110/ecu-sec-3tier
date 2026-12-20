@@ -36,6 +36,7 @@ export const textsOfThisTurn = (jsonl) => {
     try {
       entry = JSON.parse(line);
     } catch {
+      // 壊れた行（書きかけの記録など）は飛ばす
       continue;
     }
     if (entry?.type === "system" && entry?.subtype === "stop_hook_summary") break;
@@ -59,6 +60,7 @@ export const textsBeforeThisTool = (jsonl) => {
     try {
       entry = JSON.parse(line);
     } catch {
+      // 壊れた行（書きかけの記録など）は飛ばす
       continue;
     }
     if (entry?.type === "user") break;
@@ -86,6 +88,7 @@ export const linesAlreadyFlagged = (jsonl) => {
     try {
       entry = JSON.parse(line);
     } catch {
+      // 壊れた行（書きかけの記録など）は飛ばす
       continue;
     }
     if (entry?.type === "system" && entry?.subtype === "stop_hook_summary") break;
@@ -119,6 +122,7 @@ const main = async () => {
       texts = beforeTool ? textsBeforeThisTool(jsonl) : textsOfThisTurn(jsonl);
       if (!beforeTool) flagged = linesAlreadyFlagged(jsonl);
     } catch {
+      // 会話の記録が読めないときは、見るものがないので通す
       texts = [];
     }
   }

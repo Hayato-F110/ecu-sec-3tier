@@ -1,7 +1,7 @@
 // PreToolUse の Hook：シェルから渡すインラインのコード（python -c・python - <<EOF・node -e など）に、
 // Windows のパス（C:\...）や正規表現（\s \d \w）のバックスラッシュがあれば、実行の前に止める。
-// 理由：シェルとインタプリタの2段で解釈され、バックスラッシュが消えたり（11/7 に4回）、
-//       Python の文字列で "\N" がエラーになったりする（11/10 に2回）。こうした書き換えは Edit の道具で行う。
+// 理由：シェルとインタプリタの2段で解釈され、バックスラッシュが消えたり、
+//       Python の文字列で "\N" がエラーになったりする。こうした書き換えは Edit の道具で行う。
 // 止めたら、標準エラーの文が Claude に渡る（終了コード 2）。
 
 const BLOCK = 2;
@@ -38,7 +38,7 @@ export const findInlineBackslashRisk = (command) => {
 
 // Windows のプログラムに Git Bash の /c/ で始まる場所を渡すと、Git Bash が読み替えない
 // とき（スクリプトの中・MSYS_NO_PATHCONV・ほかの文字とくっついた引数）に「今のドライブの直下の c フォルダ」と読まれ、
-// プロジェクトの外にフォルダを作る（2026-12-02 に C:\c を作った）。C:/… の書き方と相対の場所は通す。
+// プロジェクトの外にフォルダを作る（C:\c など）。C:/… の書き方と相対の場所は通す。
 // Git Bash の中だけで使うコマンド（cd・ls・cat など）は見ない
 const WINDOWS_PROGRAMS = new Set([
   "uv", "uvx", "py", "node", "npm", "npx", "pnpm", "pytest", "terraform", "docker", "gh", "ruff", "pip", "pip3", "alembic", "vitest",

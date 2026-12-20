@@ -18,7 +18,7 @@ import path from "node:path";
 
 const BLOCK = 2;
 // gh pr merge の指定のうち、値を1つ取るもの（値を PR の指定と取り違えないため）。
-// 2026-12-08 に gh 2.106.1 の `gh pr merge --help` で確かめた（-R・--repo は gh の共通の指定）
+// gh 2.106.1 の `gh pr merge --help` で確かめた（-R・--repo は gh の共通の指定）
 const VALUE_FLAGS = new Set(["-A", "--author-email", "-b", "--body", "-F", "--body-file", "--match-head-commit", "-t", "--subject"]);
 const REPO_FLAGS = new Set(["-R", "--repo"]);
 // 文字をコマンドとして動かすシェルと、その指定。-c をまとめた短い指定（-ec・-lc・-xec）も含める

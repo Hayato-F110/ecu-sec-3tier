@@ -1,6 +1,6 @@
 // PreToolUse の Hook：ファイル・ブランチを消す操作、履歴を書き換える操作を見つけたら、オーナーに確認を出す
 // （permissionDecision: "ask"。auto モードでも確認の画面が出る）。
-// 理由：11/15 に `rm -f` で1つのファイルを承認なしで消した（settings.json の ask は rm -rf・rm -r だけだった）。
+// 理由：settings.json の ask は rm -rf・rm -r などの決まった形だけで、`rm -f` で1つのファイルを消す操作は通る。
 //       CLAUDE.md「必ず止まってオーナーの承認をもらう」の1を、書くだけでなく仕組みで止める。
 // 通すもの（CLAUDE.md の例外）：git branch -d、git push origin --delete、cmd /c rmdir（/s なし。ジャンクションを外す）、
 //       git worktree remove（--force なし）。

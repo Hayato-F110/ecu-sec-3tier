@@ -35,7 +35,6 @@ WITHOUT_GATE = {"audit"}
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 # 時間の上限を 30 分より長くしてよい仕事（名前 → 分）。DynamoDB Local で全部の API のテストを
 # 流すと手元で 26 分かかるため、別の仕事にして 45 分までとした
-# （スプリント6のふりかえり O3、2026-12-09 オーナー承認）
 LONG_JOBS = {"api-dynamodb": 45}
 USES_WITH_VERSION = re.compile(r"uses:\s*\S+@[0-9a-f]{40}\s+# v\d+\.\d+\.\d+\s*$")
 

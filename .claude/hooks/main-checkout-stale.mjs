@@ -51,6 +51,7 @@ const lastKey = (file) => {
   try {
     return readFileSync(file, "utf8");
   } catch {
+    // 前に知らせた記録がなければ、初めてとして扱う（知らせる側）
     return "";
   }
 };

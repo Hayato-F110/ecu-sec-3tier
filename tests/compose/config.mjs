@@ -37,7 +37,7 @@ export const fixedWebAddresses = (config) =>
 const IPV4 = /^(\d{1,3}\.){3}\d{1,3}$/;
 
 // API が中継のヘッダーを信じる相手の決まりに反するところ（空なら問題なし）。
-// 「アドレス1つだけ」はローカルの compose だけの決まり。AWS（ALB の後ろ）では Day 13 に決め直す
+// 「アドレス1つだけ」はローカルの compose だけの決まり。AWS（ALB の後ろ）では、起動の手順が公開側のサブネットを渡す（infra/classic/ のテストで確かめる）
 export const forwardedProblems = (config) => {
   const { api } = config.services;
   const env = api.environment ?? {};
