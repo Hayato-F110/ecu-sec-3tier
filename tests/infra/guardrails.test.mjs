@@ -201,11 +201,94 @@ const SERVERLESS_ACTIONS = [
 /** 反していれば説明を1つ、いなければ空を返す */
 const when = (bad, message) => (bad ? [message] : []);
 
-/** ブロックの中の Action = [ … ] を、1つずつの操作にする */
-const actionsOf = (text) =>
-  [...text.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
-    m[1].split(",").map((a) => a.trim()).filter(Boolean),
+/**
+ * 中に書くブロックがあるか。Terraform は同じものを3つの形で書けるので、全部を見る：
+ * 名前 { … }、名前 = [{ … }]、dynamic "名前" { … }
+ * 書き方：https://developer.hashicorp.com/terraform/language/attr-as-blocks 、
+ *         https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks
+ */
+const hasInner = (body, ...names) =>
+  names.some((name) => new RegExp(`^\\s*(${name}\\s*[={]|dynamic\\s+"${name}"\\s*\\{)`, "m").test(body));
+
+// ---- IAM の方針の読み取り。決まった形だけを読み、読めないものは null を返す（呼ぶ側が違反にする） ----
+
+/** 1文字ずつの、かっこの深さ（文字列の中のかっこは数えない）。開きと閉じのかっこ自身は、外側の深さ */
+const depths = (text) => {
+  const k = kinds(text);
+  let depth = 0;
+  return text.split("").map((ch, i) => {
+    if (k[i] !== "c") return depth;
+    if ("{[(".includes(ch)) return depth++;
+    if ("}])".includes(ch)) return --depth;
+    return depth;
+  });
+};
+
+/** start にある開きのかっこの、中身と、閉じたあとの残り */
+const splitAtClose = (text, start) => {
+  const d = depths(text);
+  const end = d.findIndex((depth, i) => i > start && depth === d[start] && "}])".includes(text[i]));
+  return end === -1 ? null : { inner: text.slice(start + 1, end), rest: text.slice(end + 1) };
+};
+
+/** { } の中の、いちばん外側にある「名前 = 値」の値から後ろ。ちょうど1つでなければ null */
+const valueOf = (object, name) => {
+  const d = depths(object);
+  const found = [...object.matchAll(new RegExp(`(?<![\\w"-])("${name}"|${name})\\s*[=:]\\s*`, "g"))].filter(
+    (m) => d[m.index] === 0,
   );
+  return found.length === 1 ? object.slice(found[0].index + found[0][0].length) : null;
+};
+
+// 値のすぐ後ろ。ここに何か続けば（取り出し・条件の式など）、値が決まらない
+const VALUE_END = /^[ \t]*(,|\r?\n|$)/;
+
+/** [ { … }, { … } ] の中身を、文1つずつに分ける。{ } でないものが混ざれば null */
+const objectsIn = (list) => {
+  const out = [];
+  let rest = list.trim();
+  while (rest !== "") {
+    const object = rest[0] === "{" ? splitAtClose(rest, 0) : null;
+    if (object === null) return null;
+    out.push(object.inner);
+    rest = object.rest.replace(/^\s*,?\s*/, "");
+  }
+  return out;
+};
+
+/** policy = jsonencode({ … Statement = [ { … } ] または { … } }) の、文の一覧 */
+const statementsOf = (body) => {
+  const start = /^\s*policy\s*=\s*jsonencode\(\s*\{/m.exec(body);
+  if (start === null) return null;
+  const document = splitAtClose(body, start.index + start[0].length - 1);
+  if (document === null || !/^\s*\)[ \t]*(\r?\n|$)/.test(document.rest)) return null;
+  const value = valueOf(document.inner, "Statement");
+  if (value === null || !"[{".includes(value[0])) return null;
+  const statement = splitAtClose(value, 0);
+  if (statement === null || !VALUE_END.test(statement.rest)) return null;
+  return value[0] === "{" ? [statement.inner] : objectsIn(statement.inner);
+};
+
+// 決まった文字だけの文字列（${…} と、\ で始まる書き方を含まない）
+const LITERAL = /^"[^"\\$%]*"/;
+
+/** 文1つの Action を、操作の一覧にする。文字列1つと、文字列だけの配列（1つ以上）を読む */
+const actionsOf = (statement) => {
+  const value = valueOf(statement, "Action");
+  if (value === null) return null;
+  const single = LITERAL.exec(value)?.[0];
+  if (single !== undefined) return VALUE_END.test(value.slice(single.length)) ? [single] : null;
+  const list = value[0] === "[" ? splitAtClose(value, 0) : null;
+  if (list === null || !VALUE_END.test(list.rest)) return null;
+  const actions = list.inner.split(",").map((a) => a.trim()).filter(Boolean);
+  return actions.length > 0 && actions.every((a) => LITERAL.exec(a)?.[0] === a) ? actions : null;
+};
+
+/** 方針を、文1つずつの { statement, actions } にする。1つでも読めなければ null */
+const readPolicy = (body) => {
+  const read = statementsOf(body)?.map((statement) => ({ statement, actions: actionsOf(statement) }));
+  return read?.length > 0 && read.every(({ actions }) => actions !== null) ? read : null;
+};
 
 const dbInstance = (b) => [
   // I5 記録（state）に残る書き方を使わない
@@ -265,14 +348,13 @@ const ec2Instance = (b, { secretParams }) => {
 };
 
 /** サーバーレスの Lambda の役割：API が使う操作だけを許す */
-const lambdaPolicy = (checked) => {
-  const extra = actionsOf(checked).filter((a) => !SERVERLESS_ACTIONS.includes(a));
+const lambdaPolicy = (read) => {
+  const extra = read.flatMap(({ actions }) => actions).filter((a) => !SERVERLESS_ACTIONS.includes(a));
   // 監査ログの表（L4）を相手にする文は、追加（PutItem）と読み取り（Query）だけ。
   // 一覧で見るだけでは、本体の表のための操作が監査ログの表に付いても通るので、文ごとに見る
-  const statements = checked.replaceAll(/\$\{([^}]*)\}/g, "$1").match(/\{[^{}]*\}/g) ?? [];
-  const audit = statements
-    .filter((x) => /aws_dynamodb_table\.audit\b/.test(x))
-    .map((x) => actionsOf(x).filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a)))
+  const audit = read
+    .filter(({ statement }) => /aws_dynamodb_table\.audit\b/.test(statement))
+    .map(({ actions }) => actions.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a)))
     .filter((bad) => bad.length > 0);
   return [
     ...when(extra.length > 0, `Lambda の役割に、API が使わない操作（${extra.join("・")}）`),
@@ -287,9 +369,13 @@ const rolePolicy = (b, { serverless }) => {
   if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) return ["IAM の方針に * ・ssm:* ・kms・iam"];
   // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める
   if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked)) return ["IAM の方針にワイルドカードか NotAction などがある"];
-  if (serverless) return lambdaPolicy(checked);
-  return [...b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)]
-    .filter((m) => m[1].trim() !== '"ssm:GetParameter"')
+  const read = readPolicy(checked);
+  // 読めないものを読んだ結果は信用できないので、ここで終える
+  if (read === null)
+    return ["IAM の方針を読み取れない（policy = jsonencode({ … }) に、文ごとの Action を決まった文字で書く）"];
+  if (serverless) return lambdaPolicy(read);
+  return read
+    .filter(({ actions }) => actions.some((a) => a !== '"ssm:GetParameter"'))
     .map(() => "IAM の方針の action は ssm:GetParameter だけ");
 };
 
@@ -301,6 +387,10 @@ const OTHER_ATTACHMENTS = [
   "aws_iam_policy",
 ];
 
+const innerRules = (b) =>
+  when(hasInner(b, "ingress", "egress"), "SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）");
+const innerRoutes = (b) => when(hasInner(b, "route"), "経路表の中に書いた経路（aws_route で書く）");
+
 /** 種類ごとの決まり。どれも、同じ種類のブロックの中身を1つずつ受け取る */
 const BLOCK_RULES = [
   ["aws_db_instance", dbInstance],
@@ -309,18 +399,13 @@ const BLOCK_RULES = [
   ["aws_iam_role_policy", rolePolicy],
   // 0.0.0.0/0・::/0 から受け付けない
   ["aws_vpc_security_group_ingress_rule", (b) => when(/0\.0\.0\.0\/0|::\/0/.test(b), "だれからでも受け付ける規則")],
-  [
-    "aws_security_group",
-    (b) =>
-      when(
-        /^\s*(ingress|egress)\s*\{/m.test(b),
-        "SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）",
-      ),
-  ],
+  ["aws_security_group", innerRules],
+  ["aws_default_security_group", innerRules],
   // IGW は1つだけ（数は wholeProblems で、全部のファイルをまとめて数える）
   ["aws_internet_gateway", (b) => when(/^\s*(count|for_each)\s*=/m.test(b), "IGW を count・for_each で増やせる")],
   // T8 経路：経路表の中に経路を書かない。0.0.0.0/0 などの経路はパブリックの経路表にだけ置く
-  ["aws_route_table", (b) => when(/^\s*route\s*\{/m.test(b), "経路表の中に書いた経路（aws_route で書く）")],
+  ["aws_route_table", innerRoutes],
+  ["aws_default_route_table", innerRoutes],
   [
     "aws_route",
     (b) =>
@@ -332,7 +417,10 @@ const BLOCK_RULES = [
   [
     "aws_iam_role",
     (b) =>
-      when(/^\s*(managed_policy_arns\s*=|inline_policy\s*\{)/m.test(b), "役割の中に書いた方針・管理ポリシー"),
+      when(
+        /^\s*managed_policy_arns\s*=/m.test(b) || hasInner(b, "inline_policy"),
+        "役割の中に書いた方針・管理ポリシー",
+      ),
   ],
   [
     "aws_iam_role_policy_attachment",
@@ -341,7 +429,7 @@ const BLOCK_RULES = [
   // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
   [
     "aws_cloudfront_distribution",
-    (b) => when(/^\s*logging_config\s*\{/m.test(b), "CloudFront のアクセスの記録（logging_config）"),
+    (b) => when(hasInner(b, "logging_config"), "CloudFront のアクセスの記録（logging_config）"),
   ],
   // S3 の公開を止める4つは、どれも true で書く（false・書き忘れは公開の入口になる）
   [
@@ -1006,6 +1094,16 @@ describe("別の書き方で通り抜けない", () => {
     ["A14 角かっこなしの文で、許した操作", BOTH, doc(stmt('Action = "ssm:GetParameter"')), 0],
     ["A15 Action が空の配列", BOTH, doc(`[${stmt("Action = []")}]`), 1],
     ["A15 Action の一部が式", BOTH, doc(`[${stmt('Action = "${var.service}:GetParameter"')}]`), 1],
+    ["A17 方針のあとに条件の式", BOTH, policy(`jsonencode({ Statement = [${ok}] }) == "" ? local.a : local.b`), 1],
+    ["A17 文字列1つの Action のあとに条件の式", BOTH, doc(`[${stmt('Action = "ssm:GetParameter" == var.x ? var.a : var.b')}]`), 1],
+    ["A17 配列の Action のあとに取り出しの式", BOTH, doc(`[${stmt('Action = ["ssm:GetParameter"][var.n]')}]`), 1],
+    [
+      "A17 Action が条件の中にだけある",
+      BOTH,
+      doc(`[{ Effect = "Allow", Resource = [aws_ssm_parameter.db.arn], Condition = { StringEquals = {\n Action = "ssm:GetParameter"\n } } }]`),
+      1,
+    ],
+    ["A17 文が0個", BOTH, doc("[]"), 1],
     ["A16 方針を merge で足す", BOTH, policy(`jsonencode(merge({ Statement = [${ok}] }, local.more))`), 1],
   ]);
 
