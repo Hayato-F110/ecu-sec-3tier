@@ -943,3 +943,125 @@ resource "random_password" "origin_secret" {
     }
   });
 });
+
+// 同じ意味を別の形で書いても、決まりを通り抜けない（一覧：docs/test-plans/SC3-101.md）
+describe("別の書き方で通り抜けない", () => {
+  const CLASSIC = "classic/iam.tf";
+  const SERVERLESS = "serverless/lambda.tf";
+  const BOTH = [CLASSIC, SERVERLESS];
+  const policy = (value) =>
+    `resource "aws_iam_role_policy" "p" {\n  role = aws_iam_role.app.id\n  policy = ${value}\n}\n`;
+  const doc = (statement, key = "Statement =") =>
+    policy(`jsonencode({\n    Version = "2012-10-17"\n    ${key} ${statement}\n  })`);
+  const stmt = (action, resource = "aws_ssm_parameter.db.arn", more = "") =>
+    `{ Effect = "Allow", ${action}, Resource = [${resource}]${more} }`;
+  const AUDIT = "aws_dynamodb_table.audit.arn";
+  const CONDITION = ', Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } }';
+  const ok = stmt('Action = ["ssm:GetParameter"]');
+  const count = (path, text, expected) => {
+    const found = problems({ [path]: text });
+    assert.equal(found.length, expected, found.join("\n") || "違反なし");
+  };
+  /** cases の1つずつ：[番号と説明, 置き場所の一覧, 中身, 違反の数] */
+  const run = (cases) => {
+    for (const [name, paths, text, expected] of cases)
+      for (const path of paths) it(`${name}（${path}）：違反 ${expected}`, () => count(path, text, expected));
+  };
+
+  run([
+    ["A1 許していない操作を文字列1つで", [CLASSIC], doc(`[${stmt('Action = "ssm:PutParameter"')}]`), 1],
+    ["A2 許した操作を文字列1つで", [CLASSIC], doc(`[${stmt('Action = "ssm:GetParameter"')}]`), 0],
+    ["A3 消す操作を文字列1つで", [SERVERLESS], doc(`[${stmt('Action = "dynamodb:DeleteItem"')}]`), 1],
+    ["A4 監査ログの表の書き換えを文字列1つで", [SERVERLESS], doc(`[${stmt('Action = "dynamodb:UpdateItem"', AUDIT)}]`), 1],
+    ["A5 許した操作を文字列1つで", [SERVERLESS], doc(`[${stmt('Action = "ssm:GetParameter"')}]`), 0],
+    ["A6 Action が変数", BOTH, doc(`[${stmt("Action = var.actions")}]`), 1],
+    ["A7 Action が関数", BOTH, doc(`[${stmt('Action = concat(["ssm:GetParameter"], var.more)')}]`), 1],
+    ["A8 Action の配列の一部が変数", BOTH, doc(`[${stmt('Action = ["ssm:GetParameter", var.more]')}]`), 1],
+    ["A8 監査ログの表の文で、配列の一部が変数", [SERVERLESS], doc(`[${stmt('Action = ["dynamodb:Query", var.more]', AUDIT)}]`), 1],
+    ...["Action =", "Action :", '"Action" =', '"Action" :'].flatMap((key) => [
+      [`A9 「${key}」で許していない操作`, [CLASSIC], doc(`[${stmt(`${key} ["ssm:PutParameter"]`)}]`), 1],
+      [`A9 「${key}」で許した操作`, [CLASSIC], doc(`[${stmt(`${key} ["ssm:GetParameter"]`)}]`), 0],
+    ]),
+    ["A9 「\"Statement\" :」で許していない操作", [CLASSIC], doc(`[${stmt('"Action" : "ssm:PutParameter"')}]`, '"Statement" :'), 1],
+    ["A9 「\"Statement\" :」で許した操作", [CLASSIC], doc(`[${ok}]`, '"Statement" :'), 0],
+    ["A10 方針がファイル", BOTH, policy('file("p.json")'), 1],
+    ["A10 方針が data", BOTH, policy("data.aws_iam_policy_document.x.json"), 1],
+    ["A10 方針が local", BOTH, policy("local.p"), 1],
+    ["A10 方針の中身が local", BOTH, policy("jsonencode(local.doc)"), 1],
+    [
+      "A10 方針が heredoc",
+      BOTH,
+      policy('<<-EOT\n    {"Statement":[{"Effect":"Allow","Action":["ssm:GetParameter"],"Resource":"x"}]}\n  EOT'),
+      1,
+    ],
+    ["A11 文の1つに Action がない", BOTH, doc(`[${ok}, { Effect = "Allow", Resource = [aws_ssm_parameter.db.arn] }]`), 1],
+    ["A11 文の1つに Action が2つ", BOTH, doc(`[${stmt('Action = ["ssm:GetParameter"], Action = ["ssm:GetParameter"]')}]`), 1],
+    ["A12 文の並びを関数で足す", BOTH, doc(`concat([${ok}], local.more)`), 1],
+    ["A12 文の並びの中に変数", BOTH, doc(`[${ok}, local.more]`), 1],
+    ["A12 文の並びのあとに取り出しの式", BOTH, doc(`[${ok}][var.n]`), 1],
+    ["A12 1つの文のあとに取り出しの式", BOTH, doc(`[${ok}[var.n]]`), 1],
+    ["A13 監査ログの表の書き換えに条件を付ける", [SERVERLESS], doc(`[${stmt('Action = ["dynamodb:Query", "dynamodb:UpdateItem"]', AUDIT, CONDITION)}]`), 1],
+    ["A13 監査ログの表の読み取りに条件を付ける", [SERVERLESS], doc(`[${stmt('Action = ["dynamodb:Query"]', AUDIT, CONDITION)}]`), 0],
+    ["A14 角かっこなしの文で、許していない操作", BOTH, doc(stmt('Action = "ssm:PutParameter"')), 1],
+    ["A14 角かっこなしの文で、許した操作", BOTH, doc(stmt('Action = "ssm:GetParameter"')), 0],
+    ["A15 Action が空の配列", BOTH, doc(`[${stmt("Action = []")}]`), 1],
+    ["A15 Action の一部が式", BOTH, doc(`[${stmt('Action = "${var.service}:GetParameter"')}]`), 1],
+    ["A16 方針を merge で足す", BOTH, policy(`jsonencode(merge({ Statement = [${ok}] }, local.more))`), 1],
+  ]);
+
+  // 同じブロックの3つの書き方。空の配列も、書き方を1つに決めているので止める
+  const forms = (name) => ({
+    "{ }": `${name} {\n    x = 1\n  }`,
+    "= [{ }]": `${name} = [{ x = 1 }]`,
+    dynamic: `dynamic "${name}" {\n    for_each = var.list\n    content {\n      x = 1\n    }\n  }`,
+    "= []": `${name} = []`,
+  });
+  const inside = [
+    ["B1〜B4・B9", "aws_security_group", ["ingress", "egress"]],
+    ["B5・B6・B9", "aws_route_table", ["route"]],
+    ["B7・B9", "aws_default_security_group", ["ingress", "egress"]],
+    ["B7・B9", "aws_default_route_table", ["route"]],
+    ["B8", "aws_iam_role", ["inline_policy"]],
+    ["B8", "aws_cloudfront_distribution", ["logging_config"]],
+  ];
+  for (const [id, type, names] of inside)
+    for (const name of names)
+      for (const [form, text] of Object.entries(forms(name)))
+        it(`${id} ${type} の ${name}（${form}）を見つける`, () =>
+          count("x.tf", `resource "${type}" "r" {\n  a = 1\n  ${text}\n}\n`, 1));
+
+  run([
+    [
+      "C2 関係のないブロック・方針",
+      ["x.tf"],
+      `resource "aws_dynamodb_table" "t" {
+  dynamic "attribute" {
+    for_each = var.list
+    content {
+      name = attribute.value
+    }
+  }
+}
+resource "aws_lambda_function" "f" {
+  logging_config {
+    log_format = "Text"
+  }
+}
+resource "aws_default_security_group" "d" {
+  vpc_id = aws_vpc.main.id
+}
+resource "aws_iam_role" "r" {
+  assume_role_policy = jsonencode({
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ec2.amazonaws.com" } }]
+  })
+}
+resource "aws_s3_bucket_policy" "b" {
+  policy = jsonencode({
+    Statement = [{ Effect = "Allow", Action = "s3:GetObject", Resource = "\${aws_s3_bucket.web.arn}/*" }]
+  })
+}
+`,
+      0,
+    ],
+  ]);
+});
