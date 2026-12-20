@@ -1,5 +1,5 @@
-# 入口（SC3-22 の L6・L7）。API Gateway の HTTP API（REST API より安く、Lambda への受け渡しが簡単）。
-# IP の絞り込みは CloudFront の関数で行い、ここを直に呼んだ要求は API が 403 にする（SC3-23。web.tf）。
+# 入口。API Gateway の HTTP API（REST API より安く、Lambda への受け渡しが簡単）。
+# IP の絞り込みは CloudFront の関数で行い、ここを直に呼んだ要求は API が 403 にする（web.tf）。
 
 resource "aws_apigatewayv2_api" "api" {
   name          = "ecu-sec-api"

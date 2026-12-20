@@ -298,7 +298,7 @@ def test_change_request_then_new_version_is_approved(api: Api) -> None:
     assert entries_of(api.session, v1) == v1_entries
 
 
-# ---- #8 監査ログ（確認の分。コメントの分は SC3-15 の次の PR） ----
+# ---- #8 監査ログ（確認の分） ----
 
 
 @pytest.mark.parametrize(

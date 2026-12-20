@@ -1,7 +1,7 @@
-# 作ったあとに見る値（SC3-22）。鍵は出さない（SSM の画面で見る）。
+# 作ったあとに見る値。鍵は出さない（SSM の画面で見る）。
 
 output "api_url" {
-  description = "API Gateway の URL。直に呼ぶと 403 になる（CloudFront を通った印がないため。SC3-23）"
+  description = "API Gateway の URL。直に呼ぶと 403 になる（CloudFront を通った印がないため）"
   value       = aws_apigatewayv2_stage.default.invoke_url
 }
 

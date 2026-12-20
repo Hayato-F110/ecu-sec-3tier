@@ -151,7 +151,7 @@ const named = (text, type) => {
   return out;
 };
 
-// I4 費用ゼロのガードレール（CLAUDE.md）。IGW は SC3-19 から1つだけ（下で数える）
+// I4 費用ゼロのガードレール（CLAUDE.md）。IGW は1つだけ（下で数える）
 const FORBIDDEN = {
   aws_nat_gateway: "NAT Gateway（有料）",
   aws_eip: "Elastic IP（使っていない間も課金）",
@@ -518,7 +518,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
     assert.deepEqual(problems({ "x.tf": `# resource "aws_nat_gateway" は作らない\n${good}` }), []));
 });
 
-// SC3-19（T3・T5・T6・T7・T8）：ALB・EC2・IAM を足したあとの決まり
+// ALB・EC2・IAM を足したあとの決まり
 describe("ALB・EC2・IAM の決まり（SC3-19）", () => {
   const good = `
 resource "aws_db_instance" "main" {
@@ -788,7 +788,7 @@ describe("Terraform の読み取り（C2）", () => {
 });
 
 /**
- * CI（Linux）と手元（Windows）の両方で、入れたプロバイダを lock file のハッシュで照合できるか（SC3-19 PR 2 の CI の失敗）。
+ * CI（Linux）と手元（Windows）の両方で、入れたプロバイダを lock file のハッシュで照合できるか。
  * h1 は展開したあとの中身のハッシュで、OS ごとに違う。Windows の h1 だけだと、CI の `init -lockfile=readonly` が
  * Linux の h1 を書き足せず、そのあとの validate・test が「チェックサムが合わない」で止まる。
  * 直し方：`terraform providers lock -platform=linux_amd64 -platform=windows_amd64`

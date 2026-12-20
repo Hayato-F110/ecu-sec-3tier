@@ -54,7 +54,7 @@ const headOf = (body: string) =>
   [...body.replace(/\s+/g, " ").trim()].slice(0, 20).join("");
 
 /** 書く欄。送れたら空に戻し、送れなかったら書いた文を残す。items があれば、質問の対象を選べる。
- *  書いた文は置き場（store）に置く。この部品が消えても、同じ slot の欄を出せば戻る（SC3-62） */
+ *  書いた文は置き場（store）に置く。この部品が消えても、同じ slot の欄を出せば戻る */
 const Writer = ({
   store,
   slot,
@@ -68,7 +68,7 @@ const Writer = ({
   slot: Slot;
   label: string;
   button: string;
-  /** 同じ名前の欄が並ぶとき、読み上げソフトで区別するために足す名前（SC3-63） */
+  /** 同じ名前の欄が並ぶとき、読み上げソフトで区別するために足す名前 */
   about?: string;
   items?: CommentsView["items"];
   onSend: (body: string, itemId: number | null) => Promise<void>;
@@ -88,6 +88,7 @@ const Writer = ({
     store.write(slot, nextBody, nextItem);
   };
 
+  // 失敗したら文を残す。成功のときも、送った文のままのときだけ消す
   const send = async () => {
     setSending(true);
     setError(null);
@@ -159,7 +160,7 @@ export const Comments = ({
   role: string;
   /** 上の部品が増やすと読み直す（同じ画面で版を承認したときなど） */
   refresh?: number;
-  /** 書きかけの置き場。上の部品が持つ（この部品が消えても残る。SC3-62） */
+  /** 書きかけの置き場。上の部品が持つ（この部品が消えても残る） */
   pending?: PendingTexts;
 }) => {
   const store = useStore(pending);
@@ -167,10 +168,10 @@ export const Comments = ({
   const [error, setError] = useState<unknown>(null);
   // 増えるたびに読み直す
   const [reload, setReload] = useState(0);
-  // 選んだ前の承認済みの版（SC3-57）。undefined は最新の版（書けるのは最新の版だけ。決めたこと K）
+  // 選んだ前の承認済みの版。undefined は最新の版（書けるのは最新の版だけ）
   const [selected, setSelected] = useState<number | undefined>(undefined);
   // 画面に出ている応答を読んだときの選び方（undefined は最新）。読むだけかどうかはこれで決める
-  // （切り替えの読み込みが遅い・失敗したとき、出ている版と食い違わないように。レビュー1回目）
+  // （切り替えの読み込みが遅い・失敗したとき、出ている版と食い違わないように）
   const [shown, setShown] = useState<number | undefined>(undefined);
 
   useEffect(() => {
@@ -184,7 +185,7 @@ export const Comments = ({
         const all = allOf(result);
         // 画面に出した一番大きい番号までを既読にする（見たあとに届いたものは未読のまま）。
         // 失敗しても、読むことの妨げにしない（未読の印が残るだけ）。
-        // 前の版では既読を作らない（未読は最新の版だけ。決めたこと L）
+        // 前の版では既読を作らない（未読は最新の版だけ）
         if (selected === undefined && all.some((c) => c.unread))
           markRead(token, ecuId, Math.max(...all.map((c) => c.id))).catch(
             () => undefined,
@@ -208,7 +209,7 @@ export const Comments = ({
       <button
         type="button"
         onClick={() => {
-          // 名前のとおり最新の版を読む（前の版を選んでいても。レビュー1回目）
+          // 名前のとおり最新の版を読む（前の版を選んでいても）
           setSelected(undefined);
           setReload((n) => n + 1);
         }}
@@ -246,7 +247,7 @@ export const Comments = ({
     try {
       await addComment(token, ecuId, comment);
     } catch (e: unknown) {
-      // 見られなくなった ECU の内容を画面に残さない（読み直しの 403・404 と同じ。SC3-63。403 はレビュー1回目の指摘2）
+      // 見られなくなった ECU の内容を画面に残さない（読み直しの 403・404 と同じ）
       if (isHidden(e)) {
         setView(null);
         setError(e);
@@ -283,7 +284,7 @@ export const Comments = ({
         </label>
       )}
       {old && <p>前の版は読むだけです（コメントは最新の版に書きます）</p>}
-      {/* メーカーには、最新の版と1つ前の版の差分も出す（決めたこと P） */}
+      {/* メーカーには、最新の版と1つ前の版の差分も出す */}
       {OEM_ROLES.has(role) && previous !== null && latest !== null && (
         <VersionDiff
           token={token}

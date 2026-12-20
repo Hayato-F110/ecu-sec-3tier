@@ -231,7 +231,7 @@ def test_env_example_has_no_usable_jwt_key() -> None:
     assert values == [""]
 
 
-# ---- API 用の DB ユーザー（SC3-27 のテスト6） ----
+# ---- API 用の DB ユーザー ----
 
 
 @pytest.mark.parametrize("name", ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])

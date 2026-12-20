@@ -1,6 +1,6 @@
-# ALB・EC2・IAM・パブリックサブネットの決まりのテスト（SC3-19。docs/test-plans/SC3-19.md の T1〜T8）。
+# ALB・EC2・IAM・パブリックサブネットの決まりのテスト。
 # AWS にはつながない：偽のプロバイダ（mock_provider）で plan・apply を作り、その中身を確かめる。
-# 番号（SG・サブネット・ARN）は作るまで決まらないので、相手を比べるテストは apply で流す（C3）。
+# 番号（SG・サブネット・ARN）は作るまで決まらないので、相手を比べるテストは apply で流す。
 # 流し方：terraform -chdir=infra/classic test
 # 書き方：https://developer.hashicorp.com/terraform/language/tests
 
@@ -62,10 +62,10 @@ run "alb" {
   }
   assert {
     condition     = aws_lb_listener.http.port == 80 && aws_lb_listener.http.protocol == "HTTP" && aws_lb_listener.http.load_balancer_arn == aws_lb.main.arn
-    error_message = "リスナーは ALB の 80 番（独自ドメインがないので HTTP。D3）"
+    error_message = "リスナーは ALB の 80 番（独自ドメインがないので HTTP）"
   }
   assert {
-    # SC3-20：既定は 403 に変えた。API のターゲットグループへ送るのは、秘密のヘッダーの規則に当たった要求だけ
+    # 既定は 403。API のターゲットグループへ送るのは、秘密のヘッダーの規則に当たった要求だけ
     # （cloudfront.tftest.hcl の T5）
     condition     = aws_lb_listener.http.default_action[0].type == "fixed-response" && one(aws_lb_listener_rule.from_cloudfront.action).target_group_arn == aws_lb_target_group.app.arn
     error_message = "リスナーの既定は 403 で、規則に当たった要求だけを API のターゲットグループへ送る"
@@ -84,7 +84,7 @@ run "alb" {
   }
 }
 
-# T2 alb の SG：SC3-20 で「オーナーの IP からだけ」から「CloudFront の出口の一覧からだけ」に変えた。
+# T2 alb の SG：CloudFront の出口の一覧からだけ受け付ける。
 # 受け付けの規則は cloudfront.tftest.hcl の T4、オーナーの IP の確かめは CloudFront の関数（F1・T8）で見る。
 # ここでは、ALB の SG の受け付けの規則が、CloudFront の一覧の1つだけであることを確かめる
 run "alb_ingress" {
@@ -170,11 +170,11 @@ run "app_and_alb_rules" {
   }
   assert {
     condition     = aws_vpc_security_group_egress_rule.app_https.security_group_id == aws_security_group.app.id && aws_vpc_security_group_egress_rule.app_https.from_port == 443 && aws_vpc_security_group_egress_rule.app_https.to_port == 443 && aws_vpc_security_group_egress_rule.app_https.ip_protocol == "tcp"
-    error_message = "app の外への出口は 443 番の TCP だけ（Session Manager・Docker・GitHub。D1）"
+    error_message = "app の外への出口は 443 番の TCP だけ（Session Manager・Docker・GitHub）"
   }
   assert {
     condition     = aws_vpc_security_group_ingress_rule.db_from_app.referenced_security_group_id == aws_security_group.app.id && aws_vpc_security_group_ingress_rule.db_from_admin_shell.referenced_security_group_id == aws_security_group.admin_shell.id
-    error_message = "RDS の受け付けの相手は app と admin_shell の SG（C3）"
+    error_message = "RDS の受け付けの相手は app と admin_shell の SG"
   }
 }
 
@@ -193,7 +193,7 @@ run "ec2" {
   }
   assert {
     condition     = contains([for s in aws_subnet.public : s.id], aws_instance.app.subnet_id)
-    error_message = "EC2 はパブリックサブネットのどちらか（D1）"
+    error_message = "EC2 はパブリックサブネットのどちらか"
   }
   assert {
     condition     = aws_instance.app.vpc_security_group_ids == toset([aws_security_group.app.id])
@@ -201,11 +201,11 @@ run "ec2" {
   }
   assert {
     condition     = aws_instance.app.associate_public_ip_address == true
-    error_message = "外への 443 番のために公開の IPv4 を付ける（D1。受け付けは SG で ALB からだけ）"
+    error_message = "外への 443 番のために公開の IPv4 を付ける（受け付けは SG で ALB からだけ）"
   }
   assert {
     condition     = aws_instance.app.credit_specification[0].cpu_credits == "standard"
-    error_message = "CPU クレジットは standard（t3 の既定 unlimited は、使い切ると超過分が課金される。費用の確認担当の指摘）"
+    error_message = "CPU クレジットは standard（t3 の既定 unlimited は、使い切ると超過分が課金される）"
   }
   assert {
     condition     = aws_instance.app.instance_type == "t3.micro"
@@ -295,7 +295,7 @@ run "iam" {
     condition = toset(flatten([
       for s in jsondecode(aws_iam_role_policy.read_parameters.policy).Statement : s.Resource
     ])) == toset([aws_ssm_parameter.db_password.arn, aws_ssm_parameter.app_db_password.arn, aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.seed_password.arn])
-    error_message = "読めるのは DB の持ち主のパスワード・API 用のパスワード（SC3-27 の A2）・JWT の鍵・画面のパスワード（SC3-20）の4つのパラメータだけ"
+    error_message = "読めるのは DB の持ち主のパスワード・API 用のパスワード・JWT の鍵・画面のパスワードの4つのパラメータだけ"
   }
   assert {
     condition     = aws_iam_instance_profile.app.role == aws_iam_role.app.name
@@ -319,15 +319,15 @@ run "user_data" {
 
   assert {
     condition     = strcontains(local.user_data, "API_DOCS_ENABLED=false")
-    error_message = "AWS では API の説明の画面を出さない（SC3-37）"
+    error_message = "AWS では API の説明の画面を出さない"
   }
   assert {
     condition     = strcontains(local.user_data, "POSTGRES_SSLMODE=verify-full") && strcontains(local.user_data, "POSTGRES_SSLROOTCERT=")
-    error_message = "EC2 → RDS は verify-full（D6）"
+    error_message = "EC2 → RDS は verify-full"
   }
   assert {
     condition     = strcontains(local.user_data, "FORWARDED_ALLOW_IPS=${join(",", [for s in aws_subnet.public : s.cidr_block])}")
-    error_message = "中継のヘッダーを信じる相手は、パブリックサブネットの2つの範囲（ALB の置き場所。D7）"
+    error_message = "中継のヘッダーを信じる相手は、パブリックサブネットの2つの範囲（ALB の置き場所）"
   }
   assert {
     condition     = !strcontains(local.user_data, "FORWARDED_ALLOW_IPS=*") && !strcontains(local.user_data, "FORWARDED_ALLOW_IPS=\"*\"")
@@ -347,24 +347,24 @@ run "user_data" {
   }
 }
 
-# T9 API 用の DB ユーザー（SC3-27 の A1〜A4。docs/test-plans/SC3-27.md「AWS（infra/classic）の追記」）
+# T9 API 用の DB ユーザー（docs/test-plans/SC3-27.md「AWS（infra/classic）の追記」）
 # A1：API 用のパスワードは、持ち主のパスワードと同じ形（記録に残らない乱数 → SSM の標準の SecureString に書き込みだけ）
 run "app_db_password" {
   command = plan
 
   assert {
     condition     = aws_ssm_parameter.app_db_password.type == "SecureString" && aws_ssm_parameter.app_db_password.tier == "Standard"
-    error_message = "API 用のパスワードは SSM の標準（無料）の SecureString に置く（A1）"
+    error_message = "API 用のパスワードは SSM の標準（無料）の SecureString に置く"
   }
   assert {
     # value・random_password（記録に残る）を書いていないことは tests/infra/guardrails.test.mjs がファイルで
     # 確かめる（value は秘密扱いで、ここでは比べられない。network_db.tftest.hcl の password_not_in_state と同じ分け方）
     condition     = aws_ssm_parameter.app_db_password.value_wo_version == var.app_db_password_version
-    error_message = "API 用のパスワードは書き込みだけの値で置き、番号の変数（app_db_password_version）で作り直す（A1）"
+    error_message = "API 用のパスワードは書き込みだけの値で置き、番号の変数（app_db_password_version）で作り直す"
   }
   assert {
     condition     = aws_ssm_parameter.app_db_password.name != aws_ssm_parameter.db_password.name
-    error_message = "API 用のパスワードは、持ち主のパスワードと別の SSM の値（A1）"
+    error_message = "API 用のパスワードは、持ち主のパスワードと別の SSM の値"
   }
 }
 
@@ -374,7 +374,7 @@ run "app_db_user_name" {
 
   assert {
     condition     = local.app_db_user == "ecu_sec_api" && local.app_db_user != aws_db_instance.main.username
-    error_message = "API 用の DB ユーザーは ecu_sec_api（持ち主の名前と違う。A4）"
+    error_message = "API 用の DB ユーザーは ecu_sec_api（持ち主の名前と違う）"
   }
 }
 
@@ -389,34 +389,34 @@ run "user_data_splits_db_users" {
   }
   assert {
     condition     = length(split("docker run --rm --name migrate", local.user_data)) == 2 && length(split("docker run --rm --name migrate", split("docker run -d --name api", local.user_data)[0])) == 2
-    error_message = "表の準備のコンテナ（migrate）を、API のコンテナより前に1回だけ動かす（A3）"
+    error_message = "表の準備のコンテナ（migrate）を、API のコンテナより前に1回だけ動かす"
   }
   assert {
     condition     = strcontains(split("docker run -d --name api", local.user_data)[0], "python -m app.db_roles")
-    error_message = "表の準備で app.db_roles を流す（API 用のユーザーと権限を付ける。A3）"
+    error_message = "表の準備で app.db_roles を流す（API 用のユーザーと権限を付ける）"
   }
   assert {
     condition = alltrue([
       for s in ["alembic upgrade head", "python -m app.db_roles", "python -m app.seed", "POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD", "-e POSTGRES_PASSWORD"] :
       strcontains(split("docker run --rm --name migrate", split("docker run -d --name api", local.user_data)[0])[1], s)
     ])
-    error_message = "表の準備のコンテナは、持ち主のパスワードと API 用のユーザー・パスワードを持ち、alembic → db_roles → seed を流す（A3）"
+    error_message = "表の準備のコンテナは、持ち主のパスワードと API 用のユーザー・パスワードを持ち、alembic → db_roles → seed を流す"
   }
   assert {
     condition     = !strcontains(split("docker run -d --name api", local.user_data)[1], "POSTGRES_PASSWORD") && !strcontains(split("docker run -d --name api", local.user_data)[1], "POSTGRES_USER=")
-    error_message = "API のコンテナに、持ち主のユーザーとパスワードを渡さない（守りの決まり5を DB で守る。A3）"
+    error_message = "API のコンテナに、持ち主のユーザーとパスワードを渡さない（監査ログを書き換えられないように、DB で守る）"
   }
   assert {
     condition     = strcontains(split("docker run -d --name api", local.user_data)[1], "-e POSTGRES_APP_USER=\"ecu_sec_api\"") && strcontains(split("docker run -d --name api", local.user_data)[1], "-e POSTGRES_APP_PASSWORD")
-    error_message = "API のコンテナには、API 用のユーザー（ecu_sec_api）とパスワードを渡す（A3・A4）"
+    error_message = "API のコンテナには、API 用のユーザー（ecu_sec_api）とパスワードを渡す"
   }
   assert {
     condition     = !strcontains(split("docker run -d --name api", local.user_data)[1], "alembic") && !strcontains(split("docker run -d --name api", local.user_data)[1], "app.seed")
-    error_message = "API のコンテナは表の準備をしない（API 用のユーザーには表を変える権限がない。A3）"
+    error_message = "API のコンテナは表の準備をしない（API 用のユーザーには表を変える権限がない）"
   }
   assert {
     condition     = strcontains(local.user_data, aws_ssm_parameter.app_db_password.name)
-    error_message = "API 用のパスワードは、起動のときに SSM から読む（A2）"
+    error_message = "API 用のパスワードは、起動のときに SSM から読む"
   }
 }
 

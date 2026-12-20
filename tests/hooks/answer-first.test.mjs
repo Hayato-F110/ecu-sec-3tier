@@ -1,5 +1,5 @@
 // SC3-83：答えを求める途中のメッセージが届いたら、道具を呼ばずにその回の返答を終えて答えさせる Hook のテスト。
-// 設計案は docs/test-plans/SC3-83.md（2026-12-10 にオーナーが承認：Q1 は言葉の一覧で見分ける。Q2 は、同じ日に
+// 設計案は docs/test-plans/SC3-83.md（Q1 は言葉の一覧で見分ける。Q2 は、同じ日に
 // 「読むだけの道具は通し、作業を進める道具を止める」に変えた）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { asksForAnswer, findAnswerRequests } from "../../.claude/hooks/answer-first.mjs";
 
-// 記録（jsonl）の形は answer-in-final のテストと同じ（2026-11-25 の会話の記録で確かめた）
+// 記録（jsonl）の形は answer-in-final のテストと同じ（実際の会話の記録で確かめた）
 const queued = (text, kind = "human") =>
   JSON.stringify({
     type: "attachment",

@@ -388,7 +388,7 @@ describe("guard-jira-fields", () => {
     assert.equal(findMissingJiraFields({ projectKey: "OTHER", additional_fields: {} }).length, 0);
     assert.equal(findMissingJiraFields({ ...base, issueType: "エピック", additional_fields: {} }).length, 0);
   });
-  // createJiraIssue の今の書き方（fields の一覧。{id|key|name, value}）。2026-12-08 に道具の形が変わった
+  // createJiraIssue の今の書き方（fields の一覧。{id|key|name, value}）
   const list = [
     { id: "customfield_10016", value: 2 },
     { key: "duedate", value: "2026-12-09" },
@@ -452,7 +452,7 @@ describe("guard-jira-fields", () => {
     const epicHidden = [{ name: "Sprint", value: 15 }, { id: "customfield_10020", value: "" }];
     assert.equal(findSprintAssignment({ ...base, issueType: "エピック", fields: epicHidden }).length, 1);
   });
-  // 指摘4（前からある）：空白だけの文字列・空の配列・空のオブジェクトも、抜けと同じ
+  // 空白だけの文字列・空の配列・空のオブジェクトも、抜けと同じ
   test("SC3-80：空白だけ・空の配列・空のオブジェクトの値は抜けとみなす（レビュー1回目の指摘4）", () => {
     for (const value of ["  ", [], {}]) {
       const blank = list.map((e, n) => (n === 1 ? { ...e, value } : e));
@@ -717,7 +717,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       const [call, result] = review("same", called);
       return [call, { ...result, timestamp: done }].map((e) => ({ ...e, gitBranch: BRANCH }));
     };
-    // ブランチの最初のコミットは 09:00:00。SC3-28 では、呼び出しがその2秒前だった
+    // ブランチの最初のコミットは 09:00:00。呼び出しがその2秒前だった実例がある
     const sameReply = timed("2026-11-22T08:59:58Z", "2026-11-22T09:00:05Z");
     const past = (entries, extra = {}) =>
       reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit: branchStart, pastEntries: [entries], ...extra }).block;
@@ -1159,7 +1159,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         true,
       );
     });
-    // 12/8 の形：前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す。
+    // 前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す。
     // 12/8 は、取り出し・直し・PR が同じ会話（今の会話＝entries）にあった（記録 adcbe560 で確かめた）。where で置き場所を変える
     const at = (t) => (e) => ({ ...e, timestamp: t });
     const detachRun = (args, { where = "current", ...extra } = {}) => {
@@ -1641,7 +1641,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
 });
 
 describe("answer-in-final", () => {
-  // 記録（jsonl）の形は、2026-11-25 の会話の記録で確かめた：
+  // 記録（jsonl）の形は、実際の会話の記録で確かめた：
   // 作業中に届いたメッセージは attachment.type = queued_command、前回の返答の終わりは system の stop_hook_summary
   const queued = (text, kind = "human") =>
     JSON.stringify({
@@ -1718,7 +1718,7 @@ describe("answer-in-final", () => {
     assert.equal(findMissingAnswerSection(q, `作業です。\r\n\r\n${HEADING}\r\n\r\n答え\r\n`), null);
     assert.equal(findMissingAnswerSection(q, `${HEADING}（2件）\n\n答え`), null);
   });
-  // ---- SC3-78：一つひとつに答えたか ----
+  // ---- 一つひとつに答えたか ----
   test("B1：2件届いて、答えが1件分だけなら止める（完了条件）", () => {
     const q = ["React って何?", "表示されている?"];
     const last = `作業です。\n\n${HEADING}\n- 「React って何?」→ 画面の部品の仕組みです。`;
@@ -1764,7 +1764,7 @@ describe("answer-in-final", () => {
     const jsonl = [stopSummary, said("[a](docs/a.md)")].join("\n");
     assert.deepEqual(findMissingInterimLinks(jsonl, "作業です。"), []);
   });
-  // ---- /code-review 1回目の指摘の直し（C1〜C7） ----
+  // ---- 見落としやすい場合（C1〜C7） ----
   test("C1：書き直しの回は、止められた前の返答と合わせて見る（直す行だけ書けば通る）", () => {
     const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });
     const first = `${HEADING}\n- 「React って何?」→ 部品 [a](docs/a.md)`;
@@ -1807,7 +1807,7 @@ describe("answer-in-final", () => {
     const img = ["（文字なし。画像など）", "（文字なし。画像など）", "（文字なし。画像など）"];
     assert.equal(findUnansweredMessages(img, `${HEADING}\n- 1枚目\n- 2枚目`).length, 1);
   });
-  // ---- /code-review 2回目（最後）の指摘の直し（D1〜D5） ----
+  // ---- 見落としやすい場合の続き（D1〜D5） ----
   const toolUse = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: {} }] } });
   test("D1：止められた前の返答のあとに道具を使ったら、その返答は見えないものとして合わせない", () => {
     const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });

@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 describe("ユーザー管理の一覧", () => {
-  // SC3-17 画面 C3：一覧・選択肢に出るどの文字も、HTML・プログラムとして動かない
+  // 一覧・選択肢に出るどの文字も、HTML・プログラムとして動かない
   it("XSS：会社の名前・メールアドレスに差し込まれた HTML は文字のまま出て動かない", async () => {
     const attack = (label: string) =>
       `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;

@@ -311,7 +311,7 @@ def test_確かめただけの利用者は版を上げず_続けて変えられ�
 
 
 def test_ログインの失敗は同時に数えても10回で止まる(dynamo_tables):
-    """SC3-36。20の糸が同時に数えても、番号は1〜10が1つずつで、残りは止まっている（None）"""
+    """20の糸が同時に数えても、番号は1〜10が1つずつで、残りは止まっている（None）"""
     client, names = dynamo_tables
     now = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
     gate = Barrier(20)
@@ -336,7 +336,7 @@ def test_ログインの成功で数を0に戻す(repo):
 
 
 def test_止めを解く操作は_同時に数えている最中でも断られない(dynamo_tables):
-    """SC3-92。攻撃者が数え続けている間でも解ける（監査ログの取引に入れると、取引ごと断られる）"""
+    """攻撃者が数え続けている間でも解ける（監査ログの取引に入れると、取引ごと断られる）"""
     client, names = dynamo_tables
     now = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
     gate = Barrier(9)
@@ -429,7 +429,7 @@ def test_まとめ読みで読み残しが返ったら_読み直す(repo, monkey
 
 
 def test_ほかの要求が付けた停止は_ログインの成功で消さない(repo):
-    """SC3-36。9回目が正しくても、その照合の間の10回目の失敗で付いた「止める」は残す"""
+    """9回目が正しくても、その照合の間の10回目の失敗で付いた「止める」は残す"""
     now = datetime(2026, 12, 14, 3, 0, tzinfo=UTC)
     assert [repo.count_login_attempt(1, now=now) for _ in range(10)] == list(range(1, 11))
     repo.clear_login_attempts(1, attempt=9)

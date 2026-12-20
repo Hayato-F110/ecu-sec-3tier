@@ -1,7 +1,7 @@
-// CloudFront Functions（cloudfront-js-2.0）：/api/* の受け付け（SC3-20 の D4）。
+// CloudFront Functions（cloudfront-js-2.0）：/api/* の受け付け。
 // 見る側の IP が、オーナーの IP（Terraform の templatefile が下の値に埋める）と完全に一致しなければ 403。
 // 一致すれば、住所の末尾のスラッシュだけを外して ALB へ送る。API（FastAPI）は末尾のスラッシュを外した住所へ
-// 転送するが、CloudFront → ALB が HTTP なので転送先が http:// になり、ブラウザが止める（SC3-20 のレビュー1回目）。
+// 転送するが、CloudFront → ALB が HTTP なので転送先が http:// になり、ブラウザが止める。
 // テスト：tests/infra/functions.test.mjs（F1・F2）
 // 書き方：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/functions-event-structure.html
 var OWNER_IP = "${owner_ip}";

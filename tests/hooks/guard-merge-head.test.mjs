@@ -1,6 +1,6 @@
 // SC3-77：gh pr merge のとき、PR の最後のコミットが、PR の説明の「実施したテスト」の表のコミットと違えば止める。
 // 実行：node --test tests/hooks/
-// 起きたこと（2026-12-06、SC3-33）：実装のコミットを push せず、設計案の文書だけの PR（59bcfd1）をマージした。
+// 防ぐこと：実装のコミットを push せず、設計案の文書だけの PR（59bcfd1）をマージする事故が起きた。
 // 説明の表には 2d985d6 と書いてあったが、マージの前に PR の最後のコミットと比べていなかった。
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -69,7 +69,7 @@ describe("guard-merge-head（SC3-77）", () => {
   });
 
   test("PR の最後のコミットが表のコミットと違えば止める（完了条件）", () => {
-    // 12/6 の事故の形：表は 2d985d6、PR の最後は設計案の 59bcfd1
+    // 上の事故の形：表は 2d985d6、PR の最後は設計案の 59bcfd1
     const d = mergeDecision({ head: "59bcfd1aaaabbbbccccddddeeeeffff000011112", body: body(["2d985d6"]) });
     assert.equal(d.block, true);
     assert.match(d.message, /59bcfd1/);
@@ -122,7 +122,7 @@ describe("guard-merge-head（SC3-77）", () => {
   });
 });
 
-// /code-review 2回目（最後）の指摘の直し（テストを先に書いた）
+// 見落としやすい書き方の続き
 describe("guard-merge-head：レビュー2回目の指摘（SC3-77）", () => {
   const ok = () => ({ headRefOid: HEAD, body: body(["2d985d6"]) });
   const seenBy = () => {
@@ -208,7 +208,7 @@ describe("guard-merge-head：レビュー2回目の指摘（SC3-77）", () => {
   });
 });
 
-// /code-review 1回目の指摘の直し（テストを先に書いた）
+// 見落としやすい書き方
 describe("guard-merge-head：レビュー1回目の指摘（SC3-77）", () => {
   const ok = () => ({ headRefOid: HEAD, body: body(["2d985d6"]) });
   const views = (map) => (pr) => map[pr.target];

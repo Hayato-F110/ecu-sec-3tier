@@ -358,7 +358,7 @@ def test_extra_claims_in_token_are_ignored(api: Api) -> None:
     assert api.get("/api/matrix", headers=forged).status_code == 403
 
 
-# ---- #9 SC3-34：役割と会社の種類が食い違う利用者 ----
+# ---- #9 役割と会社の種類が食い違う利用者 ----
 
 
 def odd_user(s: Session, company: Company, role: str) -> User:

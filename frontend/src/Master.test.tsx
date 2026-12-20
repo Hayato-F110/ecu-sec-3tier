@@ -84,7 +84,7 @@ describe("マスタ管理の一覧", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
-  // SC3-17 画面 C3：一覧に出るどの文字も、HTML・プログラムとして動かない
+  // 一覧に出るどの文字も、HTML・プログラムとして動かない
   it("XSS：会社・ECU・対策項目に差し込まれた HTML は文字のまま出て動かない", async () => {
     const attack = (label: string) =>
       `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;

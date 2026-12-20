@@ -1,4 +1,4 @@
-# イメージの検査（.github/workflows/audit.yml）で、直せないので外す脆弱性の一覧（SC3-69）。
+# イメージの検査（.github/workflows/audit.yml）で、直せないので外す脆弱性の一覧。
 # 1件ごとに、番号・理由・見直す期限を書く。期限の日（UTC）になると、検査で外れなくなり、
 # tests/ci/test_audit.py も落ちる。例：
 #   - id: CVE-2026-0000

@@ -41,7 +41,7 @@ export const findPathReason = (pathLike, cwd, root) => {
   return null;
 };
 
-// --- SC3-72：infra をまとめて写す・固めるコマンド ---
+// --- infra をまとめて写す・固めるコマンド ---
 // 2026-12-03 に `cp -r infra tmp/…` で terraform.tfstate（RDS のパスワードが平文で入る）が写った。
 // tfstate の名前がコマンドに出ないので、上の findPathReason では止まらない。
 // 写す元が infra の下で、フォルダ・* だけのワイルドカード・.terraform の中なら止める。

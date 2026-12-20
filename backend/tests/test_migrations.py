@@ -183,7 +183,7 @@ DUPLICATES = [
 
 @pytest.mark.parametrize("duplicate", DUPLICATES)
 def test_unique_masters_migration_stops_on_duplicates(migrations_url: URL, duplicate: str) -> None:
-    """SC3-16 ② M10：重複のあるデータでは移行が止まり、データは変わらない。
+    """重複のあるデータでは移行が止まり、データは変わらない。
     直せば上げられ、下げられる"""
     cfg = alembic_config(migrations_url)
     command.downgrade(cfg, "base")

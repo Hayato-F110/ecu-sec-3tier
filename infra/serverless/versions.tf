@@ -1,4 +1,4 @@
-# 道具とプロバイダの版を固定する（SC3-22。従来型の infra/classic と同じ版）。
+# 道具とプロバイダの版を固定する（従来型の infra/classic と同じ版）。
 # 実際に選ばれた版は .terraform.lock.hcl に記録し、コミットする。
 terraform {
   # 書き込みだけの値（value_wo）は 1.11 から。今入れているのは 1.17

@@ -1,4 +1,4 @@
-# 変更のたびに、別の機械（GitHub のサーバー）で検査を流す（SC3-17）。
+# 変更のたびに、別の機械（GitHub のサーバー）で検査を流す。
 # 設定の決まりは tests/ci/test_workflow.py が見張る。書き方：
 #   https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 name: ci
@@ -25,7 +25,7 @@ env:
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  hooks: # Claude Code の Hook と、compose の設定（SC3-40。3層は起動しない）
+  hooks: # Claude Code の Hook と、compose の設定（3層は起動しない）
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -78,7 +78,7 @@ jobs:
     env:
       POSTGRES_DB: ecu_sec
       POSTGRES_USER: ecu_sec_ci
-      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（SC3-27。compose が必ず要る）
+      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（compose が必ず要る）
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,7 +135,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests ci.xml=190 --min-tests docs.xml=31 --min-tests api.xml=1756
+          python3 tools/ci/report.py test-results --min-tests ci.xml=190 --min-tests docs.xml=31 --min-tests api.xml=1784
           --require test_other_company_data_is_404_on_every_route_with_ids=12
           --require test_other_company_looks_the_same_as_missing=12
           --require test_permission_table=125
@@ -149,14 +149,14 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  api-dynamodb: # 同じ API のテストを、保存先を DynamoDB Local にして流す（SC3-22 の S2）
+  api-dynamodb: # 同じ API のテストを、保存先を DynamoDB Local にして流す
     runs-on: ubuntu-24.04
-    # API の仕事と同時に流す。手元で 26 分かかった（12/9）ので、API の仕事（30 分）とは別の上限にする
+    # API の仕事と同時に流す。手元で 26 分かかったので、API の仕事（30 分）とは別の上限にする
     timeout-minutes: 45
     env:
       POSTGRES_DB: ecu_sec
       POSTGRES_USER: ecu_sec_ci
-      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（SC3-27。compose が必ず要る）
+      POSTGRES_APP_USER: ecu_sec_ci_api # API 用の DB ユーザー（compose が必ず要る）
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,7 +180,7 @@ jobs:
       - name: 部品を入れる（uv.lock のとおり）
         working-directory: backend
         run: uv sync --locked
-      - name: API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）
+      - name: API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す）
         working-directory: backend
         run: >-
           uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml
@@ -189,7 +189,7 @@ jobs:
         id: report
         if: always()
         run: >-
-          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1688
+          python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1716
           --require test_other_company_data_is_404_on_every_route_with_ids=12
           --require test_other_company_looks_the_same_as_missing=12
           --require test_permission_table=125
@@ -242,7 +242,7 @@ jobs:
       - name: 結果のまとめ
         id: report
         if: always()
-        run: python3 tools/ci/report.py test-results --min-tests web.xml=357
+        run: python3 tools/ci/report.py test-results --min-tests web.xml=361
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # 漏れの確かめが終わったときだけ。落ちたときの結果も残す
         if: always() && steps.report.outputs.scanned == 'true'
@@ -252,7 +252,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  infra: # Terraform（infra/classic・infra/serverless）の検査。AWS にはつながず、鍵も使わない（SC3-71・SC3-22）
+  infra: # Terraform（infra/classic・infra/serverless）の検査。AWS にはつながず、鍵も使わない
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -279,7 +279,7 @@ jobs:
             echo "- infra $tree、$tf、Node $node"
           } | tee test-results/env.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 部品を入れる（.terraform.lock.hcl のとおり。state の置き場所は使わない）
-        run: | # 従来型・サーバーレスと、画面と API の入口の部品（SC3-23。部品だけでもテストを流すので、lock file を持つ）
+        run: | # 従来型・サーバーレスと、画面と API の入口の部品（部品だけでもテストを流すので、lock file を持つ）
           terraform -chdir=infra/classic init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/serverless init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/modules/web_front init -backend=false -input=false -lockfile=readonly
@@ -304,7 +304,7 @@ jobs:
           terraform -chdir=infra/serverless test -no-color
           -junit-xml="$GITHUB_WORKSPACE/test-results/terraform-serverless.xml"
           > test-results/terraform-serverless.txt 2>&1
-      - name: 画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）
+      - name: 画面と API の入口の部品のテスト（偽のプロバイダ）
         if: ${{ !cancelled() }} # ほかの検査が落ちても流す
         run: >-
           terraform -chdir=infra/modules/web_front test -no-color

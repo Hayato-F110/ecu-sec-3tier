@@ -459,7 +459,7 @@ def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_comments_tell_which_ecu(api: Api, email: str) -> None:
     """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ
-    （approved_versions は SC3-17 B で足した、承認済みの版の番号だけ）"""
+    （approved_versions は、承認済みの版の番号だけ）"""
     ecu = api.ecu(APPROVED_ONLY)
     body = api.get(comments_url(ecu), email).json()
     assert set(body) == {

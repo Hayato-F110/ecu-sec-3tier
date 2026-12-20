@@ -142,7 +142,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=190 --min-tests docs.xml=31 --min-tests api.xml=1756 --require test_other_company_data_is_404_on_every_route_with_ids=12 --require test_other_company_looks_the_same_as_missing=12 --require test_permission_table=125 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests ci.xml=190 --min-tests docs.xml=31 --min-tests api.xml=1784 --require test_other_company_data_is_404_on_every_route_with_ids=12 --require test_other_company_looks_the_same_as_missing=12 --require test_permission_table=125 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -194,7 +194,7 @@
           "run": "uv sync --locked"
         },
         {
-          "name": "API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す。docs/test-plans/SC3-22.md）",
+          "name": "API のテスト（保存先は DynamoDB。PostgreSQL だけのテストは外す）",
           "working-directory": "backend",
           "run": "uv run pytest --db-backend dynamodb --junit-xml=../test-results/api-dynamodb.xml > ../test-results/api-dynamodb.txt 2>&1"
         },
@@ -202,7 +202,7 @@
           "name": "結果のまとめ（他社のデータは 404 のテストの件数も見る）",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1688 --require test_other_company_data_is_404_on_every_route_with_ids=12 --require test_other_company_looks_the_same_as_missing=12 --require test_permission_table=125 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
+          "run": "python3 tools/ci/report.py test-results --min-tests api-dynamodb.xml=1716 --require test_other_company_data_is_404_on_every_route_with_ids=12 --require test_other_company_looks_the_same_as_missing=12 --require test_permission_table=125 --secret-env POSTGRES_PASSWORD --secret-env POSTGRES_APP_PASSWORD --secret-env JWT_SECRET_KEY"
         },
         {
           "uses": "actions/upload-artifact",
@@ -258,7 +258,7 @@
           "name": "結果のまとめ",
           "id": "report",
           "if": "always()",
-          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=357"
+          "run": "python3 tools/ci/report.py test-results --min-tests web.xml=361"
         },
         {
           "uses": "actions/upload-artifact",
@@ -320,7 +320,7 @@
           "run": "terraform -chdir=infra/serverless test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-serverless.xml\" > test-results/terraform-serverless.txt 2>&1"
         },
         {
-          "name": "画面と API の入口の部品のテスト（SC3-23。偽のプロバイダ）",
+          "name": "画面と API の入口の部品のテスト（偽のプロバイダ）",
           "if": "${{ !cancelled() }}",
           "run": "terraform -chdir=infra/modules/web_front test -no-color -junit-xml=\"$GITHUB_WORKSPACE/test-results/terraform-web-front.xml\" > test-results/terraform-web-front.txt 2>&1"
         },

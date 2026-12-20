@@ -1,7 +1,7 @@
 """設定のテスト（docs/test-plans/SC3-19.md の A2・A3）。
 
 A2：API の説明の画面（/docs・/redoc・/openapi.json）を設定で出さなくできる
-（SC3-37。AWS では出さない）。
+（AWS では出さない）。
 A3：DB への SSL の設定（AWS では verify-full。相手が本物の RDS かを証明書で確かめる）。
 """
 
@@ -19,9 +19,7 @@ CERT = "/etc/ecu-sec/rds-global-bundle.pem"
 
 @pytest.fixture(autouse=True)
 def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """環境変数に AWS 用の値（EC2 の上など）があっても、既定の確かめを変えない。
-
-    """
+    """環境変数に AWS 用の値（EC2 の上など）があっても、既定の確かめを変えない。"""
     for name in ("API_DOCS_ENABLED", "POSTGRES_SSLMODE", "POSTGRES_SSLROOTCERT"):
         monkeypatch.delenv(name, raising=False)
 

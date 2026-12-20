@@ -1,7 +1,7 @@
-# 部品への入力（SC3-23）。従来型とサーバーレスの違いだけを入力にする
+# 部品への入力。従来型とサーバーレスの違いだけを入力にする
 
 variable "name_prefix" {
-  description = "資源の名前の前置き。従来型は ecu-sec（SC3-20 の名前のまま）、サーバーレスは ecu-sec-sls（同じアカウントでぶつからないように）"
+  description = "資源の名前の前置き。従来型は ecu-sec、サーバーレスは ecu-sec-sls（同じアカウントでぶつからないように）"
   type        = string
 
   validation {
@@ -11,7 +11,7 @@ variable "name_prefix" {
 }
 
 variable "comment" {
-  description = "ディストリビューションの説明の文。従来型は SC3-20 の ecu-sec-3tier classic のまま（変えると apply で書き換えと配り直しが起きる）"
+  description = "ディストリビューションの説明の文。従来型は ecu-sec-3tier classic（変えると apply で書き換えと配り直しが起きる）"
   type        = string
 }
 
@@ -36,7 +36,7 @@ variable "api_domain" {
 }
 
 variable "api_protocol" {
-  description = "CloudFront から API への通信。従来型は http-only（ALB に証明書がない。D7）、サーバーレスは https-only"
+  description = "CloudFront から API への通信。従来型は http-only（ALB に証明書がない）、サーバーレスは https-only"
   type        = string
 
   validation {

@@ -1,4 +1,4 @@
-# RDS for PostgreSQL（SC3-18）。
+# RDS for PostgreSQL。
 # パスワードは「その場だけの値」で作り、「書き込みだけの値」で RDS と SSM に渡す。
 # どちらも Terraform の記録（state・plan のファイル）に残らない（Terraform 1.11 から）。
 # 出典：https://developer.hashicorp.com/terraform/language/resources/ephemeral
@@ -21,7 +21,7 @@ resource "aws_db_instance" "main" {
   storage_encrypted = true  # 保存するデータを暗号化（AWS が管理する鍵。追加の費用なし）
 
   db_name  = "ecu_sec"
-  username = "ecu_sec_admin" # 持ち主（表の作成・移行・ダミーデータ）。API 用は ecu_sec_api（ec2.tf の local.app_db_user。SC3-27）
+  username = "ecu_sec_admin" # 持ち主（表の作成・移行・ダミーデータ）。API 用は ecu_sec_api（ec2.tf の local.app_db_user）
 
   # 書き込みだけのパスワード。password_wo_version が変わったときだけ送られる
   password_wo         = ephemeral.random_password.db.result
@@ -42,7 +42,7 @@ resource "aws_db_instance" "main" {
   performance_insights_enabled = false # 有料の機能を使わない
 }
 
-# パスワードを SSM Parameter Store の標準（無料）に置く。EC2（Day 13）がここから読む
+# パスワードを SSM Parameter Store の標準（無料）に置く。EC2 がここから読む
 resource "aws_ssm_parameter" "db_password" {
   name             = "/ecu-sec/classic/db/admin-password"
   description      = "RDS admin password (write-only from Terraform)"
@@ -51,7 +51,7 @@ resource "aws_ssm_parameter" "db_password" {
   value_wo         = ephemeral.random_password.db.result
   value_wo_version = var.db_password_version
 
-  # RDS とパスワードをずらさない（レビュー1回目）。RDS ができてから書き（RDS の作成に失敗したら
+  # RDS とパスワードをずらさない。RDS ができてから書き（RDS の作成に失敗したら
   # 書かない）、RDS を作り直したら、ここも作り直して同じ実行のパスワードを書く
   depends_on = [aws_db_instance.main]
   lifecycle {
@@ -59,7 +59,7 @@ resource "aws_ssm_parameter" "db_password" {
   }
 }
 
-# ---- API 用の DB ユーザーのパスワード（SC3-27 の A1） ----
+# ---- API 用の DB ユーザーのパスワード ----
 # 持ち主のパスワードと同じ形：その場だけの値で作り、書き込みだけの値で SSM に置く（記録に残らない）。
 # RDS には渡さない（ユーザーは EC2 の起動の手順で app.db_roles が作る）ので、RDS の作り直しには合わせない。
 # RDS を作り直すと EC2 も作り直され、起動の手順がこの値でユーザーを作り直す
@@ -78,7 +78,7 @@ resource "aws_ssm_parameter" "app_db_password" {
   value_wo_version = var.app_db_password_version
 }
 
-# ---- JWT の鍵（SC3-19） ----
+# ---- JWT の鍵 ----
 # DB のパスワードと同じ形：その場だけの値で作り、書き込みだけの値で SSM に置く（記録に残らない）。
 # RDS とは関係がないので、RDS の作り直しには合わせない
 ephemeral "random_password" "jwt" {
@@ -95,8 +95,8 @@ resource "aws_ssm_parameter" "jwt_secret" {
   value_wo_version = var.jwt_secret_version
 }
 
-# ---- 画面のログインのパスワード（SC3-20 の M1） ----
-# AWS の DB のダミーの利用者にはパスワードがない（SC3-19 の D5）。この値を Run Command で
+# ---- 画面のログインのパスワード ----
+# AWS の DB のダミーの利用者にはパスワードがない。この値を Run Command で
 # `python -m app.seed --set-passwords` に渡す。オーナーは SSM の画面で値を見てログインする。
 # JWT の鍵と同じく、その場だけの値を書き込みだけの値で置く（state・表示に残らない）
 ephemeral "random_password" "seed_user" {

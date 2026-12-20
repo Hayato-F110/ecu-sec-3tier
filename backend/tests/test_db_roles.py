@@ -1,4 +1,4 @@
-"""API 用の DB ユーザー（SC3-27。設計案 tmp/plan-SC3-27.md のテスト 1・2・3・5・7）。
+"""API 用の DB ユーザー（SC3-27）。
 
 完了条件：API 用のユーザーで audit_logs の UPDATE・DELETE が拒否される。
 専用の DB（ecu_sec_test_roles）と、その場で作るパスワードを使う。ロールは DB をまたいで共有なので、

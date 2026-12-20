@@ -8,7 +8,7 @@
 //          会話の記録で、シェル 1,554 回のうち 233 回がこの形だった
 //          今いる場所への cd は、Claude Code が Hook の前に取り除くので止まらない。サブエージェントは、呼び出しごとに場所が
 //          戻り、cd を先に呼べないので、3 だけ通す
-// SC3-64。入力の形は https://code.claude.com/docs/en/hooks で確かめた
+// 入力の形は https://code.claude.com/docs/en/hooks で確かめた
 // （Bash も PowerShell も tool_input.command）。
 // 守れないこと：検査を別のコマンドで流し、落ちた結果を見ずにコミットした場合（529ea9c の形）。bash -c "…"・eval の中と、
 // 変数・関数・別名・xargs・docker compose exec を通した呼び出し。(( )) や let の中の << のあと。git commit -a・git add -u（追っているファイルだけを足す）。check; [ $? -eq 0 ] && git commit や { 検査; } && git commit のような、

@@ -202,7 +202,7 @@ export const doneDecision = (toolInput, entries) => {
     return (
       `${key} の証拠の表の ${[...new Set(last.unlinked)].join("・")} に、PR の URL のリンクがありません。` +
       "Jira から押して開けるよう、[PR #42](https://github.com/<持ち主>/<リポジトリ>/pull/42) の形で書き直してから、" +
-      "もう一度「完了」に移してください（SC3-52。2026-11-28 にオーナーが決めた）。"
+      "もう一度「完了」に移してください。"
     );
   }
   return null;

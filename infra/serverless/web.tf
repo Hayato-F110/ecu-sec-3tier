@@ -1,4 +1,4 @@
-# 画面と API の入口（SC3-23）：S3（非公開）＋ CloudFront。中身は従来型と共通の部品（infra/modules/web_front）。
+# 画面と API の入口：S3（非公開）＋ CloudFront。中身は従来型と共通の部品（infra/modules/web_front）。
 # 違いは、API の行き先（API Gateway。HTTPS）と、Host を渡さないことだけ。
 #
 # API Gateway の住所は、だれからでも届く（ALB のように SG で絞れない）。直に呼ばれると CloudFront の関数の IP の絞り込みを

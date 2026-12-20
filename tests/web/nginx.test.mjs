@@ -115,7 +115,7 @@ describe("nginx（frontend/nginx.conf）", () => {
   }
 });
 
-// ---- SC3-26：監査ログの接続元の IP（API は nginx から来た X-Forwarded-For だけを信じる） ----
+// ---- 監査ログの接続元の IP（API は nginx から来た X-Forwarded-For だけを信じる） ----
 // nginx は、届いた X-Forwarded-For の右に本当の接続元を足して API へ渡す（$proxy_add_x_forwarded_for）。
 // API（uvicorn）は FORWARDED_ALLOW_IPS に書いたアドレスから来た要求でだけ、このヘッダーを右から読み、
 // 信じないアドレスに当たったところを接続元にする。左に書かれた嘘のアドレスは使わない。
@@ -236,7 +236,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
     },
   );
 
-  // SC3-26 の完了条件「nginx 経由で保存したときの監査ログの ip」。下書きの今の入力をそのまま保存し直すので、
+  // nginx 経由で保存したときの、監査ログの ip。下書きの今の入力をそのまま保存し直すので、
   // 入力の中身は変わらず、監査ログに save_draft が1行増えるだけ。パスワードを渡したときだけ動く。
   // 注意：読んでから保存し直すまでの数秒の間に画面で同じ下書きを保存すると、その入力を古い値で上書きする。流す間は画面で保存しない
   checkDocker(
@@ -321,7 +321,7 @@ describe("監査ログの接続元の IP（SC3-26）", () => {
   );
 });
 
-// ---- SC3-41：API（8000番）には、PC から直接つながらない。入口は nginx だけ ----
+// ---- API（8000番）には、PC から直接つながらない。入口は nginx だけ ----
 describe("API への直接の入口（SC3-41）", () => {
   for (const host of ["127.0.0.1", "::1"])
     check(`PC から ${host} の 8000番にはつながらない`, async () => {
@@ -342,7 +342,7 @@ describe("API への直接の入口（SC3-41）", () => {
     });
 });
 
-// ---- SC3-29：nginx は決めた Host 名（127.0.0.1・localhost）だけに応答する ----
+// ---- nginx は決めた Host 名（127.0.0.1・localhost）だけに応答する ----
 // DNS の付け替えの攻撃（悪いサイトが自分の名前の行き先を 127.0.0.1 に付け替える）への守り。
 // ほかの Host 名には、応答を返さずに接続を切る（nginx の return 444）。
 // fetch は Host を差し替えられないので、node:http で送る。
@@ -414,7 +414,7 @@ describe("Host 名の確かめ（SC3-29）", () => {
   });
 
   // 見張り：API へ Host をそのまま渡す（$http_host）ので、細工した Host で移動先をよそへ向けられないこと。
-  // 今は nginx が、ポートの部分が数字でない・範囲外の Host を 400 で断る（2026-11-26 に確かめた）
+  // 今は nginx が、ポートの部分が数字でない・範囲外の Host を 400 で断る（実際に送って確かめた）
   for (const host of [
     "localhost:@evil.example",
     "localhost:8080@evil.example",

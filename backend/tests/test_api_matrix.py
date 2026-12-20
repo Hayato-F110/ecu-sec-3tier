@@ -412,7 +412,7 @@ def test_role_and_company_type_must_both_be_oem(api: Api, company_email: str, ro
 # ---- #10 問い合わせの値で範囲が変わらない ----
 
 
-# SC3-17 Cで supplier_id・review_status・item_status の絞り込みを足した。
+# supplier_id・review_status・item_status の絞り込み。
 # それらは test_api_matrix_csv.py で確かめる。ここでは、決めていない名前の条件が効かないことを見る
 @pytest.mark.parametrize("query", ["?company_id={a}", "?ecu_id=1", "?role=supplier"])
 def test_query_parameters_do_not_change_rows(api: Api, query: str) -> None:

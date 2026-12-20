@@ -504,7 +504,10 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
       url: "/api/ecus/12/reject",
       method: "POST",
     });
-    expect(sentBody(fetchMock, 1)).toEqual({ reason: "根拠が足りません" });
+    expect(sentBody(fetchMock, 1)).toEqual({
+      reason: "根拠が足りません",
+      revision: base.revision,
+    });
   });
 
   it("差し戻された版を開くと、入力者にも理由が出る", async () => {
@@ -804,7 +807,7 @@ describe("承認フローの直し（SC3-14 の画面のレビュー2回目）",
         await screen.findByLabelText("差し戻しの理由"),
         "根拠が足りません",
       );
-      // SC3-54 から、承認者は入力欄に書けない（読むだけ）。書こうとしても値は変わらない
+      // 承認者は入力欄に書けない（読むだけ）。書こうとしても値は変わらない
       const evidence = screen.getByLabelText(
         "セキュアブート の根拠",
       ) as HTMLTextAreaElement;

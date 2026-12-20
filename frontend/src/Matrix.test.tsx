@@ -171,7 +171,7 @@ describe("一括確認マトリクス", () => {
     expect(within(tr).getByText("承認済みの版なし")).toBeTruthy();
   });
 
-  // SC3-17 画面 C1：絞り込みは API に条件を渡して読み直す。画面では絞らない
+  // 絞り込みは API に条件を渡して読み直す。画面では絞らない
   it("画面 C1 条件を変えると、その条件で API を読み直し、応答の行をそのまま出す", async () => {
     const fetchMock = stubMatrixServer();
     renderMatrix();
@@ -247,7 +247,7 @@ describe("一括確認マトリクス", () => {
     expect(partNos()).toEqual(["DMY-A001", "DMY-A002", "DMY-B001", "DMY-B004"]);
   });
 
-  // SC3-17 画面 C2：CSV のボタン
+  // CSV のボタン
   it("画面 C2 CSV のボタンは今の条件で matrix.csv を読み、保存させる。送っている間は押せない", async () => {
     const fetchMock = stubMatrixServer();
     let release: (r: Response) => void = () => {};

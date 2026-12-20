@@ -1,4 +1,4 @@
-# 変えられる値（SC3-18）。秘密の値はここに置かない（パスワードは rds.tf でその場で作る）。
+# 変えられる値。秘密の値はここに置かない（パスワードは rds.tf でその場で作る）。
 
 variable "region" {
   description = "使うリージョン（東京）"
@@ -34,7 +34,7 @@ variable "db_instance_class" {
 }
 
 variable "db_engine_version" {
-  description = "PostgreSQL の主の版。ローカル（compose の postgres:18）と同じ（2026-12-03 にオーナーが決めた）。小さい版は AWS が自動で上げるので、ここでは決めない（決めると、上がったあとの plan が元に戻そうとして失敗する。レビュー1回目）"
+  description = "PostgreSQL の主の版。ローカル（compose の postgres:18）と同じ。小さい版は AWS が自動で上げるので、ここでは決めない（決めると、上がったあとの plan が元に戻そうとして失敗する）"
   type        = string
   default     = "18"
 
@@ -51,15 +51,15 @@ variable "db_password_version" {
 }
 
 variable "app_db_password_version" {
-  description = "API 用の DB ユーザーのパスワードを作り直したいときに1つ上げる（SC3-27 の A1。上げると EC2 が作り直され、起動の手順が新しいパスワードでユーザーを作り直す）"
+  description = "API 用の DB ユーザーのパスワードを作り直したいときに1つ上げる（上げると EC2 が作り直され、起動の手順が新しいパスワードでユーザーを作り直す）"
   type        = number
   default     = 1
 }
 
-# ---- SC3-19（ALB・EC2） ----
+# ---- ALB・EC2 ----
 
 variable "allowed_cidr" {
-  description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ。SC3-20 から、CloudFront の関数（infra/modules/web_front/functions/*.js。SC3-23 で部品へ移した）がこの IP と完全に一致するかを見る（ALB は CloudFront からだけ受け付ける）。値はファイルに書かず、plan のときに -var で渡す"
+  description = "画面と API を使ってよい IP。オーナーの PC の IP の /32 だけ。CloudFront の関数（infra/modules/web_front/functions/*.js）がこの IP と完全に一致するかを見る（ALB は CloudFront からだけ受け付ける）。値はファイルに書かず、plan のときに -var で渡す"
   type        = string
 
   validation {
@@ -80,7 +80,7 @@ variable "instance_type" {
 }
 
 variable "app_git_ref" {
-  description = "EC2 が取り出して API のコンテナを作るコミット。小文字の 40 文字の SHA だけ（ブランチ名だと、どの版が動いたか分からない。D2）。/api/health・POSTGRES_SSLMODE・API_DOCS_ENABLED の入った main のコミット（SC3-19 PR 1 のマージより後）を渡す。古いコミットでは死活確認が 404 になり、設定も効かない"
+  description = "EC2 が取り出して API のコンテナを作るコミット。小文字の 40 文字の SHA だけ（ブランチ名だと、どの版が動いたか分からない）。/api/health・POSTGRES_SSLMODE・API_DOCS_ENABLED の入った main のコミットを渡す。入っていない古いコミットでは死活確認が 404 になり、設定も効かない"
   type        = string
 
   validation {
@@ -90,7 +90,7 @@ variable "app_git_ref" {
 }
 
 variable "app_repository" {
-  description = "取り出す公開リポジトリ（https の URL）。人の名前を含みうるので既定を置かず、plan のときに -var で渡す（レビュー2回目（PR 2））"
+  description = "取り出す公開リポジトリ（https の URL）。人の名前を含みうるので既定を置かず、plan のときに -var で渡す"
   type        = string
 
   validation {
@@ -105,7 +105,7 @@ variable "jwt_secret_version" {
   default     = 1
 }
 
-# ---- SC3-20（S3・CloudFront） ----
+# ---- S3・CloudFront ----
 
 variable "seed_password_version" {
   description = "画面のログインのパスワードを作り直したいときに1つ上げる（書き込みだけの値は、この番号が変わったときだけ送られる。上げたら M1 の手順でパスワードを入れ直す）"

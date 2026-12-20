@@ -1,4 +1,4 @@
-"""Lambda に送るファイルのフォルダを作る（SC3-22 の L5）。Terraform が、このフォルダを zip にする。
+"""Lambda に送るファイルのフォルダを作る。Terraform が、このフォルダを zip にする。
 
 流し方（リポジトリの直下で）：
     uv run --project backend python infra/serverless/build.py

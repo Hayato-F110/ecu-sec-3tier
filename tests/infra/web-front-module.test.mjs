@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const INFRA = fileURLToPath(new URL("../../infra/", import.meta.url));
 
-// 部品へ移した資源（SC3-20 で従来型の根に作っていたもの）。moved がないと、次の apply で消して作り直しになる
+// 部品へ移した資源（前は従来型の根で作っていたもの）。moved がないと、次の apply で消して作り直しになる
 export const MOVED = [
   "aws_s3_bucket.web",
   "aws_s3_bucket_public_access_block.web",
