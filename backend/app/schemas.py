@@ -73,12 +73,16 @@ class EntryIn(BaseModel):
         return self
 
 
+# 読んだ時の応答の「中身の印」（ecus.revision_of）。必須（付け忘れを通すと、知らせなく
+# 上書きしたり、見ていない中身を承認したりするため）
+Revision = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class DraftIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     entries: Annotated[list[EntryIn], Field(min_length=1)]
-    # 読んだ時の応答の印。必須（付け忘れを通すと、知らせなく上書きするため）
-    revision: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    revision: Revision
 
     @model_validator(mode="after")
     def no_duplicate_items(self) -> DraftIn:
@@ -89,16 +93,25 @@ class DraftIn(BaseModel):
 
 
 class NoFieldsIn(BaseModel):
-    """申請・承認の本文。なくても {} でもよいが、余計な欄（submitted_by など）は 422。
+    """申請の本文。なくても {} でもよいが、余計な欄（submitted_by など）は 422。
     記録する人は、本文ではなくログインした本人に決める"""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class ApproveIn(BaseModel):
+    """承認の本文。承認する人は、本文ではなくログインした本人に決める"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: Revision
 
 
 class RejectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: ReasonText
+    revision: Revision
 
 
 # 確認者が画面で見ていた版の番号。記録する版は API が決める（最新の承認済みの版）。

@@ -504,7 +504,10 @@ describe("承認フロー（docs/test-plans/SC3-14.md #12）", () => {
       url: "/api/ecus/12/reject",
       method: "POST",
     });
-    expect(sentBody(fetchMock, 1)).toEqual({ reason: "根拠が足りません" });
+    expect(sentBody(fetchMock, 1)).toEqual({
+      reason: "根拠が足りません",
+      revision: base.revision,
+    });
   });
 
   it("差し戻された版を開くと、入力者にも理由が出る", async () => {

@@ -9,6 +9,7 @@
 
 import threading
 from collections.abc import Callable
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,8 +21,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api import ecus, matrix
 from app.dynamo_repository import DynamoRepository
 from app.models import Assessment, AuditLog, Comment, User
-from app.schemas import ChangeRequestIn, ConfirmIn, RejectIn
+from app.schemas import ApproveIn, ChangeRequestIn, ConfirmIn, RejectIn
 from tests.api_helpers import sql_api
+from tests.permissions_table import open_revision
 from tests.test_api_users import client_on, concurrent_engine, wait_for_lock_waiters  # noqa: F401
 
 REASONS = ["1人目の理由", "2人目の理由"]
@@ -126,10 +128,12 @@ def test_承認と差し戻しは1つだけが通る(
         users = [approver.id, second_user(s, approver).id]
         s.commit()
         version_id, ecu_id = version.id, version.ecu_id
+        # 2人とも、今の中身を見ている
+        seen = {"revision": open_revision(s, {"ecu_id": ecu_id})}
         before = newest(s)
 
     actions = (first, second)
-    bodies = {"approve": lambda n: None, "reject": lambda n: {"reason": REASONS[n]}}
+    bodies = {"approve": lambda n: seen, "reject": lambda n: seen | {"reason": REASONS[n]}}
     requests = [(f"/api/ecus/{ecu_id}/{a}", bodies[a](n)) for n, a in enumerate(actions)]
     held = version_id if hold_version else None
     won = send_both(concurrent_engine, ecu_id, held, users, requests)
@@ -270,9 +274,18 @@ def dynamo_logs(repo: DynamoRepository) -> list[tuple[str, int | None]]:
     return [(log.action, log.user_id) for log, _, _ in rows]
 
 
+def dynamo_seen(tables, ecu_id: int) -> str:
+    """作業中の版の、今の中身の印"""
+    repo = DynamoRepository(*tables)
+    version = repo.open_version(ecu_id)
+    assert version is not None
+    return ecus.revision_of(ecu_id, version, repo.entries(version.id))
+
+
 def test_DynamoDB_でも承認は1つだけが通る(dynamo_tables) -> None:
     ecu_id, _, users = dynamo_version(dynamo_tables, "pending")
-    dynamo_both(dynamo_tables, ecu_id, users, [ecus.approve, ecus.approve])
+    approve = partial(ecus.approve, body=ApproveIn(revision=dynamo_seen(dynamo_tables, ecu_id)))
+    dynamo_both(dynamo_tables, ecu_id, users, [approve, approve])
     repo = DynamoRepository(*dynamo_tables)
     after = repo.latest_approved(ecu_id)
     assert after is not None and after.approved_by == users[1]
@@ -281,11 +294,10 @@ def test_DynamoDB_でも承認は1つだけが通る(dynamo_tables) -> None:
 
 def test_DynamoDB_でも承認と差し戻しは1つだけが通る(dynamo_tables) -> None:
     ecu_id, _, users = dynamo_version(dynamo_tables, "pending")
-
-    def reject(**kwargs) -> None:
-        ecus.reject(body=RejectIn(reason=REASONS[1]), **kwargs)
-
-    dynamo_both(dynamo_tables, ecu_id, users, [ecus.approve, reject])
+    seen = dynamo_seen(dynamo_tables, ecu_id)
+    approve = partial(ecus.approve, body=ApproveIn(revision=seen))
+    reject = partial(ecus.reject, body=RejectIn(reason=REASONS[1], revision=seen))
+    dynamo_both(dynamo_tables, ecu_id, users, [approve, reject])
     repo = DynamoRepository(*dynamo_tables)
     after = repo.open_version(ecu_id)
     assert after is not None and (after.status, after.reject_reason) == ("rejected", REASONS[1])
