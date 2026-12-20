@@ -429,19 +429,8 @@ class DynamoRepository:
         self._forget_reads()
         changes = self._changes()
         ops = [op for _, op in changes] + self._pending
-        if len(ops) > MAX_TRANSACTION_ITEMS:
-            raise RuntimeError(f"1回の取引に入れられる件数を超えた（{len(ops)} 件）")
         if ops:
-            try:
-                self.client.transact_write_items(TransactItems=ops)
-            except ClientError as exc:
-                error = exc.response["Error"]
-                # 1項目の上限（400KB）を超えた：入力が大きすぎる（500 にせず、API が 422 にする）
-                if error["Code"] == "ValidationException" and "size" in error.get("Message", ""):
-                    raise TooLarge("1項目の上限を超えた") from exc
-                if error["Code"] == "TransactionCanceledException":
-                    raise _canceled(exc, ops) from exc
-                raise
+            self._write_in_one_transaction(ops)
         # 書いた項目だけ、書いた中身と版を「読んだ時」にする（同じ要求の中で続けて書くとき）。
         # 確かめただけ（ConditionCheck）の項目は書いていないので、版を上げない
         for key, op in changes:
@@ -465,6 +454,21 @@ class DynamoRepository:
         self._checked = {}
         # 次の取引は、次に使ったときの時刻（PostgreSQL の now() と同じ）
         self._now = None
+
+    def _write_in_one_transaction(self, ops: list[dict]) -> None:
+        """全部書けるか、1つも書かないか。失敗は、API が応答を決められる例外にして投げる"""
+        if len(ops) > MAX_TRANSACTION_ITEMS:
+            raise RuntimeError(f"1回の取引に入れられる件数を超えた（{len(ops)} 件）")
+        try:
+            self.client.transact_write_items(TransactItems=ops)
+        except ClientError as exc:
+            error = exc.response["Error"]
+            # 1項目の上限（400KB）を超えた：入力が大きすぎる（500 にせず、API が 422 にする）
+            if error["Code"] == "ValidationException" and "size" in error.get("Message", ""):
+                raise TooLarge("1項目の上限を超えた") from exc
+            if error["Code"] == "TransactionCanceledException":
+                raise _canceled(exc, ops) from exc
+            raise
 
     def rollback(self) -> None:
         self._reset()
