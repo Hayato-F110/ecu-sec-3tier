@@ -129,7 +129,7 @@ def test_models_match_migrations(migrations_url: URL) -> None:
 
 
 def test_editors_are_filled_from_audit_logs_and_submitters(migrations_url: URL) -> None:
-    """SC3-16 #18：版を保存した人を、監査ログの保存の記録と申請者から移す"""
+    """版を保存した人を、監査ログの保存の記録と申請者から移す"""
     cfg = alembic_config(migrations_url)
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "3abdc64d9531")
@@ -183,7 +183,7 @@ DUPLICATES = [
 
 @pytest.mark.parametrize("duplicate", DUPLICATES)
 def test_unique_masters_migration_stops_on_duplicates(migrations_url: URL, duplicate: str) -> None:
-    """SC3-16 ② M10：重複のあるデータでは移行が止まり、データは変わらない。
+    """重複のあるデータでは移行が止まり、データは変わらない。
     直せば上げられ、下げられる"""
     cfg = alembic_config(migrations_url)
     command.downgrade(cfg, "base")

@@ -10,7 +10,7 @@ import changeRequestJson from "./fixtures/comments-change-request.json";
 import commentsJson from "./fixtures/comments-editor.json";
 import { like, withVersions } from "./like";
 
-// docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-15.md の項目4〜7（画面）。応答の形は、API の実際の応答から取る
 const real = commentsJson as CommentsView;
 const realThread = real.threads[0]!;
 const realAnswer = realThread.answers[0]!;
@@ -168,7 +168,7 @@ describe("コメント", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("質問").value).toBe("");
   });
 
-  // 人より速い操作（自動入力の道具やテスト）でも、書いた文を部品が知らないままにしない（SC3-97）。
+  // 人より速い操作（自動入力の道具やテスト）でも、書いた文を部品が知らないままにしない。
   // 欄が画面に足された直後は、useEffect がまだ動いていない。その時点で書いて押す
   it("欄が出た直後に書いてすぐ押しても、送れる", async () => {
     const calls = stubApi();

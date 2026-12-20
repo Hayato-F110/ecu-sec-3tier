@@ -9,7 +9,7 @@ import { like } from "./like";
 import { Matrix } from "./Matrix";
 
 // docs/test-plans/SC3-15.md の項目1・2・7（画面）：マトリクスの確認完了・修正依頼・未読・コメントへのリンク
-// 応答の形は、API の実際の応答（SC3-30）から取る
+// 応答の形は、API の実際の応答から取る
 const real = matrixJson as MatrixView;
 const VIEW: MatrixView = {
   ...real,

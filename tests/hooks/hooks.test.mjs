@@ -85,7 +85,7 @@ describe("protect-secrets", () => {
     assert.notEqual(findSecretInText(`-----BEGIN ${"RSA PRIVATE"} KEY-----`), null);
     assert.equal(findSecretInText("password_hash = bcrypt.hash(pw)"), null);
   });
-  // SC3-72：infra を丸ごと写すと、名前を書かなくても tfstate（RDS のパスワードが平文で入る）が写る
+  // infra を丸ごと写すと、名前を書かなくても tfstate（RDS のパスワードが平文で入る）が写る
   test("infra のフォルダ・.terraform・* を写す・固めるコマンドを止める（SC3-72）", () => {
     for (const c of [
       "cp -r infra tmp/x",
@@ -113,7 +113,7 @@ describe("protect-secrets", () => {
       assert.notEqual(findCopyReason(c, ROOT), null, c);
     }
   });
-  // SC3-72 のレビュー1回目：親のフォルダごと写す、引数の書き方を変える、でのすり抜け
+  // 親のフォルダごと写す、引数の書き方を変える、でのすり抜け
   test("infra を含む親のフォルダや、書き方を変えた写すコマンドも止める（SC3-72 レビュー1回目）", () => {
     for (const c of [
       "tar -czf tmp/repo.tgz .",
@@ -145,7 +145,7 @@ describe("protect-secrets", () => {
       assert.equal(findCopyReason(c, ROOT), null, c);
     }
   });
-  // SC3-72 のレビュー2回目：パイプで渡す、前置きのコマンド、find -exec、隣の作業場所
+  // パイプで渡す、前置きのコマンド、find -exec、隣の作業場所
   test("パイプ・前置き・find -exec・infra を含むフォルダで写すコマンドも止める（SC3-72 レビュー2回目）", () => {
     const sibling = mkdtempSync(path.join(os.tmpdir(), "sc3-72-"));
     mkdirSync(path.join(sibling, "infra", "classic"), { recursive: true });
@@ -261,7 +261,6 @@ describe("guard-settings-stash", () => {
   test("退避しない操作は、変更があっても通す", () => {
     assert.equal(stashDecision("git stash list", changed), null);
   });
-  // ここから SC3-94 のレビュー1回目の指摘
   test("指摘4：場所つきの git・かっこ・git の前の値つきの指定でも、退避の stash を見分ける", () => {
     for (const c of ["/usr/bin/git stash", '"C:\\Program Files\\Git\\bin\\git.exe" stash', "(git stash -u)",
       "echo $(git stash)", "{ git stash; }", "git --git-dir x stash", "git --work-tree x stash push"]) {
@@ -280,7 +279,6 @@ describe("guard-settings-stash", () => {
       assert.notEqual(stashDecision(c, []), null, c);
     }
   });
-  // ここから SC3-94 のレビュー2回目の指摘
   test("2回目の指摘1：1つのコマンドに stash が2つあれば、あとの -a も見る", () => {
     assert.notEqual(stashDecision("git stash; git stash -a", []), null);
   });
@@ -390,7 +388,7 @@ describe("guard-jira-fields", () => {
     assert.equal(findMissingJiraFields({ projectKey: "OTHER", additional_fields: {} }).length, 0);
     assert.equal(findMissingJiraFields({ ...base, issueType: "エピック", additional_fields: {} }).length, 0);
   });
-  // SC3-80：createJiraIssue の今の書き方（fields の一覧。{id|key|name, value}）。2026-12-08 に道具の形が変わった
+  // createJiraIssue の今の書き方（fields の一覧。{id|key|name, value}）
   const list = [
     { id: "customfield_10016", value: 2 },
     { key: "duedate", value: "2026-12-09" },
@@ -438,13 +436,13 @@ describe("guard-jira-fields", () => {
     assert.equal(findSprintAssignment({ ...base, fields: [...list, { id: "customfield_10020", value: null }] }).length, 0);
     assert.equal(findSprintAssignment({ ...base, fields: list }).length, 0);
   });
-  // SC3-80 レビュー1回目の指摘1：名前「Story Points」は、SC3 のポイントの欄（Story point estimate）と別の欄の名前。
+  // 名前「Story Points」は、SC3 のポイントの欄（Story point estimate）と別の欄の名前。
   // ポイントの欄とみなさず、ポイントがないとして止める
   test("SC3-80：名前「Story Points」はポイントの欄とみなさない（レビュー1回目の指摘1）", () => {
     const reasons = findMissingJiraFields({ ...base, fields: [{ name: "Story Points", value: 3 }, list[1], list[2]] });
     assert.ok(reasons.some((r) => /ポイント/.test(r)), JSON.stringify(reasons));
   });
-  // 指摘2：同じ欄を2回書くと、後の値だけで判断していた（スプリントの値を空の値で隠せた）
+  // 同じ欄を2回書くと、後の値だけで判断していた（スプリントの値を空の値で隠せた）
   test("SC3-80：同じ欄が2回あれば止める（レビュー1回目の指摘2）", () => {
     const hidden = [...list, { id: "customfield_10020", value: 15 }, { id: "customfield_10020", value: null }];
     assert.equal(findSprintAssignment({ ...base, fields: hidden }).length, 1);
@@ -454,14 +452,14 @@ describe("guard-jira-fields", () => {
     const epicHidden = [{ name: "Sprint", value: 15 }, { id: "customfield_10020", value: "" }];
     assert.equal(findSprintAssignment({ ...base, issueType: "エピック", fields: epicHidden }).length, 1);
   });
-  // 指摘4（前からある）：空白だけの文字列・空の配列・空のオブジェクトも、抜けと同じ
+  // 空白だけの文字列・空の配列・空のオブジェクトも、抜けと同じ
   test("SC3-80：空白だけ・空の配列・空のオブジェクトの値は抜けとみなす（レビュー1回目の指摘4）", () => {
     for (const value of ["  ", [], {}]) {
       const blank = list.map((e, n) => (n === 1 ? { ...e, value } : e));
       assert.equal(findMissingJiraFields({ ...base, fields: blank }).length, 1, JSON.stringify(value));
     }
   });
-  // レビュー2回目の指摘1：汎用の書き込み（executeWrite）の inputs に fields の一覧の形でスプリントを入れても止める
+  // 汎用の書き込み（executeWrite）の inputs に fields の一覧の形でスプリントを入れても止める
   test("SC3-80：汎用の書き込みの fields の一覧のスプリントも止める（レビュー2回目の指摘1）", () => {
     for (const entry of [
       { name: "Sprint", value: 15 },
@@ -484,7 +482,7 @@ describe("guard-jira-fields", () => {
       0,
     );
   });
-  // レビュー2回目の指摘2：欄の指定（id・key・name）の空の値・前後の空白・大文字小文字の違いですり抜けない
+  // 欄の指定（id・key・name）の空の値・前後の空白・大文字小文字の違いですり抜けない
   test("SC3-80：欄の指定の空の値・空白・大文字小文字ですり抜けない（レビュー2回目の指摘2）", () => {
     for (const entry of [
       { id: "", name: "Sprint", value: 15 },
@@ -562,23 +560,23 @@ describe("guard-done-evidence", () => {
     assert.equal(doneDecision(done("OTHER-1"), []), null);
   });
   test("/code-review の指摘の直し", () => {
-    // 指摘 1：番号の ID で指定したら、別の課題の表で通さずに止める
+    // 番号の ID で指定したら、別の課題の表で通さずに止める
     const byId = comment("10050", TABLE);
     assert.match(doneDecision({ issueIdOrKey: "10023", transitionId: "31" }, byId), /課題キー/);
-    // 指摘 2：見出しだけの表は数えない
+    // 見出しだけの表は数えない
     assert.notEqual(doneDecision(done("SC3-8"), comment("SC3-8", "| 完了条件 | 証拠 |\n| --- | --- |")), null);
-    // 指摘 3：「完了」「done」を含む遷移の名前も見る
+    // 「完了」「done」を含む遷移の名前も見る
     assert.notEqual(doneDecision({ issueIdOrKey: "SC3-8", transitionName: "Review->Done" }, []), null);
-    // 指摘 4：条件の文の中の「未達」では止めない。結果の列の「未達」では止める
+    // 条件の文の中の「未達」では止めない。結果の列の「未達」では止める
     const wording = "| 完了条件 | 証拠 | 結果 |\n| --- | --- | --- |\n| 未達の行がないこと | [PR #5](https://github.com/o/r/pull/5) | 達成 |";
     assert.equal(doneDecision(done("SC3-8"), comment("SC3-8", wording)), null);
   });
   test("2 回目の /code-review の指摘の直し", () => {
-    // 指摘 1・6：「未完了に戻す」「undone」は完了とみなさない。「完了にする」は完了とみなす
+    // 「未完了に戻す」「undone」は完了とみなさない。「完了にする」は完了とみなす
     assert.equal(doneDecision({ issueIdOrKey: "SC3-8", transitionName: "未完了に戻す" }, []), null);
     assert.equal(doneDecision({ issueIdOrKey: "SC3-8", transitionName: "Mark undone" }, []), null);
     assert.notEqual(doneDecision({ issueIdOrKey: "SC3-8", transitionName: "完了にする" }, []), null);
-    // 指摘 2：汎用の書き込みの遷移と、状態の欄の編集も見る
+    // 汎用の書き込みの遷移と、状態の欄の編集も見る
     const viaExecute = asTransition("mcp__x__executeWrite", {
       name: "transitionIssue",
       inputs: { issueIdOrKey: "SC3-8", transition: { id: "31" } },
@@ -587,10 +585,10 @@ describe("guard-done-evidence", () => {
     const viaEdit = asTransition("mcp__x__editJiraIssue", { issueIdOrKey: "SC3-8", fields: { resolution: "完了" } });
     assert.notEqual(doneDecision(viaEdit, []), null);
     assert.equal(asTransition("mcp__x__editJiraIssue", { issueIdOrKey: "SC3-8", fields: { summary: "x" } }), null);
-    // 指摘 4：結果の列がないとき、「未達（理由）」も数える
+    // 結果の列がないとき、「未達（理由）」も数える
     const noResult = "| 完了条件 | 証拠 | 状態 |\n| --- | --- | --- |\n| CI が緑 | なし | 未達（Day 11 で作る） |";
     assert.match(doneDecision(done("SC3-8"), comment("SC3-8", noResult)), /未達/);
-    // 指摘 5：「完了条件（期待する結果）」の列を結果の列と取り違えない
+    // 「完了条件（期待する結果）」の列を結果の列と取り違えない
     const tricky = "| 完了条件（期待する結果） | 証拠 | 結果 |\n| --- | --- | --- |\n| テストが通る | PR #3 | 未達 |";
     assert.match(doneDecision(done("SC3-8"), comment("SC3-8", tricky)), /未達/);
   });
@@ -615,38 +613,38 @@ describe("guard-done-evidence", () => {
   test("PR の書き方の揺れと、押せない URL も止める（SC3-52 のレビュー1回目）", () => {
     const row = (evidence) => `| 完了条件 | 証拠 | 結果 |\n| --- | --- | --- |\n| テストが通る | ${evidence} | 達成 |`;
     const blocked = (evidence) => doneDecision(done("SC3-8"), comment("SC3-8", row(evidence)));
-    // 指摘1・8：小文字・全角の＃・Pull Request・PR-42・PR42
+    // 小文字・全角の＃・Pull Request・PR-42・PR42
     for (const e of ["pr #42", "PR ＃42", "Pull Request #42 でマージ", "PR-42", "PR42"]) {
       assert.match(String(blocked(e)), /PR #42/, e);
     }
-    // 指摘8：「#42」だけの形は、ほかの番号と見分けられないので数えない
+    // 「#42」だけの形は、ほかの番号と見分けられないので数えない
     assert.equal(blocked("#42 の課題"), null);
-    // 指摘2：逆引用符の中の URL は押せないので、リンクとみなさない
+    // 逆引用符の中の URL は押せないので、リンクとみなさない
     assert.match(String(blocked("PR #42 `https://github.com/o/r/pull/42`")), /PR #42/);
     assert.equal(blocked("pr ＃42 https://github.com/o/r/pull/42"), null);
-    // 指摘4：セルの中の \| で列をずらさない
+    // セルの中の \| で列をずらさない
     const piped = "| 完了条件 | 証拠 | 結果 |\n| --- | --- | --- |\n| a \\| b | PR #4 | 達成 |";
     assert.match(String(doneDecision(done("SC3-8"), comment("SC3-8", piped))), /PR #4/);
-    // 指摘5：見出しが「完了条件（証拠の種類）」の列は、証拠の列とみなさない
+    // 見出しが「完了条件（証拠の種類）」の列は、証拠の列とみなさない
     const header = "| 完了条件（証拠の種類） | 証拠 | 結果 |\n| --- | --- | --- |\n| PR #9 の直しが通る | `tests/a.mjs:10` | 達成 |";
     assert.equal(doneDecision(done("SC3-8"), comment("SC3-8", header)), null);
-    // 指摘3：表がないときの知らせに、PR はリンクで書くことを入れる
+    // 表がないときの知らせに、PR はリンクで書くことを入れる
     assert.match(doneDecision(done("SC3-8"), []), /PR は.*リンク/);
   });
   test("PR の数え方の直し（SC3-52 のレビュー2回目）", () => {
     const row = (evidence) => `| 完了条件 | 証拠 | 結果 |\n| --- | --- | --- |\n| テストが通る | ${evidence} | 達成 |`;
     const blocked = (evidence) => doneDecision(done("SC3-8"), comment("SC3-8", row(evidence)));
-    // 指摘1：見出しのセルに「完了条件」と「証拠」が両方あっても、ほかの列の PR を見る
+    // 見出しのセルに「完了条件」と「証拠」が両方あっても、ほかの列の PR を見る
     const merged = "| 完了条件（証拠の種類） | 確認 | 結果 |\n| --- | --- | --- |\n| テストが通る | PR #42 | 達成 |";
     assert.match(String(doneDecision(done("SC3-8"), comment("SC3-8", merged))), /PR #42/);
-    // 指摘2：PR を挙げたセルの、あとに続く「#番号」も PR とみなす
+    // PR を挙げたセルの、あとに続く「#番号」も PR とみなす
     assert.match(String(blocked("[PR #41](https://github.com/o/r/pull/41)・#42")), /PR #42/);
     assert.equal(blocked("[PR #41](https://github.com/o/r/pull/41)・[#42](https://github.com/o/r/pull/42)"), null);
-    // 指摘3：「PR 2 本」は PR の番号とみなさない
+    // 「PR 2 本」は PR の番号とみなさない
     assert.equal(blocked("PR 2 本（[PR #41](https://github.com/o/r/pull/41)・[PR #42](https://github.com/o/r/pull/42)）"), null);
-    // 指摘4：全角の数字も見る
+    // 全角の数字も見る
     assert.match(String(blocked("PR #４２（マージ済み）")), /PR #42/);
-    // 指摘5：先頭の 0 は数として比べる
+    // 先頭の 0 は数として比べる
     assert.equal(blocked("PR #042 https://github.com/o/r/pull/42"), null);
   });
   test("名前での完了の指定と、URL の課題キーを読む", () => {
@@ -711,7 +709,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     assert.equal(prBodyOf("gh pr create --fill", CWD), "");
   });
 
-  // SC3-90：git の時刻（実行した時刻）とは、レビューの結果の時刻で比べる。呼び出しの時刻は「書いた時刻」で、
+  // git の時刻（実行した時刻）とは、レビューの結果の時刻で比べる。呼び出しの時刻は「書いた時刻」で、
   // コミットと同じ返答で続けて呼ぶと、実行の順と逆になる。一覧は docs/test-plans/SC3-90.md
   describe("コミットと同じ返答で呼んだレビュー（SC3-90）", () => {
     const BRANCH = "feature/SC3-99-x";
@@ -719,7 +717,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       const [call, result] = review("same", called);
       return [call, { ...result, timestamp: done }].map((e) => ({ ...e, gitBranch: BRANCH }));
     };
-    // ブランチの最初のコミットは 09:00:00。SC3-28 では、呼び出しがその2秒前だった
+    // ブランチの最初のコミットは 09:00:00。呼び出しがその2秒前だった実例がある
     const sameReply = timed("2026-11-22T08:59:58Z", "2026-11-22T09:00:05Z");
     const past = (entries, extra = {}) =>
       reviewDecision({ ...base, entries: [], branchStart, branch: BRANCH, lastCommit: branchStart, pastEntries: [entries], ...extra }).block;
@@ -756,7 +754,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(reviewDecision({ ...base, entries: [...noTime, commit], prBody: TABLE, branchStart }).block, true);
       assert.equal(past(noTime, { prBody: TABLE }), true);
     });
-    // レビュー1回目の指摘1：git の時刻は秒で切り捨てる。09:00:00.800 のコミットは 09:00:00 になるので、
+    // git の時刻は秒で切り捨てる。09:00:00.800 のコミットは 09:00:00 になるので、
     // 09:00:00.300 に出た結果を「コミットのあと」とみなすと、レビューのあとの直しを通してしまう
     test("A6 結果がコミットと同じ秒の中なら、コミットのあとと数えない（git の時刻は秒で切り捨て）", () => {
       const sameSecond = timed("2026-11-22T08:59:50Z", "2026-11-22T09:00:00.300Z");
@@ -771,7 +769,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
-  // SC3-91：前の会話の記録でも、記録の中の順で比べる。一覧は docs/test-plans/SC3-91.md
+  // 前の会話の記録でも、記録の中の順で比べる。一覧は docs/test-plans/SC3-91.md
   describe("レビューの途中のコミット・同じ時刻の切り替え（SC3-91）", () => {
     const BRANCH = "feature/SC3-99-x";
     const line = (timestamp, content, cwd = CWD) => ({ cwd, gitBranch: BRANCH, timestamp, message: { content: [content] } });
@@ -858,7 +856,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
-  // SC3-48：前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）
+  // 前の会話のレビューも数える。最後のコミットの時刻は git から読む（lastCommit）
   describe("前の会話のレビュー（SC3-48）", () => {
     const BRANCH = "feature/SC3-99-x";
     const lastCommit = "2026-11-22T11:00:00Z";
@@ -926,7 +924,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
-  // SC3-73：作業場所の下のフォルダ（backend など）で呼んだレビューも、その作業場所のレビューとして数える。
+  // 作業場所の下のフォルダ（backend など）で呼んだレビューも、その作業場所のレビューとして数える。
   // コミットも同じ比べ方にする（レビューだけ広げると、下のフォルダでのコミットを見落として未レビューの直しが通る）
   describe("下のフォルダのレビューとコミット（SC3-73）", () => {
     const WT = "C:/w/repo/.claude/worktrees/SC3-17";
@@ -997,7 +995,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
     });
   });
 
-  // SC3-66・76：レビューの引数の対象のブランチで見分ける。引数がなければ場所で数え、そのあとの切り替えで数えなおす
+  // レビューの引数の対象のブランチで見分ける。引数がなければ場所で数え、そのあとの切り替えで数えなおす
   describe("レビューの対象のブランチ（SC3-66・76）", () => {
     const MAIN = "c:\\w\\repo";
     const WT = "C:/w/repo/.claude/worktrees/SC3-33";
@@ -1036,7 +1034,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         assert.equal(reviewTarget(args), X, args);
       }
       for (const args of ["#105", "", undefined, "high", "--fix"]) assert.equal(reviewTarget(args), null, String(args));
-      // レビュー1回目の1・2：ブランチ名でないもの（HEAD・コミットの番号・ファイルの住所）は対象にしない（場所で数える）
+      // ブランチ名でないもの（HEAD・コミットの番号・ファイルの住所）は対象にしない（場所で数える）
       for (const args of [
         "origin/main...HEAD",
         "high origin/main..@",
@@ -1161,7 +1159,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         true,
       );
     });
-    // 12/8 の形：前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す。
+    // 前の会話で ...HEAD と呼び、そのあと同じ場所で古いコミットを取り出し、直して、表つきで PR を出す。
     // 12/8 は、取り出し・直し・PR が同じ会話（今の会話＝entries）にあった（記録 adcbe560 で確かめた）。where で置き場所を変える
     const at = (t) => (e) => ({ ...e, timestamp: t });
     const detachRun = (args, { where = "current", ...extra } = {}) => {
@@ -1218,7 +1216,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_use", id: "p", name: "Skill", input: { skill: "code-review" } }] } },
         { cwd: `${work}repo`, gitBranch: "feature/x", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: "p", is_error: false }] } },
       ].map((e) => JSON.stringify(e)).join("\n") + "\n{壊れた行\n";
-    // PR の説明は、1行目に Jira の課題がある見本を渡す（SC3-93。ないと、レビューの確かめの前に止まる）
+    // PR の説明は、1行目に Jira の課題がある見本を渡す（ないと、レビューの確かめの前に止まる）
     const run = (cwd = `${work}repo`, body = `${work}body.md`) =>
       spawnSync(process.execPath, [fileURLToPath(new URL("../../.claude/hooks/review-before-pr.mjs", import.meta.url))], {
         input: JSON.stringify({
@@ -1249,7 +1247,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       writeFileSync(`${work}log/before.jsonl`, records("2026-11-22T09:00:00Z"));
       assert.equal(run(), 2);
     });
-    // SC3-73 のレビュー2回目：PR の場所を git から読む道（main() の placeDir）を通す
+    // PR の場所を git から読む道（main() の placeDir）を通す
     test("backend/ から PR を出しても、いちばん上のレビューで通り、いちばん上のコミットのほうが新しければ止まる", () => {
       const line = (entry) => JSON.stringify(entry);
       const reviewAtTop = [
@@ -1266,7 +1264,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       assert.equal(run(`${work}repo/backend`), 2);
       writeFileSync(`${work}log/now.jsonl`, "{}\n"); // 次のテストのために戻す
     });
-    // レビュー1回目：マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
+    // マージのコミットの中で書いたコードは、レビューのあとのコミットとみなす
     test("レビューのあとのマージは、衝突を直したときだけ止まる", () => {
       const at = (time, ...args) => {
         const r = spawnSync("git", ["-C", `${work}repo`, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
@@ -1288,7 +1286,7 @@ describe("review-before-pr：最後のレビューのあとの直しと、直し
       onMain("b.py", "y = 1\n", "2026-11-22T12:30:00Z");
       assert.equal(at("2026-11-22T13:00:00Z", "merge", "-q", "--no-edit", "origin/main"), 0);
       assert.equal(run(), 0);
-      // 同じファイルの離れた行を両方で変え、衝突なしでマージしたときも通す（レビュー2回目）
+      // 同じファイルの離れた行を両方で変え、衝突なしでマージしたときも通す
       const long = (first, last) => `${first}\n${"z = 0\n".repeat(30)}${last}\n`;
       writeFileSync(`${work}repo/backend/c.py`, long("a = 1", "b = 1"));
       assert.equal(at("2026-11-22T13:01:00Z", "add", "backend/c.py"), 0);
@@ -1390,7 +1388,7 @@ describe("review-before-pr：PR の説明の1行目に Jira の課題（SC3-93�
       "gh pr edit 1 --body-file tmp/pr.md",
       "gh pr view 1",
       'echo "gh pr create --fill"',
-      // 引用の中の ; | のあとの gh pr create（レビュー1回目の指摘1）
+      // 引用の中の ; | のあとの gh pr create
       'git grep -n "foo\\|gh pr create" HEAD -- tests',
       'echo "a; gh pr create --fill"',
       "rg 'x|gh pr create' .claude",
@@ -1402,7 +1400,7 @@ describe("review-before-pr：PR の説明の1行目に Jira の課題（SC3-93�
       'gh pr create --title "a; b" --body "本文"',
       'cd "C:/w/repo" && gh pr create --body-file tmp/pr.md',
       'echo "x" && gh pr create --fill',
-      // PowerShell の、\ で終わる引用の場所（\" を逃がしとみなすと、引用が後ろまで続いて素通りする。レビュー2回目の指摘1）
+      // PowerShell の、\ で終わる引用の場所（\" を逃がしとみなすと、引用が後ろまで続いて素通りする）
       'cd "C:\\Users\\x\\repo\\" && gh pr create --title "t" --body-file tmp/pr.md',
     ])
       assert.equal(jiraKeyDecision({ command, prBody: "", jiraKey: "SC3" }).block, true, command);
@@ -1509,7 +1507,7 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     assert.equal(findEnglishLines("Now I will run the tests here.").length, 1);
     assert.equal(findEnglishLines("テストを流します（`uv run pytest`）。").length, 0);
   });
-  // 道具の前の確かめは、直前の道具の結果のあとに書いた文だけを見る（SC3-46 のレビュー2回目）
+  // 道具の前の確かめは、直前の道具の結果のあとに書いた文だけを見る
   const testDir = fileURLToPath(new URL(`../../tmp/hook-tests-${process.pid}/`, import.meta.url));
   after(() => rmSync(testDir, { recursive: true, force: true }));
   const said = (text) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -1557,7 +1555,7 @@ describe("japanese-reply / plain-terms / wait-needs-next / review-before-pr", ()
     // 裏の処理がないときは、no-idle-stop に任せる
     assert.equal(waitStopReason(input([])), null);
     assert.equal(waitStopReason(input([{ status: "completed" }])), null);
-    // no-idle-stop が通すとき（予約がある・予約の欄がない）は、任せずにここで見る（SC3-46 のレビュー1回目）
+    // no-idle-stop が通すとき（予約がある・予約の欄がない）は、任せずにここで見る
     assert.notEqual(waitStopReason(input([], text, [{ id: "c1" }])), null);
     assert.notEqual(waitStopReason({ background_tasks: [], last_assistant_message: text }), null);
     // 一覧がない入力は分からないので、今までどおり文で見る
@@ -1643,7 +1641,7 @@ describe("settings.json のつなぎ方（SC3-46）", () => {
 });
 
 describe("answer-in-final", () => {
-  // 記録（jsonl）の形は、2026-11-25 の会話の記録で確かめた：
+  // 記録（jsonl）の形は、実際の会話の記録で確かめた：
   // 作業中に届いたメッセージは attachment.type = queued_command、前回の返答の終わりは system の stop_hook_summary
   const queued = (text, kind = "human") =>
     JSON.stringify({
@@ -1720,7 +1718,7 @@ describe("answer-in-final", () => {
     assert.equal(findMissingAnswerSection(q, `作業です。\r\n\r\n${HEADING}\r\n\r\n答え\r\n`), null);
     assert.equal(findMissingAnswerSection(q, `${HEADING}（2件）\n\n答え`), null);
   });
-  // ---- SC3-78：一つひとつに答えたか（docs/test-plans/SC3-78.md の B1〜B7） ----
+  // ---- 一つひとつに答えたか ----
   test("B1：2件届いて、答えが1件分だけなら止める（完了条件）", () => {
     const q = ["React って何?", "表示されている?"];
     const last = `作業です。\n\n${HEADING}\n- 「React って何?」→ 画面の部品の仕組みです。`;
@@ -1766,7 +1764,7 @@ describe("answer-in-final", () => {
     const jsonl = [stopSummary, said("[a](docs/a.md)")].join("\n");
     assert.deepEqual(findMissingInterimLinks(jsonl, "作業です。"), []);
   });
-  // ---- /code-review 1回目の指摘の直し（C1〜C7） ----
+  // ---- 見落としやすい場合（C1〜C7） ----
   test("C1：書き直しの回は、止められた前の返答と合わせて見る（直す行だけ書けば通る）", () => {
     const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });
     const first = `${HEADING}\n- 「React って何?」→ 部品 [a](docs/a.md)`;
@@ -1809,7 +1807,7 @@ describe("answer-in-final", () => {
     const img = ["（文字なし。画像など）", "（文字なし。画像など）", "（文字なし。画像など）"];
     assert.equal(findUnansweredMessages(img, `${HEADING}\n- 1枚目\n- 2枚目`).length, 1);
   });
-  // ---- /code-review 2回目（最後）の指摘の直し（D1〜D5） ----
+  // ---- 見落としやすい場合の続き（D1〜D5） ----
   const toolUse = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: {} }] } });
   test("D1：止められた前の返答のあとに道具を使ったら、その返答は見えないものとして合わせない", () => {
     const owner = JSON.stringify({ type: "user", message: { content: "依頼" } });

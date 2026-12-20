@@ -80,7 +80,7 @@ const hasAnswerSection = (text) => {
   return body !== null && body.trim() !== "";
 };
 
-// ---- 一つひとつに答えたか（設計案 Q1〜Q4。docs/test-plans/SC3-78.md） ----
+// ---- 一つひとつに答えたか（設計案 Q1〜Q4） ----
 
 const HEAD_CHARS = 8;
 // 比べる前に、文字の形をそろえ（NFKC：全角の？と半角の?、全角の英字と半角の英字を同じにする）、

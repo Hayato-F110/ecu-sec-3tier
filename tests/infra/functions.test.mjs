@@ -1,5 +1,5 @@
 // SC3-20 の F1・F2：CloudFront Functions（端の拠点で動く小さな関数）の中身のテスト。
-// infra/modules/web_front/functions/*.js（SC3-23 で部品へ移した）は Terraform の templatefile で「${owner_ip}」にオーナーの IP を埋めて配る。
+// infra/modules/web_front/functions/*.js は Terraform の templatefile で「${owner_ip}」にオーナーの IP を埋めて配る。
 // ここでは同じように IP を埋めて、関数を呼んで確かめる（AWS にはつながない）。
 // 書き方：https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/functions-event-structure.html
 // 流し方：node --test tests/infra/
@@ -59,7 +59,7 @@ describe("F1 オーナーの IP と完全に一致するときだけ通す（2�
 describe("F2 画面用の関数：画面の中の住所を /index.html に読み替える", () => {
   const web = load("web-viewer.js");
   // 画面のファイルは index.html と /assets/ の下だけ（frontend に public のフォルダはない）。
-  // 住所に「.」があっても画面の住所なら読み替える（レビュー2回目。S3 の 403 の XML が出ないように）
+  // 住所に「.」があっても画面の住所なら読み替える（S3 の 403 の XML が出ないように）
   for (const uri of ["/", "/ecus/3", "/ecus/3/", "/matrix", "/matrix/ecus/12", "/ecus/v1.2", "/users/a.b", "/favicon.ico"]) {
     test(`${uri} は /index.html`, () => {
       assert.equal(web(event(OWNER, uri)).uri, "/index.html");
@@ -76,8 +76,8 @@ describe("F2 画面用の関数：画面の中の住所を /index.html に読み
     for (const uri of ["/api/ecus", "/api/ecus/3", "/api/matrix.csv"]) {
       assert.equal(api(event(OWNER, uri)).uri, uri);
     }
-    // API が「スラッシュを外した住所」へ転送すると、CloudFront → ALB が HTTP なので転送先が http:// になる
-    // （レビュー1回目）。拠点で先に外し、API に転送を出させない
+    // API が「スラッシュを外した住所」へ転送すると、CloudFront → ALB が HTTP なので転送先が http:// になる。
+    // 拠点で先に外し、API に転送を出させない
     for (const [uri, want] of [
       ["/api/ecus/", "/api/ecus"],
       ["/api/ecus/3/", "/api/ecus/3"],

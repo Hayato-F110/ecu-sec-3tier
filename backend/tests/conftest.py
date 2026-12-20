@@ -24,7 +24,7 @@ TEST_DB = "ecu_sec_test"
 # 64バイト以上：HS512 で署名したトークンを断る確かめ（test_auth.py）で、鍵が短いという警告を出さない
 TEST_JWT_SECRET_KEY = "test-only-jwt-secret-key-" + "0123456789abcdef" * 3
 os.environ["JWT_SECRET_KEY"] = TEST_JWT_SECRET_KEY
-# API 用の DB ユーザー（SC3-27）。ロールは DB をまたいで共有なので、開発用の名前と分ける（R1）。
+# API 用の DB ユーザー。ロールは DB をまたいで共有なので、開発用の名前と分ける（R1）。
 # テストの API は接続先をテスト用の DB に差し替えるので、この値でつなぐのは test_db_roles.py だけ
 TEST_APP_DB_USER = "ecu_sec_app_test"
 os.environ["POSTGRES_APP_USER"] = TEST_APP_DB_USER
@@ -67,7 +67,7 @@ def drop_test_database(name: str) -> None:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    # API の保存先（SC3-22 の L2）。同じテストを、PostgreSQL と DynamoDB Local の2通りで流す
+    # API の保存先。同じテストを、PostgreSQL と DynamoDB Local の2通りで流す
     parser.addoption(
         "--db-backend",
         choices=("postgres", "dynamodb"),

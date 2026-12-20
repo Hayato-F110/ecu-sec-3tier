@@ -8,7 +8,7 @@ import { EcuList } from "./EcuList";
 import ecusJson from "./fixtures/ecus.json";
 import { like } from "./like";
 
-// 応答の形は、API の実際の応答（SC3-30）から取る
+// 応答の形は、API の実際の応答から取る
 const real = ecusJson[0] as EcuSummary;
 
 const stubFetch = (status: number, body: unknown) => {
@@ -49,7 +49,7 @@ describe("自社 ECU 一覧", () => {
     expect(
       screen.getByRole("columnheader", { name: "承認済みの版の確認" }),
     ).toBeTruthy();
-    // メーカーの確認状況と、自分の未読の件数（SC3-15）
+    // メーカーの確認状況と、自分の未読の件数
     expect(screen.getByText("修正依頼中")).toBeTruthy();
     expect(screen.getByText("2 件")).toBeTruthy();
     const link = screen.getByRole("link", { name: "ゲートウェイ ECU" });
@@ -92,7 +92,7 @@ describe("自社 ECU 一覧", () => {
   });
 });
 
-// SC3-17 画面 C3：サプライヤ・メーカーが書ける値（ECU の名前・品番・車種）は、文字として出す
+// サプライヤ・メーカーが書ける値（ECU の名前・品番・車種）は、文字として出す
 describe("自社 ECU 一覧の XSS（SC3-17 画面 C3）", () => {
   it("差し込まれた HTML は文字のまま出て動かない", async () => {
     const attack = (label: string) =>

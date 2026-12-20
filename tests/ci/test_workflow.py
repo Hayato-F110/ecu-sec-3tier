@@ -23,14 +23,14 @@ GATE = "ci-ok"
 # 流れるきっかけ（ワークフローの名前 → on の中身）。新しいワークフローは、ここに書くまで落ちる
 TRIGGERS = {
     "ci": {"pull_request": None, "push": {"branches": ["main"]}},
-    # 脆弱性の検査（SC3-69）。main への push では流さない（PR で同じ中身を見ている）
+    # 脆弱性の検査。main への push では流さない（PR で同じ中身を見ている）
     "audit": {
         "pull_request": None,
         "schedule": [{"cron": "0 17 * * 6", "timezone": "Asia/Tokyo"}],
         "workflow_dispatch": None,
     },
 }
-# 集計の job（GATE）を置かないもの：マージの条件にしない（SC3-69 の D2）
+# 集計の job（GATE）を置かないもの：マージの条件にしない
 WITHOUT_GATE = {"audit"}
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 # 時間の上限を 30 分より長くしてよい仕事（名前 → 分）。DynamoDB Local で全部の API のテストを
@@ -245,7 +245,7 @@ REQUIRED_IN_COMPOSE = re.compile(r"\$\{(\w+):\?")
 
 def test_jobs_starting_compose_set_every_required_variable() -> None:
     """docker compose は、使わないサービスの分も含めて、ファイル全体の変数を埋める。
-    `${名前:?文}` の変数が1つでもないと、db だけを起動するときも止まる（レビュー2回目の指摘1）。
+    `${名前:?文}` の変数が1つでもないと、db だけを起動するときも止まる。
     仕事の env か、その仕事の run で作る変数（`echo "$name=..." >> "$GITHUB_ENV"` の for の一覧）に
     すべてあることを確かめる。
     """
@@ -353,7 +353,7 @@ def test_loosening_in_text_is_found(line: str) -> None:
 
 
 def test_count_options_are_name_equals_number() -> None:
-    """--min-tests・--require の値が「名前=数」の形（SC3-72 レビュー2回目）。
+    """--min-tests・--require の値が「名前=数」の形。
 
     空白が抜けて次の引数とつながると、CI のまとめが毎回落ちる。見本の json も同じ誤りなら、
     見本と比べるテストでは見つからない

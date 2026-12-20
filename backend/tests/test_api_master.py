@@ -344,7 +344,7 @@ def test_overlap_is_not_reported_as_duplicate(
     api: Api, path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # DynamoDB で同じ会社への同時の登録が断られたとき（版の条件）、「同じものがすでに登録
-    # されています」と言わない（SC3-22 のレビュー2回目の指摘3）
+    # されています」と言わない
     from app.api import master
     from app.repository import Overlapped
 
@@ -451,7 +451,7 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
             select(Assessment).where(Assessment.ecu_id == ecu_id, Assessment.status == "pending")
         ).one()
         pending_id, submitter = pending.id, pending.submitted_by
-        # 同じ DB の前のテストが項目を確定して増やしていても、承認の確かめ直し（SC3-53）で
+        # 同じ DB の前のテストが項目を確定して増やしていても、承認の確かめ直しで
         # 止まらないよう、今ある項目をすべて入力済みにする（単独で流すときと同じ形から始める）
         entered = set(
             s.scalars(
@@ -506,7 +506,7 @@ def test_item_registered_between_check_and_commit(concurrent_engine: Engine) -> 
     assert client.post(f"{url}/submit", headers=editor).status_code == 409
     assert save(body) == 200
     assert client.post(f"{url}/submit", headers=editor).status_code == 200
-    # 登録が先に確定していれば、承認は 409 で承認待ちのまま。差し戻しはできる（SC3-53）
+    # 登録が先に確定していれば、承認は 409 で承認待ちのまま。差し戻しはできる
     late = {"code": "LATE", "title": "後", "description": "x", "sort_order": 901}
     assert client.post(ITEMS, json=late, headers=admin).status_code == 200
     assert review("approve", {}).status_code == 409

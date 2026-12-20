@@ -446,7 +446,7 @@ const checkText = (text, read, depth) => {
   const src = text.replace(/^\uFEFF/, "");
   const result = { deny: [], ask: [] };
   // 行の続きの記号は、bash（\）と PowerShell（`）で違い、\ は bash では打ち消し、PowerShell では置き場所の区切り。
-  // どちらのシェルの文かは分からないので、いくつかの形で見て、どれかで当たれば出す（レビュー1回目・2回目）
+  // どちらのシェルの文かは分からないので、いくつかの形で見て、どれかで当たれば出す
   for (const escape of [true, false]) {
     merge(result, checkForm(src, read, depth, escape));
     merge(result, checkForm(src.replace(/\\\r?\n/g, " "), read, depth, escape));

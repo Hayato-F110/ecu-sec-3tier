@@ -14,7 +14,7 @@ import itemsJson from "./fixtures/measure-items.json";
 import { type Loose } from "./like";
 import { Master } from "./Master";
 
-// docs/test-plans/SC3-16.md の画面 M1〜M3。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-16.md の画面 M1〜M3。応答の形は、API の実際の応答から取る
 const companies = companiesJson satisfies Loose<CompanyRow[]> as CompanyRow[];
 const ecus = ecusJson satisfies Loose<EcuMasterRow[]> as EcuMasterRow[];
 const items = itemsJson satisfies Loose<MeasureItemRow[]> as MeasureItemRow[];
@@ -85,7 +85,7 @@ describe("マスタ管理の一覧", () => {
     expect(document.querySelector("b")).toBeNull();
   });
 
-  // SC3-17 画面 C3：一覧に出るどの文字も、HTML・プログラムとして動かない
+  // 一覧に出るどの文字も、HTML・プログラムとして動かない
   it("XSS：会社・ECU・対策項目に差し込まれた HTML は文字のまま出て動かない", async () => {
     const attack = (label: string) =>
       `<script>window.__hacked="${label}"</script><img src=x onerror="window.__hacked='${label}'">`;

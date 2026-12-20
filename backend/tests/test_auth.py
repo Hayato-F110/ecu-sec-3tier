@@ -18,7 +18,7 @@ from tests.conftest import TEST_JWT_SECRET_KEY
 from tests.permissions_table import PUBLIC, ROUTES
 
 # 完了条件の対象：ログイン以外の全 API（#8 で、登録されたルートと突き合わせる）。
-# 一覧は権限の表（tests/permissions_table.py。SC3-13）だけに置き、ここではそこから作る
+# 一覧は権限の表（tests/permissions_table.py）だけに置き、ここではそこから作る
 ENDPOINTS = [(r.method, r.path) for r in ROUTES]
 BODY = {"entries": [{"item_id": 1, "status": "done", "evidence": "根拠"}]}
 NO_SUCH_ECU = 999_999
@@ -62,7 +62,7 @@ def bad_headers(api: Api) -> dict[str, dict[str, str]]:
 
 def call(api: Api, method: str, path: str, ecu_id: int, headers: dict[str, str]):
     # 利用者の番号の API も同じ番号で呼ぶ（401 は番号を見る前なので、どの番号でも同じ）。
-    # 版の番号は 1（SC3-17 B）
+    # 版の番号は 1
     url = path.format(ecu_id=ecu_id, user_id=ecu_id, version=1)
     if method == "GET":
         return api.client.get(url, headers=headers)
@@ -231,7 +231,7 @@ def test_env_example_has_no_usable_jwt_key() -> None:
     assert values == [""]
 
 
-# ---- API 用の DB ユーザー（SC3-27 のテスト6） ----
+# ---- API 用の DB ユーザー ----
 
 
 @pytest.mark.parametrize("name", ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])

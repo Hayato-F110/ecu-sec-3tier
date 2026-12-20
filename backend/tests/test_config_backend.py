@@ -83,7 +83,7 @@ def test_endpoint_alone_does_not_mean_local(
     monkeypatch: pytest.MonkeyPatch, local: bool, expected: bool
 ) -> None:
     """場所（DYNAMODB_ENDPOINT_URL）を書いただけでは、見本の鍵（DynamoDB Local 用）にしない。
-    AWS の入口の場所を書いたときに、偽の鍵で送らないため（レビュー1回目の指摘8）"""
+    AWS の入口の場所を書いたときに、偽の鍵で送らないため"""
     import app.main
 
     calls: list[dict] = []

@@ -1,4 +1,4 @@
-// ほかの人が先に保存したときの、保存の 409 のあとの画面（SC3-51。docs/test-plans/SC3-51.md）
+// ほかの人が先に保存したときの、保存の 409 のあとの画面（docs/test-plans/SC3-51.md）
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -88,7 +88,7 @@ const type = async (
 };
 
 /** 上の部品に預けた入力を確かめる。欄が出たあとに少し遅れて届く（useEffect）ので、
- *  届くのを待つ（SC3-97） */
+ *  届くのを待つ */
 const lastDraft = (
   onDraftChange: ReturnType<typeof vi.fn<(input: KeptInput | null) => void>>,
   expected: unknown,
@@ -206,7 +206,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     await lastDraft(onDraftChange, null);
   });
 
-  // レビュー1回目の指摘1：版が変わっていたら（申請・承認されて承認済みになった、次の版の下書きができた）、
+  // 版が変わっていたら（申請・承認されて承認済みになった、次の版の下書きができた）、
   // 古い版に打った入力を欄に戻さない（ログインの期限切れで預かった入力を戻すときと同じ決まり）
   it.each([
     [
@@ -237,7 +237,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     },
   );
 
-  // レビュー2回目の指摘1：承認済みの版から入力を始めたとき、間にほかの版の承認があって下書きが
+  // 承認済みの版から入力を始めたとき、間にほかの版の承認があって下書きが
   // 2つ以上先の版なら、読んでいない版なので入力を戻さない。1つ先（自分が読んだ版の続き）なら戻す
   const approvedBefore = view(FIRST, ["元1", "元2"], "approved");
   const draftOf = (version: number) =>
@@ -264,7 +264,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     expect(screen.queryByText(/保存できなかった入力/)).toBeNull();
   });
 
-  // レビュー2回目の指摘2：お知らせは出した時の版についてのもの。申請で版を出し直したら残さない
+  // お知らせは出した時の版についてのもの。申請で版を出し直したら残さない
   it("409 のお知らせは、そのあと申請が通ったら消す", async () => {
     const { user } = await open([
       ok(BEFORE),
@@ -331,7 +331,7 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     expect(sent().map((b) => b.revision)).toEqual([FIRST, SECOND]);
   });
 
-  // レビュー1回目の指摘2：戻した入力では始めた時の値が分からないので、「ほかの人も変えた」と言い切らない
+  // 戻した入力では始めた時の値が分からないので、「ほかの人も変えた」と言い切らない
   it("預かった入力を戻したあとの 409 では、ほかの人が変えたとは言わず、今の値があなたの入力と違う項目として出す", async () => {
     const now = view(SECOND, ["元1", "先の人2"]);
     const { user } = await open([ok(now), conflict, ok(now)], {
