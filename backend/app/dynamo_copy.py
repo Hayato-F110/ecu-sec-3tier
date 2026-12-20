@@ -98,41 +98,9 @@ def build_items(session: Session) -> tuple[list[dict], list[dict]]:
         main.append({"PK": f"ECUREF#{e.id}", "SK": "META", "company_id": e.supplier_id})
         main.append(_uniq("PART", f"{e.supplier_id}#{e.part_no}", e.id))
 
-    entries: dict[int, dict[int, dict]] = defaultdict(dict)
-    for en in session.scalars(select(AssessmentEntry)):
-        entries[en.assessment_id][en.item_id] = {
-            "status": en.status,
-            "evidence": en.evidence,
-            "planned_date": en.planned_date,
-        }
-    editors: dict[int, set[int]] = defaultdict(set)
-    for ed in session.scalars(select(AssessmentEditor)):
-        editors[ed.assessment_id].add(ed.user_id)
-
-    versions: dict[int, tuple[str, int]] = {}  # 版の番号 → (PK, 版)
-    for a in session.scalars(select(Assessment)):
-        pk = ecu_pk(ecu_company[a.ecu_id], a.ecu_id)
-        versions[a.id] = (pk, a.version)
-        extra = {"entries": entries[a.id], "editors": editors[a.id]}
-        main.append(_item((pk, version_sk(a.version)), a, **_extra_attrs(extra)))
-
-    for cm in session.scalars(select(Comment)):
-        pk, version = versions[cm.assessment_id]
-        main.append(_item((pk, comment_sk(version, cm.id)), cm))
-
-    comment_versions = {
-        cm_id: aid for cm_id, aid in session.execute(select(Comment.id, Comment.assessment_id))
-    }
-    for r in session.scalars(select(CommentRead)):
-        aid = comment_versions[r.comment_id]
-        main.append(
-            {
-                "PK": f"USER#{r.user_id}",
-                "SK": f"READ#{pad(aid)}#{pad(r.comment_id)}",
-                "comment_id": r.comment_id,
-                "read_at": r.read_at.isoformat(),
-            }
-        )
+    version_items, versions = _version_items(session, ecu_company)
+    main += version_items
+    main += _comment_items(session, versions)
 
     for log in session.scalars(select(AuditLog)):
         audit.append({"PK": "AUDIT", "SK": pad(log.id), **to_fields(log)})
@@ -150,6 +118,54 @@ def build_items(session: Session) -> tuple[list[dict], list[dict]]:
         last = session.scalar(select(func.max(model.id))) or 0
         main.append({"PK": f"COUNTER#{kind}", "SK": "COUNTER", "last_id": last})
     return main, audit
+
+
+def _version_items(
+    session: Session, ecu_company: dict[int, int]
+) -> tuple[list[dict], dict[int, tuple[str, int]]]:
+    """版の項目と、版の番号 → (PK, 版)。入力と保存した人は、別の表の行を版の項目の中に入れる"""
+    items: list[dict] = []
+    entries: dict[int, dict[int, dict]] = defaultdict(dict)
+    for en in session.scalars(select(AssessmentEntry)):
+        entries[en.assessment_id][en.item_id] = {
+            "status": en.status,
+            "evidence": en.evidence,
+            "planned_date": en.planned_date,
+        }
+    editors: dict[int, set[int]] = defaultdict(set)
+    for ed in session.scalars(select(AssessmentEditor)):
+        editors[ed.assessment_id].add(ed.user_id)
+
+    versions: dict[int, tuple[str, int]] = {}
+    for a in session.scalars(select(Assessment)):
+        pk = ecu_pk(ecu_company[a.ecu_id], a.ecu_id)
+        versions[a.id] = (pk, a.version)
+        extra = {"entries": entries[a.id], "editors": editors[a.id]}
+        items.append(_item((pk, version_sk(a.version)), a, **_extra_attrs(extra)))
+    return items, versions
+
+
+def _comment_items(session: Session, versions: dict[int, tuple[str, int]]) -> list[dict]:
+    """コメントと既読の項目。コメントは版と同じ PK に置くので、版の番号から PK を引く"""
+    items: list[dict] = []
+    for cm in session.scalars(select(Comment)):
+        pk, version = versions[cm.assessment_id]
+        items.append(_item((pk, comment_sk(version, cm.id)), cm))
+
+    comment_versions = {
+        cm_id: aid for cm_id, aid in session.execute(select(Comment.id, Comment.assessment_id))
+    }
+    for r in session.scalars(select(CommentRead)):
+        aid = comment_versions[r.comment_id]
+        items.append(
+            {
+                "PK": f"USER#{r.user_id}",
+                "SK": f"READ#{pad(aid)}#{pad(r.comment_id)}",
+                "comment_id": r.comment_id,
+                "read_at": r.read_at.isoformat(),
+            }
+        )
+    return items
 
 
 def _uniq(kind: str, value: str, owner_id: int) -> dict[str, Any]:
