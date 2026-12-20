@@ -1,7 +1,6 @@
 // PreToolUse の Hook：Jira（このプロジェクトのキー。project.json）の課題を作るとき、ポイント・期限・開始日が入っていなければ、作る前に止める
-// （スプリント2のふりかえりの改善③）。
-// 理由：メモリー（jira-new-issue-fields）に書いても、11/13 に NORI-63・64 で開始日を入れ忘れた。文章の決まりでは止まらないので、仕組みで止める。
-// あわせて、作るときにスプリントを指定したら止める（スプリント3のふりかえり I1。途中で見つけた課題はバックログへ）。
+// 理由：文章の決まりだけでは入れ忘れるので、仕組みで止める。
+// あわせて、作るときにスプリントを指定したら止める（途中で見つけた課題はバックログへ）。
 // 止めたら、標準エラーの文が Claude に渡る（終了コード 2）。
 
 // このプロジェクトへの引き継ぎ：課題キーと欄の ID は .claude/hooks/project.json から読む（1 か所で変えられるように）。
@@ -72,7 +71,7 @@ const createEntries = (toolInput) => {
 
 /**
  * 作るときの欄を「欄の ID → 値」の形にする。createJiraIssue の今の書き方は fields の一覧
- * （{id か key か name, value}。2026-12-08 に確かめた）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
+ * （{id か key か name, value}）、前の書き方は additional_fields（名前か ID → 値）。両方を合わせる
  */
 export const createFields = (toolInput) => Object.fromEntries(createEntries(toolInput));
 
@@ -142,7 +141,7 @@ const isOtherProjectKey = (key) => {
 };
 
 /**
- * 作ったあとにスプリントへ入れる操作なら、止める理由を返す（2026-11-19 にオーナーが範囲を広げた）
+ * 作ったあとにスプリントへ入れる操作なら、止める理由を返す。
  * editJiraIssue のスプリントの欄、transitionJiraIssue の sprintId、executeWrite のスプリントの操作・指定。
  * スプリントから外す（null・バックログへ）操作は通す
  */
@@ -173,7 +172,7 @@ export const findSprintMove = (toolName, toolInput) => {
 
 /**
  * 課題を作る操作なら、その入力を返す。createJiraIssue はそのまま、汎用の書き込み（executeWrite）で
- * name が createJiraIssue のものは inputs（2026-12-10 に discover で確かめた。課題を作る操作は createJiraIssue だけで、
+ * name が createJiraIssue のものは inputs（課題を作る操作は createJiraIssue だけで、
  * createJiraIssueLink・createJiraIssueRemoteIssueLink は課題を作らない）。それ以外は null
  */
 export const createInputOf = (toolName, toolInput) => {
@@ -219,7 +218,7 @@ const main = async () => {
   const moves = raw === null ? findSprintMove(input.tool_name, input.tool_input) : [];
   if (moves.length > 0) {
     process.stderr.write(
-      `止めました：${moves.join("・")}。スプリントに入れるのはオーナーです（スプリント3のふりかえり I1・NORI-90）。` +
+      `止めました：${moves.join("・")}。スプリントに入れるのはオーナーです。` +
         "スプリントの指定を外して操作し直してください。入れたいときはオーナーに聞き、オーナーが Jira の画面で入れます。\n",
     );
     process.exit(BLOCK);
@@ -241,7 +240,7 @@ const main = async () => {
   if (findSprintAssignment(create).length > 0 || sprintDeep) {
     messages.push(
       "Jira の課題を作るときに、スプリントを指定しています（assignToSprint かスプリントの欄）。" +
-        "途中で見つけた課題は、今のスプリントに入れずバックログへ置きます（スプリント3のふりかえり I1・NORI-90）。" +
+        "途中で見つけた課題は、今のスプリントに入れずバックログへ置きます。" +
         "スプリントの指定を外して作り直してください。スプリントに入れたいときは、作ったあとでオーナーに聞き、オーナーが入れます。",
     );
   }

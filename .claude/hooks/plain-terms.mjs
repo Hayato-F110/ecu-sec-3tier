@@ -42,6 +42,7 @@ const main = async () => {
     try {
       texts = textsOfThisTurn(readFileSync(input.transcript_path, "utf8"));
     } catch {
+      // 会話の記録が読めないときは、見るものがないので通す
       texts = [];
     }
   }

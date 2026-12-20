@@ -19,8 +19,8 @@ const TF_BLOCK = [
   [/\bmulti_az\s*=\s*true\b/, "RDS のマルチ AZ（料金がほぼ2倍）。シングル AZ にする"],
   [/resource\s+"aws_secretsmanager_secret/, "Secrets Manager（有料）。代わりに SSM Parameter Store の標準（aws_ssm_parameter、type = \"SecureString\"）を使う"],
   [/resource\s+"aws_route53domains_(registered_)?domain"/, "ドメインの購入。HTTPS は CloudFront の標準ドメインで代用する"],
-  [/\bpublicly_accessible\s*=\s*true\b/, "RDS の外部公開。RDS はプライベートサブネットに置き、EC2 のセキュリティグループからだけ許す（設計判断・スプリント4）"],
-  [/\b(from_port|to_port)\s*=\s*22\b/, "22 番ポート（SSH）を開けている。EC2 への接続は Systems Manager を使う（設計判断・スプリント5）"],
+  [/\bpublicly_accessible\s*=\s*true\b/, "RDS の外部公開。RDS はプライベートサブネットに置き、EC2 のセキュリティグループからだけ許す"],
+  [/\b(from_port|to_port)\s*=\s*22\b/, "22 番ポート（SSH）を開けている。EC2 への接続は Systems Manager を使う"],
   [/resource\s+"aws_eip"/, "Elastic IP（使っていない間も課金される）。ALB と CloudFront の名前で届くので要らない"],
 ];
 
@@ -481,6 +481,7 @@ const fileReader = (cwd) => (file) => {
     if (process.platform === "win32") p = p.replace(/^\/([a-zA-Z])\//, "$1:/");
     return readFileSync(path.resolve(cwd ?? process.cwd(), p), "utf8");
   } catch {
+    // 読めないファイルは null で返し、呼ぶ側が決める
     return null;
   }
 };

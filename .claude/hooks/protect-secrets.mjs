@@ -2,8 +2,7 @@
 // 1) パス：.env・鍵・~/.ssh・~/.aws・secrets/ を読む・書く・コマンドで触る操作を止める
 // 2) 内容：Write/Edit で書き込む文字列に、APIキーやトークンらしい文字列があれば止める
 // 文字列での判定は完全ではない（変数で組み立てたパスは見抜けない）。permissions の deny と併用する。
-// kids-play（2026年10月）・nori-adventure（2026年11月）の Hook をもとにしている。
-// このプロジェクトで足したもの：Terraform の状態ファイル（*.tfstate）と変数のファイル（*.tfvars）。
+// Terraform を使うプロジェクト向けに止めるもの：Terraform の状態ファイル（*.tfstate）と変数のファイル（*.tfvars）。
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -42,7 +41,7 @@ export const findPathReason = (pathLike, cwd, root) => {
 };
 
 // --- infra をまとめて写す・固めるコマンド ---
-// 2026-12-03 に `cp -r infra tmp/…` で terraform.tfstate（RDS のパスワードが平文で入る）が写った。
+// `cp -r infra tmp/…` では terraform.tfstate（RDS のパスワードが平文で入る）も写る。
 // tfstate の名前がコマンドに出ないので、上の findPathReason では止まらない。
 // 写す元が infra の下で、フォルダ・* だけのワイルドカード・.terraform の中なら止める。
 // 名前・拡張子で選んで写す（main.tf、*.tf）のは通す。
@@ -76,8 +75,8 @@ const ROBOCOPY_LIST_FLAGS = new Set(["/xf", "/xd"]);
 
 const stripQuotes = (token) => token.replace(/^["'`]+|["'`]+$/g, "");
 
-// 写す元に infra が入る親のフォルダ（リポジトリの根、.claude、作業場所の置き場・作業場所）か
-// `cp -r . tmp/x`・`tar -czf x.tgz .`・`cp -r .claude/worktrees/SC3-19 tmp/x` が通った
+// 写す元に infra が入る親のフォルダ（リポジトリの根、.claude、作業場所の置き場・作業場所）か。
+// 例：`cp -r . tmp/x`・`tar -czf x.tgz .`・`cp -r .claude/worktrees/<名前> tmp/x`
 const containsInfra = (absolute, root) => {
   const rel = toSlash(path.relative(root, absolute)).toLowerCase();
   if (rel === "" || rel === ".claude" || /^\.claude\/worktrees(\/[^/]+)?$/.test(rel)) return true;

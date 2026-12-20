@@ -242,7 +242,7 @@ def test_get_other_company_ecu_is_404_same_as_missing(api: Api) -> None:
 
 @pytest.mark.parametrize("email", [OEM_ADMIN, OEM_REVIEWER])
 def test_oem_users_cannot_get_supplier_drafts(api: Api, email: str) -> None:
-    """メーカーは承認済みの版だけを見る（Day 5・9）。この API では ECU の有無も明かさない。"""
+    """メーカーは承認済みの版だけを見る。この API では ECU の有無も明かさない。"""
     res = api.get(assessment_url(api.ecu(DRAFT)), email)
     missing = api.get(assessment_url(NO_SUCH_ECU), email)
     assert res.status_code in (403, 404)

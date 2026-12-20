@@ -196,211 +196,256 @@ const SERVERLESS_ACTIONS = [
   '"logs:PutLogEvents"',
 ];
 
+// ---- ブロック1つずつの決まり：反するものの説明を返す（なければ空）。種類ごとの割り当ては下の BLOCK_RULES ----
+
+/** 反していれば説明を1つ、いなければ空を返す */
+const when = (bad, message) => (bad ? [message] : []);
+
+/** ブロックの中の Action = [ … ] を、1つずつの操作にする */
+const actionsOf = (text) =>
+  [...text.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
+    m[1].split(",").map((a) => a.trim()).filter(Boolean),
+  );
+
+const dbInstance = (b) => [
+  // I5 記録（state）に残る書き方を使わない
+  ...when(/^\s*password\s*=/m.test(b), "RDS に password（記録に残る）"),
+  ...when(/^\s*manage_master_user_password\s*=\s*true/m.test(b), "manage_master_user_password（Secrets Manager）"),
+  // 出どころ（その場だけの値）が読めない書き方は止める（読めないと、「SSM を RDS のあとに書く」の確かめが素通りになる）
+  ...when(
+    /^\s*password_wo\s*=/m.test(b) && !/^\s*password_wo\s*=\s*ephemeral\.random_password\.\w+\.result\s*$/m.test(b),
+    "RDS の password_wo は ephemeral.random_password.<名前>.result で直に書く",
+  ),
+];
+
+/** RDS と SSM のパスワードをずらさない。当てるのは、RDS のパスワードと同じ「その場だけの値」を使う SSM だけ
+ *  （JWT の鍵のように RDS と関係のない値には当てない。名前ではなく値の出どころで見る） */
+const followsDb = (b, dbSecrets) => {
+  if (!/^\s*value_wo\s*=/m.test(b)) return false;
+  // CloudFront を通った印。RDS と関係のない値。書き方が完全に同じものだけを外す
+  if (/^\s*value_wo\s*=\s*module\.web_front\.origin_secret\s*$/m.test(b)) return false;
+  const source = /^\s*value_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1];
+  return source === undefined || dbSecrets.includes(source);
+};
+
+const ssmParameter = (b, { dbSecrets }) => {
+  const withDb = followsDb(b, dbSecrets);
+  return [
+    // insecure_value も記録に平文で残る
+    ...when(/^\s*(insecure_)?value\s*=/m.test(b), "SSM に value・insecure_value（記録に残る）"),
+    ...when(
+      withDb && !/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b),
+      "SSM のパスワードを RDS より先に書きうる（depends_on がない）",
+    ),
+    ...when(
+      withDb && !/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b),
+      "RDS を作り直しても SSM のパスワードが古いまま（replace_triggered_by がない）",
+    ),
+  ];
+};
+
+const ec2Instance = (b, { secretParams }) => {
+  // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す
+  const triggers = /replace_triggered_by\s*=\s*\[([^\]]*)\]/.exec(b)?.[1] ?? "";
+  const needed = ["aws_db_instance.main.id", ...secretParams.map((n) => `aws_ssm_parameter.${n}`)];
+  const missing = needed.filter((n) => !new RegExp(`(^|[\\s,])${n.replaceAll(".", "\\.")}\\s*(,|$)`).test(triggers));
+  return [
+    // T4 EC2 に SSH の鍵の組を付けない（入るのは Session Manager）
+    ...when(/^\s*key_name\s*=/m.test(b), "EC2 に SSH の鍵の組（key_name）"),
+    ...when(
+      missing.length > 0,
+      `鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`,
+    ),
+    // 起動の手順は .tftpl に書き、templatefile で読む（.tf に直に書くと、秘密の値の確かめを通り抜ける）
+    ...when(
+      /^\s*user_data(_base64)?\s*=/m.test(b) && !/^\s*user_data\s*=\s*local\.user_data\s*$/m.test(b),
+      "起動の手順は local.user_data（.tftpl）で渡す",
+    ),
+  ];
+};
+
+/** サーバーレスの Lambda の役割：API が使う操作だけを許す */
+const lambdaPolicy = (checked) => {
+  const extra = actionsOf(checked).filter((a) => !SERVERLESS_ACTIONS.includes(a));
+  // 監査ログの表（L4）を相手にする文は、追加（PutItem）と読み取り（Query）だけ。
+  // 一覧で見るだけでは、本体の表のための操作が監査ログの表に付いても通るので、文ごとに見る
+  const statements = checked.replaceAll(/\$\{([^}]*)\}/g, "$1").match(/\{[^{}]*\}/g) ?? [];
+  const audit = statements
+    .filter((x) => /aws_dynamodb_table\.audit\b/.test(x))
+    .map((x) => actionsOf(x).filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a)))
+    .filter((bad) => bad.length > 0);
+  return [
+    ...when(extra.length > 0, `Lambda の役割に、API が使わない操作（${extra.join("・")}）`),
+    ...audit.map((bad) => `監査ログの表に、追加と読み取りのほかの操作（${bad.join("・")}）`),
+  ];
+};
+
+/** T5 IAM：自分で書く方針は ssm:GetParameter だけ。サーバーレスの Lambda は、API が使う操作だけ */
+const rolePolicy = (b, { serverless }) => {
+  // ログの置き場所の中の流れ（log stream）を指す「:*」だけは、サーバーレスで許す（名前は Lambda が付ける）
+  const checked = serverless ? b.replaceAll(/"\$\{aws_cloudwatch_log_group\.\w+\.arn\}:\*"/g, '"LOG_STREAMS"') : b;
+  if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) return ["IAM の方針に * ・ssm:* ・kms・iam"];
+  // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める
+  if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked)) return ["IAM の方針にワイルドカードか NotAction などがある"];
+  if (serverless) return lambdaPolicy(checked);
+  return [...b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)]
+    .filter((m) => m[1].trim() !== '"ssm:GetParameter"')
+    .map(() => "IAM の方針の action は ssm:GetParameter だけ");
+};
+
+// 方針・管理ポリシーの、ほかの付け方（方針の確かめを通り抜けるため、使わない）
+const OTHER_ATTACHMENTS = [
+  "aws_iam_policy_attachment",
+  "aws_iam_role_policies_exclusive",
+  "aws_iam_role_policy_attachments_exclusive",
+  "aws_iam_policy",
+];
+
+/** 種類ごとの決まり。どれも、同じ種類のブロックの中身を1つずつ受け取る */
+const BLOCK_RULES = [
+  ["aws_db_instance", dbInstance],
+  ["aws_ssm_parameter", ssmParameter],
+  ["aws_instance", ec2Instance],
+  ["aws_iam_role_policy", rolePolicy],
+  // 0.0.0.0/0・::/0 から受け付けない
+  ["aws_vpc_security_group_ingress_rule", (b) => when(/0\.0\.0\.0\/0|::\/0/.test(b), "だれからでも受け付ける規則")],
+  [
+    "aws_security_group",
+    (b) =>
+      when(
+        /^\s*(ingress|egress)\s*\{/m.test(b),
+        "SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）",
+      ),
+  ],
+  // IGW は1つだけ（数は wholeProblems で、全部のファイルをまとめて数える）
+  ["aws_internet_gateway", (b) => when(/^\s*(count|for_each)\s*=/m.test(b), "IGW を count・for_each で増やせる")],
+  // T8 経路：経路表の中に経路を書かない。0.0.0.0/0 などの経路はパブリックの経路表にだけ置く
+  ["aws_route_table", (b) => when(/^\s*route\s*\{/m.test(b), "経路表の中に書いた経路（aws_route で書く）")],
+  [
+    "aws_route",
+    (b) =>
+      when(
+        !/^\s*route_table_id\s*=\s*aws_route_table\.public\.id\s*$/m.test(b),
+        "パブリックの経路表でない経路表への経路（RDS のサブネットが外に出うる）",
+      ),
+  ],
+  [
+    "aws_iam_role",
+    (b) =>
+      when(/^\s*(managed_policy_arns\s*=|inline_policy\s*\{)/m.test(b), "役割の中に書いた方針・管理ポリシー"),
+  ],
+  [
+    "aws_iam_role_policy_attachment",
+    (b) => when(!b.includes(`"${SSM_CORE}"`), "AmazonSSMManagedInstanceCore でない管理ポリシー"),
+  ],
+  // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
+  [
+    "aws_cloudfront_distribution",
+    (b) => when(/^\s*logging_config\s*\{/m.test(b), "CloudFront のアクセスの記録（logging_config）"),
+  ],
+  // S3 の公開を止める4つは、どれも true で書く（false・書き忘れは公開の入口になる）
+  [
+    "aws_s3_bucket_public_access_block",
+    (b) =>
+      ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]
+        .filter((key) => !new RegExp(`^\\s*${key}\\s*=\\s*true\\s*$`, "m").test(b))
+        .map((key) => `S3 の公開を止める設定 ${key} が true でない`),
+  ],
+];
+
+/** 受け付けの規則は TCP で、番号を書き、22 番を含まない */
+const ingressPort = (name, body) => {
+  const from = /^\s*from_port\s*=\s*(\d+)\s*$/m.exec(body)?.[1];
+  const to = /^\s*to_port\s*=\s*(\d+)\s*$/m.exec(body)?.[1];
+  if (!/^\s*ip_protocol\s*=\s*"tcp"\s*$/m.test(body) || from === undefined || to === undefined)
+    return [`受け付けの ${name} は TCP で、番号を数で書く`];
+  return when(
+    Number(from) <= 22 && 22 <= Number(to),
+    `受け付けの ${name} が 22 番（SSH）を含む。入るのは Session Manager`,
+  );
+};
+
+/** T3 SG の規則：表（ALLOWED_RULES）にあるものだけ */
+const securityGroupRules = (text) =>
+  ["ingress", "egress"].flatMap((dir) =>
+    named(text, `aws_vpc_security_group_${dir}_rule`).flatMap(({ name, body }) => {
+      const sg = /^\s*security_group_id\s*=\s*aws_security_group\.(\w+)\.id\s*$/m.exec(body)?.[1];
+      if (!sg || !(ALLOWED_RULES[dir][sg] ?? []).includes(name))
+        return [`SG の規則の表にない ${dir}（${sg ?? "SG が分からない"} の ${name}）`];
+      return dir === "ingress" ? ingressPort(name, body) : [];
+    }),
+  );
+
+/** ファイル1つの中身（コメントを消したもの）の決まり。ブロックの種類によらないもの */
+const textProblems = (text) => [
+  ...Object.entries(FORBIDDEN)
+    .filter(([type]) => new RegExp(`resource\\s+"${type}"`).test(text))
+    .map(([, why]) => why),
+  // 例外は CloudFront が付ける秘密のヘッダー（サーバーレスは API が確かめる）の1つだけ：CloudFront の custom_header と ALB の規則の
+  // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
+  // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
+  // 名前は "…" の中を全部読む（Terraform の名前には - も使える）
+  ...[...text.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)]
+    .filter((m) => m[1] !== "origin_secret")
+    .map(() => "random_password の resource（記録に残る。ephemeral を使う）"),
+  // SG の規則は1つの書き方だけにする（ほかの書き方は、規則の確かめを通り抜けるため）
+  ...when(
+    /resource\s+"aws_security_group_rule"/.test(text),
+    "aws_security_group_rule（規則は aws_vpc_security_group_*_rule で書く）",
+  ),
+  // GitHub の URL はファイルに置かず、plan のときに渡す（ログイン名が人の名前を含みうる。CLAUDE.md の
+  // 「人の名前を書かない」）。文字列の中を見るので、コメントを消した text で探す
+  ...when(/"https:\/\/github\.com\/[^"]+"/.test(text), "GitHub の URL（-var で渡す）"),
+  ...OTHER_ATTACHMENTS.filter((type) => blocks(text, type).length > 0).map(
+    (type) => `${type}（役割への付け方は2つだけにする）`,
+  ),
+  ...securityGroupRules(text),
+];
+
+/** 全部のファイルをまとめて見る決まり（ファイルごとに見ると、別のファイルの2つ目などを見逃す） */
+const wholeProblems = (texts) => {
+  const all = (type) => Object.values(texts).flatMap((text) => named(text, type));
+  const igwCount = Object.values(texts).flatMap((text) => blocks(text, "aws_internet_gateway")).length;
+  // S3 のバケットごとに、そのバケットを指す公開を止める設定があるか。
+  // 数だけでは、2つの設定が同じバケットを指すと見逃す
+  const blocked = new Set(
+    all("aws_s3_bucket_public_access_block").map(
+      ({ body }) => /^\s*bucket\s*=\s*aws_s3_bucket\.([\w-]+)\.id\s*$/m.exec(body)?.[1],
+    ),
+  );
+  return [
+    ...when(igwCount > 1, `infra: IGW が ${igwCount} 個（1つだけにする）`),
+    ...all("aws_s3_bucket")
+      .filter(({ name }) => !blocked.has(name))
+      .map(({ name }) => `S3 のバケット ${name} に、公開を止める設定（aws_s3_bucket_public_access_block）がない`),
+  ];
+};
+
 /** ファイルの中身から、決まりに反するものの一覧を返す */
 export const problems = (files) => {
-  const found = [];
+  const texts = Object.fromEntries(Object.entries(files).map(([path, raw]) => [path, code(raw)]));
   // RDS のパスワードに使う「その場だけの値」（どのファイルに書いても見つける）
-  const dbSecrets = Object.values(files)
-    .flatMap((raw) => blocks(code(raw), "aws_db_instance"))
+  const dbSecrets = Object.values(texts)
+    .flatMap((text) => blocks(text, "aws_db_instance"))
     .map((b) => /^\s*password_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1])
     .filter(Boolean);
-  // RDS にパスワードを渡しているのに、出どころ（その場だけの値）が読めない書き方は止める
-  // （読めないと、下の「SSM を RDS のあとに書く」の確かめが素通りになる）
-  for (const [path, raw] of Object.entries(files)) {
-    for (const b of blocks(code(raw), "aws_db_instance")) {
-      if (
-        /^\s*password_wo\s*=/m.test(b) &&
-        !/^\s*password_wo\s*=\s*ephemeral\.random_password\.\w+\.result\s*$/m.test(b)
-      )
-        found.push(`${path}: RDS の password_wo は ephemeral.random_password.<名前>.result で直に書く`);
-    }
-  }
-  // IGW は全部のファイルで1つだけ（ファイルごとに数えると、別のファイルの2つ目を見逃す）
-  const igwCount = Object.values(files).reduce(
-    (n, raw) => n + blocks(code(raw), "aws_internet_gateway").length,
-    0,
-  );
-  if (igwCount > 1) found.push(`infra: IGW が ${igwCount} 個（1つだけにする）`);
   // 書き込みだけの値を持つ SSM（鍵を作り直すと値が変わる）。同じフォルダ（1つの構成）の中だけを見る
-  const secretParams = (dir) =>
-    Object.entries(files)
+  const secretParamsIn = (dir) =>
+    Object.entries(texts)
       .filter(([path]) => dirname(path) === dir)
-      .flatMap(([, raw]) =>
-        named(code(raw), "aws_ssm_parameter")
-          .filter(({ body }) => /^\s*value_wo\s*=/m.test(body))
-          .map(({ name }) => name),
-      );
-  for (const [path, raw] of Object.entries(files)) {
-    const text = code(raw);
-    for (const [type, why] of Object.entries(FORBIDDEN)) {
-      if (new RegExp(`resource\\s+"${type}"`).test(text)) found.push(`${path}: ${why}`);
-    }
-    // I5 記録（state）に残る書き方を使わない
-    for (const b of blocks(text, "aws_db_instance")) {
-      if (/^\s*password\s*=/m.test(b)) found.push(`${path}: RDS に password（記録に残る）`);
-      if (/^\s*manage_master_user_password\s*=\s*true/m.test(b))
-        found.push(`${path}: manage_master_user_password（Secrets Manager）`);
-    }
-    for (const b of blocks(text, "aws_ssm_parameter")) {
-      // insecure_value も記録に平文で残る
-      if (/^\s*(insecure_)?value\s*=/m.test(b))
-        found.push(`${path}: SSM に value・insecure_value（記録に残る）`);
-    }
-    // 例外は CloudFront が付ける秘密のヘッダー（サーバーレスは API が確かめる）の1つだけ：CloudFront の custom_header と ALB の規則の
-    // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
-    // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
-    // 名前は "…" の中を全部読む（Terraform の名前には - も使える）
-    for (const m of text.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)) {
-      if (m[1] !== "origin_secret")
-        found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
-    }
-    // 0.0.0.0/0・::/0 から受け付けない
-    for (const b of blocks(text, "aws_vpc_security_group_ingress_rule")) {
-      if (/0\.0\.0\.0\/0|::\/0/.test(b)) found.push(`${path}: だれからでも受け付ける規則`);
-    }
-    // SG の規則は、上の1つの書き方だけにする（ほかの書き方は上の確かめを通り抜けるため）
-    if (/resource\s+"aws_security_group_rule"/.test(text))
-      found.push(`${path}: aws_security_group_rule（規則は aws_vpc_security_group_*_rule で書く）`);
-    for (const b of blocks(text, "aws_security_group")) {
-      if (/^\s*(ingress|egress)\s*\{/m.test(b))
-        found.push(`${path}: SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）`);
-    }
-    // IGW は1つだけ（count・for_each で増やさない。数は上で全部のファイルをまとめて数える）
-    for (const b of blocks(text, "aws_internet_gateway")) {
-      if (/^\s*(count|for_each)\s*=/m.test(b)) found.push(`${path}: IGW を count・for_each で増やせる`);
-    }
-    // T8 経路：経路表の中に経路を書かない。0.0.0.0/0 などの経路はパブリックの経路表にだけ置く
-    for (const b of blocks(text, "aws_route_table")) {
-      if (/^\s*route\s*\{/m.test(b)) found.push(`${path}: 経路表の中に書いた経路（aws_route で書く）`);
-    }
-    for (const b of blocks(text, "aws_route")) {
-      if (!/^\s*route_table_id\s*=\s*aws_route_table\.public\.id\s*$/m.test(b))
-        found.push(`${path}: パブリックの経路表でない経路表への経路（RDS のサブネットが外に出うる）`);
-    }
-    // T3 SG の規則：表にあるものだけ。受け付けは TCP で、番号を書き、22 番を含まない
-    for (const dir of ["ingress", "egress"]) {
-      for (const { name, body } of named(text, `aws_vpc_security_group_${dir}_rule`)) {
-        const sg = /^\s*security_group_id\s*=\s*aws_security_group\.(\w+)\.id\s*$/m.exec(body)?.[1];
-        if (!sg || !(ALLOWED_RULES[dir][sg] ?? []).includes(name)) {
-          found.push(`${path}: SG の規則の表にない ${dir}（${sg ?? "SG が分からない"} の ${name}）`);
-          continue;
-        }
-        if (dir !== "ingress") continue;
-        const from = /^\s*from_port\s*=\s*(\d+)\s*$/m.exec(body)?.[1];
-        const to = /^\s*to_port\s*=\s*(\d+)\s*$/m.exec(body)?.[1];
-        if (!/^\s*ip_protocol\s*=\s*"tcp"\s*$/m.test(body) || from === undefined || to === undefined)
-          found.push(`${path}: 受け付けの ${name} は TCP で、番号を数で書く`);
-        else if (Number(from) <= 22 && 22 <= Number(to))
-          found.push(`${path}: 受け付けの ${name} が 22 番（SSH）を含む。入るのは Session Manager`);
-      }
-    }
-    // GitHub の URL はファイルに置かず、plan のときに渡す（ログイン名が人の名前を含みうる。CLAUDE.md の
-    // 「人の名前を書かない」）。文字列の中を見るので、コメントを消した text で探す
-    if (/"https:\/\/github\.com\/[^"]+"/.test(text))
-      found.push(`${path}: GitHub の URL（-var で渡す）`);
-    // T4 EC2 に SSH の鍵の組を付けない（入るのは Session Manager）
-    for (const b of blocks(text, "aws_instance")) {
-      if (/^\s*key_name\s*=/m.test(b)) found.push(`${path}: EC2 に SSH の鍵の組（key_name）`);
-      // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す
-      const triggers = /replace_triggered_by\s*=\s*\[([^\]]*)\]/.exec(b)?.[1] ?? "";
-      const needed = ["aws_db_instance.main.id", ...secretParams(dirname(path)).map((n) => `aws_ssm_parameter.${n}`)];
-      const missing = needed.filter((n) => !new RegExp(`(^|[\\s,])${n.replaceAll(".", "\\.")}\\s*(,|$)`).test(triggers));
-      if (missing.length > 0)
-        found.push(`${path}: 鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`);
-    }
-    // T5 IAM：自分で書く方針は ssm:GetParameter だけ。管理ポリシーは Session Manager のものだけ
-    // サーバーレス（infra/serverless/）の Lambda は、API が使う操作だけを許す
-    const serverless = /(^|[\\/])serverless[\\/]/.test(path);
-    for (const b of blocks(text, "aws_iam_role_policy")) {
-      // ログの置き場所の中の流れ（log stream）を指す「:*」だけは、サーバーレスで許す（名前は Lambda が付ける）
-      const checked = serverless ? b.replaceAll(/"\$\{aws_cloudwatch_log_group\.\w+\.arn\}:\*"/g, '"LOG_STREAMS"') : b;
-      if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) found.push(`${path}: IAM の方針に * ・ssm:* ・kms・iam`);
-      // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める
-      else if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked))
-        found.push(`${path}: IAM の方針にワイルドカードか NotAction などがある`);
-      else if (serverless) {
-        const actions = [...checked.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
-          m[1].split(",").map((a) => a.trim()).filter(Boolean),
-        );
-        const extra = actions.filter((a) => !SERVERLESS_ACTIONS.includes(a));
-        if (extra.length > 0) found.push(`${path}: Lambda の役割に、API が使わない操作（${extra.join("・")}）`);
-        // 監査ログの表（L4）を相手にする文は、追加（PutItem）と読み取り（Query）だけ。
-        // 一覧で見るだけでは、本体の表のための操作が監査ログの表に付いても通るので、文ごとに見る
-        const statements = checked.replaceAll(/\$\{([^}]*)\}/g, "$1").match(/\{[^{}]*\}/g) ?? [];
-        for (const s of statements.filter((x) => /aws_dynamodb_table\.audit\b/.test(x))) {
-          const acts = [...s.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)].flatMap((m) =>
-            m[1].split(",").map((a) => a.trim()).filter(Boolean),
-          );
-          const bad = acts.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a));
-          if (bad.length > 0)
-            found.push(`${path}: 監査ログの表に、追加と読み取りのほかの操作（${bad.join("・")}）`);
-        }
-      } else
-        for (const m of b.matchAll(/\bAction\s*=\s*\[([^\]]*)\]/g)) {
-          if (m[1].trim() !== '"ssm:GetParameter"')
-            found.push(`${path}: IAM の方針の action は ssm:GetParameter だけ`);
-        }
-    }
-    // 管理ポリシー・方針を、ほかの付け方で付けない（下の確かめを通り抜けるため）
-    for (const type of [
-      "aws_iam_policy_attachment",
-      "aws_iam_role_policies_exclusive",
-      "aws_iam_role_policy_attachments_exclusive",
-      "aws_iam_policy",
-    ]) {
-      if (blocks(text, type).length > 0) found.push(`${path}: ${type}（役割への付け方は2つだけにする）`);
-    }
-    for (const b of blocks(text, "aws_iam_role")) {
-      if (/^\s*(managed_policy_arns\s*=|inline_policy\s*\{)/m.test(b))
-        found.push(`${path}: 役割の中に書いた方針・管理ポリシー`);
-    }
-    // 起動の手順は .tftpl に書き、templatefile で読む（.tf に直に書くと、下の秘密の値の確かめを通り抜ける）
-    for (const b of blocks(text, "aws_instance")) {
-      if (/^\s*user_data(_base64)?\s*=/m.test(b) && !/^\s*user_data\s*=\s*local\.user_data\s*$/m.test(b))
-        found.push(`${path}: 起動の手順は local.user_data（.tftpl）で渡す`);
-    }
-    for (const b of blocks(text, "aws_iam_role_policy_attachment")) {
-      if (!b.includes(`"${SSM_CORE}"`)) found.push(`${path}: AmazonSSMManagedInstanceCore でない管理ポリシー`);
-    }
-    // RDS と SSM のパスワードをずらさない。
-    // 当てるのは、RDS のパスワードと同じ「その場だけの値」を使う SSM だけ（
-    // JWT の鍵のように RDS と関係のない値には当てない。名前ではなく値の出どころで見る）
-    for (const b of blocks(text, "aws_ssm_parameter")) {
-      const source = /^\s*value_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1];
-      if (!/^\s*value_wo\s*=/m.test(b)) continue;
-      if (source !== undefined && !dbSecrets.includes(source)) continue;
-      // CloudFront を通った印。RDS と関係のない値。書き方が完全に同じものだけを外す
-      if (/^\s*value_wo\s*=\s*module\.web_front\.origin_secret\s*$/m.test(b)) continue;
-      if (!/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b))
-        found.push(`${path}: SSM のパスワードを RDS より先に書きうる（depends_on がない）`);
-      if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
-        found.push(`${path}: RDS を作り直しても SSM のパスワードが古いまま（replace_triggered_by がない）`);
-    }
-    // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
-    for (const b of blocks(text, "aws_cloudfront_distribution")) {
-      if (/^\s*logging_config\s*\{/m.test(b)) found.push(`${path}: CloudFront のアクセスの記録（logging_config）`);
-    }
-    // S3 の公開を止める4つは、どれも true で書く（false・書き忘れは公開の入口になる）
-    for (const b of blocks(text, "aws_s3_bucket_public_access_block")) {
-      for (const key of ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]) {
-        if (!new RegExp(`^\\s*${key}\\s*=\\s*true\\s*$`, "m").test(b))
-          found.push(`${path}: S3 の公開を止める設定 ${key} が true でない`);
-      }
-    }
-  }
-  // S3 のバケットごとに、そのバケットを指す公開を止める設定があるか（全部のファイルで見る）。
-  // 数だけでは、2つの設定が同じバケットを指すと見逃す
-  const all = (type) => Object.values(files).flatMap((raw) => named(code(raw), type));
-  const blocked = new Set(
-    all("aws_s3_bucket_public_access_block")
-      .map(({ body }) => /^\s*bucket\s*=\s*aws_s3_bucket\.([\w-]+)\.id\s*$/m.exec(body)?.[1])
-      .filter(Boolean),
-  );
-  for (const { name } of all("aws_s3_bucket")) {
-    if (!blocked.has(name))
-      found.push(`S3 のバケット ${name} に、公開を止める設定（aws_s3_bucket_public_access_block）がない`);
-  }
-  return found;
+      .flatMap(([, text]) => named(text, "aws_ssm_parameter"))
+      .filter(({ body }) => /^\s*value_wo\s*=/m.test(body))
+      .map(({ name }) => name);
+  const perFile = Object.entries(texts).flatMap(([path, text]) => {
+    const context = {
+      dbSecrets,
+      secretParams: secretParamsIn(dirname(path)),
+      serverless: /(^|[\\/])serverless[\\/]/.test(path),
+    };
+    const ofBlocks = BLOCK_RULES.flatMap(([type, rule]) => blocks(text, type).flatMap((b) => rule(b, context)));
+    return [...textProblems(text), ...ofBlocks].map((message) => `${path}: ${message}`);
+  });
+  return [...wholeProblems(texts), ...perFile];
 };
 
 /** infra/ の下の起動の手順（.tftpl）を全部読む */

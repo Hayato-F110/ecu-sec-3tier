@@ -1,7 +1,7 @@
 // PreToolUse の Hook：長い処理（E2E・npm run check・CI の見張り）を、裏で動かす指定（run_in_background）なしに
-// 呼ぼうとしたら、実行の前に止める（スプリント2のふりかえりの改善②）。
+// 呼ぼうとしたら、実行の前に止める。
 // 理由：表で流すと、終わるまで（数分〜20 分）オーナーのメッセージに答えられない。
-//       「まだ?」「今は何の作業中?」と聞かれた（スプリント2で 12 / 19 件の指摘が、状況が見えない・待っていた）。
+//       状況が見えず、待たせることになる。
 //       CLAUDE.md の「応答を遅くしない」に書くだけでは止まらなかったので、仕組みで止める。
 // 止めたら、標準エラーの文が Claude に渡る（終了コード 2）。
 
@@ -80,7 +80,7 @@ export const findCheckPipe = (command) => {
 };
 
 // sleep をくり返す待ち（Bash の for・while・until 〜 done、PowerShell の for・foreach・while・do・ForEach-Object の { }）。
-// 2026-12-01 と 12-12 に、短い sleep のくり返しで前で待ち、オーナーのメッセージに答えるのが遅れた。
+// 短い sleep でも、くり返せば前で待つことになり、オーナーのメッセージに答えるのが遅れる。
 // 文字列の中は文章と区別できないので見ない。限界：bash -c "…" の中・スクリプトのファイルの中のくり返し、
 // sleep を使わずに同じ確かめを何度も呼ぶことは見つけられない
 // 文字列とコメントを取り除く形。引用符の書き方が、Bash（\"・引用の外の \'）と PowerShell（`"・""・''・@' 〜 '@）で違う
@@ -170,7 +170,7 @@ const main = async () => {
   const pipe = findCheckPipe(input.tool_input?.command);
   if (pipe !== null) {
     process.stderr.write(
-      `止めました：${pipe}。終了コードがパイプの最後の命令（tail など）のものになり、検査が落ちても 0（緑）に見えます（NORI-92）。` +
+      `止めました：${pipe}。終了コードがパイプの最後の命令（tail など）のものになり、検査が落ちても 0（緑）に見えます。` +
         '出力はファイル（tmp/ の下）に書き、終了コードを見てから、ファイルを読んでください。Bash：uv run pytest > tmp/check.txt 2>&1; echo "exit=$?"。' +
         'PowerShell：uv run pytest *> tmp/check.txt; "exit=$LASTEXITCODE"。検査は長い処理なので、run_in_background: true で裏で動かします。\n',
     );

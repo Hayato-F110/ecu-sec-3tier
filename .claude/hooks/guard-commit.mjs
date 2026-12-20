@@ -1,8 +1,8 @@
 // PreToolUse の Hook（Bash・PowerShell）：次の3つを止める（終了コード 2）。
 // 1. 検査（pytest・npm test・lint・build・ruff・node --test など）と git commit を、「&&」以外でつないだコマンド
-//    理由：2026-11-29、検査とコミットを「;」でつなぎ、落ちたままコミットした（789c22d）
+//    理由：「;」などでつなぐと、検査が落ちてもコミットされる
 // 2. git add -A・--all・.（ファイルを名前で指定する）
-//    理由：2026-11-30、決まりを守らずに git add -A でコミットした（7071d09）
+//    理由：見ていないファイル（秘密情報・作業の途中のもの）まで入る
 // 3. cd（Set-Location など）と git を1つのコマンドに書くこと
 //    理由：別のフォルダへの cd と git を1つに書くと許可の確認が出る（https://code.claude.com/docs/en/permissions ）。
 //          会話の記録で、シェル 1,554 回のうち 233 回がこの形だった
@@ -10,7 +10,7 @@
 //          戻り、cd を先に呼べないので、3 だけ通す
 // 入力の形は https://code.claude.com/docs/en/hooks で確かめた
 // （Bash も PowerShell も tool_input.command）。
-// 守れないこと：検査を別のコマンドで流し、落ちた結果を見ずにコミットした場合（529ea9c の形）。bash -c "…"・eval の中と、
+// 守れないこと：検査を別のコマンドで流し、落ちた結果を見ずにコミットした場合。bash -c "…"・eval の中と、
 // 変数・関数・別名・xargs・docker compose exec を通した呼び出し。(( )) や let の中の << のあと。git commit -a・git add -u（追っているファイルだけを足す）。check; [ $? -eq 0 ] && git commit や { 検査; } && git commit のような、
 // 「&&」だけでない形は、正しくても止める（「&&」に書き直せる）。git add $(pwd) など、実行しないと分からない指定は止められない。
 // 初めから全部を防ぐ仕組みではなく、これまでの失敗の形をうっかり繰り返さないためのもの。

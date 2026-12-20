@@ -427,3 +427,13 @@
 | 4 | 2（経緯） | `infra/` の `.tf`・テスト・`user_data.sh.tftpl`、`.github/workflows/`・`tools/ci/`・`docker-compose.yml` の説明の文。CI の手順の名前2つ（`tests/ci/ci.expected.json` に写した）（[PR #206](https://github.com/Hayato-F110/ecu-sec-3tier/pull/206)） | セキュリティグループの `description`（変えると AWS 上で作り直しになる）、`dependabot.yml` の課題番号（PR の題名に使う） |
 | 5 | 2（経緯） | Hook のうち、`answer-in-final`・`guard-aws-cost`・`guard-commit`・`guard-done-evidence`・`guard-jira-fields`・`guard-long-foreground`・`guard-merge-head`・`protect-secrets`・`main-checkout-stale`・`review-before-pr` のコメントと説明の文。`main-checkout-stale`・`guard-done-evidence` は、画面に出す文の課題番号も消した | スキルと `CLAUDE.md` は未着手。残した課題番号：`answer-first`（テストの一覧へのリンク）、`no-idle-stop`（受け入れた残るリスクの記録の場所と、キーの形の例）、`guard-aws-cost`（設計案へのリンク）、`guard-done-evidence`・`review-before-pr`・`protect-secrets`（キーやフォルダ名の例） |
 | 6 | 2（経緯） | `backend/tests/`・`frontend/src/` のテスト・`tests/`（hooks・ci・compose・infra・docs・web）のコメントから、課題番号・レビューの回・決めた日を外した。テストの中身（期待する値）は変えていない | テストの先頭の1行（D2）。`tests/` と画面のテストの題名にある番号（172件）は、D2 の対象がコメントなので残した。題名を変えると、前の CI の記録と名前で比べられなくなる。Hook に渡す見本の入力の課題キーも残した |
+| 5・6 | 6（古い記述） | `format-and-lint.mjs`・`guard-long-foreground.mjs`、`tests/compose/config.mjs`、`test_api_ecus.py`・`test_constraints.py` の、日程（Day）やその時の出来事で書いた説明 | `infra/classic/security.tf` の `description`（変えると AWS 上で作り直しになる） |
+| 5・6 | 7（複雑さ） | `tests/infra/guardrails.test.mjs` の `problems`（83。いちばん複雑だった関数）を、決まり1つずつの関数と、種類ごとの割り当ての表に分けた。分ける前後の答えを、実際の `.tf` をランダムに壊した入力で突き合わせた | Hook とその他の `tests/*.mjs` の、10を超える44の関数。多くは、文字を1つずつ読んで引用・かっこを見分ける処理（`guard-commit.mjs` の74など）と、条件を1行に1つずつ並べて止める・通すを決める処理。分けると条件の順番が見えにくくなり、順番を誤ると守りが外れる。ESLint は `?.`・`??` も分かれ道に数えるので、数ほど入り組んではいない |
+| 5 | 4（長さ） | なし | `review-before-pr.mjs`・`guard-aws-cost.mjs`（どちらも約560行）は、1つの判断のための部品だけで、ほかのファイルから使う所が少ない。1ファイルで写せるほうが流用しやすいので分けない |
+| 4 | 5（重なり） | なし | Terraform のテストの前置き（偽の AWS の値）は3ファイルで似ているが、どの値を見ているかが1ファイルで分かるように残す。テストは重なりを残してよい（観点5の「直さない目安」） |
+| 4 | 7（複雑さ） | なし（`tools/ci/` は上の Python の行） | Terraform の文は条件の分かれ道がほとんどないので、測る対象にしない |
+| 全部 | 8（名前） | なし。Python は ruff の N で調べた | 例外の名前3つ（`Conflict`・`TooLarge`・`Stop`）は、Error を付けなくても意味が分かる。日本語のテストの名前は、確かめることをそのまま書くため |
+| 全部 | 9（使っていないもの） | なし。Python（ruff の F・ERA）、画面（ESLint と型の検査）、Hook と `tests/*.mjs`（ESLint の `no-unused-vars`）で調べ、0件 | — |
+| 全部 | 10（環境で変わる値） | なし。場所・リージョン・ポートを探した | アプリの値は `config.py`、Terraform は `variables.tf` にまとまっている。ポート番号（5432・8000）は、Terraform と compose に直に書いてあるほうが、受け付けの規則として読める。ずれはテストで見つかる |
+| 5 | 11（エラーの扱い） | Hook の、失敗を受け止めて先へ進む21か所に、見逃してよい理由（止める側か、通す側か）を書いた | Python は、広すぎる受け止め（`except Exception` など）が0件 |
+| 5・6 | 2（経緯。探し直し） | 前は課題キー（`SC3-`）を中心に探し、別のプロジェクトの番号・名前と「11/15 に」の形の日付を見落としていた。Hook 16本とテスト3本を、理由だけの文に直した。画面に出す文の番号も消した | 用語の一覧（`plain-terms.json`）の `since` は、いつ足した言葉かの値なので残す |

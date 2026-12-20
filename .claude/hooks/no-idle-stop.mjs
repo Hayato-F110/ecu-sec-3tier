@@ -1,6 +1,6 @@
 // Stop の Hook：返答を終えるとき、起こしてくれるもの（裏の処理・予約）がなければ止める（終了コード 2）。
-// 理由：返答を終えると、裏の処理の通知かオーナーのメッセージが来るまで動けない。2026-11-29 に、裏の処理が
-//       ないのに「次：〜」と書いて終え、オーナーが応答するまで止まる状態を何度も作った。
+// 理由：返答を終えると、裏の処理の通知かオーナーのメッセージが来るまで動けない。裏の処理が
+//       ないのに「次：〜」と書いて終えると、オーナーが応答するまで作業が止まる。
 // 入力の background_tasks・session_crons は公式の資料にある欄（https://code.claude.com/docs/en/hooks の Stop）。
 // 本当に進められる作業がないときは、行の頭に「進められる作業：なし（SC3-xx：理由、SC3-yy：理由）」と書けば通す
 // （「待つ間に進める課題：なし（…）」でもよい。理由には、課題のキーが要る）。
@@ -10,7 +10,7 @@
 // background_tasks・session_crons の欄がない入力は「分からない」ので、止めない（公式の資料：一覧を読めるときだけ入る）。
 // 見ないもの：理由が本当か、裏の処理が終わるものか（ずっと動くサーバーでも通る）、裏の処理の間に実際に進めたか。
 // 弱い点：この Hook が止めたあとの返答は stop_hook_active が真になり、japanese-reply・plain-terms・
-//         wait-needs-next・link-paths が調べない（それらは止めたあとの再実行を通す作り）。SC3-46 で受け入れた残るリスク（表の Hook の節）。
+//         wait-needs-next・link-paths が調べない（それらは止めたあとの再実行を通す作り）。受け入れた残るリスク。
 
 import { readFileSync } from "node:fs";
 
@@ -86,6 +86,7 @@ const answeringOwner = async (transcriptPath) => {
     const { findAnswerRequests } = await import("./answer-first.mjs");
     return findAnswerRequests(readFileSync(transcriptPath, "utf8")).length > 0;
   } catch {
+    // 確かめられなければ、答える回ではないとみなす（止める側）
     return false;
   }
 };
@@ -102,6 +103,7 @@ const withStoppedReplies = async (input) => {
     const text = visibleReplies(jsonl, input.last_assistant_message, { acrossStops: true });
     return { ...input, last_assistant_message: text };
   } catch {
+    // 前の返答が読めなければ、最後の返答だけで見る
     return input;
   }
 };

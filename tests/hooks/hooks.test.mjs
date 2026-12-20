@@ -1,6 +1,5 @@
 // .claude/hooks/ の判定の関数のテスト。Node の標準のテスト機能だけを使う（追加の依存なし）。
 // 実行：node --test tests/hooks/
-// nori-adventure の tests/hooks/*.test.ts（Vitest）から、このプロジェクトで使う判定を選んで移した。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -383,7 +382,7 @@ describe("guard-jira-fields", () => {
   test("そろっていれば通す。よそのプロジェクトとエピックは見ない", () => {
     const ok = { customfield_10016: 3, duedate: "2026-12-01", customfield_10015: "2026-11-30" };
     assert.equal(findMissingJiraFields({ ...base, additional_fields: ok }).length, 0);
-    // nori-adventure のポイントの欄（このプロジェクトにはない）を使ったら止める
+    // 別のプロジェクトのポイントの欄（このプロジェクトにはない）を使ったら止める
     assert.equal(findMissingJiraFields({ ...base, additional_fields: { ...ok, customfield_10034: 3 } }).length, 1);
     assert.equal(findMissingJiraFields({ projectKey: "OTHER", additional_fields: {} }).length, 0);
     assert.equal(findMissingJiraFields({ ...base, issueType: "エピック", additional_fields: {} }).length, 0);
