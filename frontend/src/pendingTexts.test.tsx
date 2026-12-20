@@ -89,36 +89,34 @@ const makeServer = () => {
     new Response(JSON.stringify(status === 200 ? body : { detail: "理由" }), {
       status,
     });
-  const answer = (url: string, init?: RequestInit): Response => {
-    if (url === "/api/auth/login") {
-      const { email } = JSON.parse(String(init?.body)) as { email: string };
-      state.expired = false;
-      return json({
-        access_token: `tok-${Math.random()}`,
-        token_type: "bearer",
-        expires_in: 1800,
-        role: email.startsWith("oem-") ? "reviewer" : "approver",
-      });
-    }
-    if (state.expired) return json({}, 401);
-    const path = url.split("?")[0]!;
+  const logInAs = (init?: RequestInit) => {
+    const { email } = JSON.parse(String(init?.body)) as { email: string };
+    state.expired = false;
+    return json({
+      access_token: `tok-${Math.random()}`,
+      token_type: "bearer",
+      expires_in: 1800,
+      role: email.startsWith("oem-") ? "reviewer" : "approver",
+    });
+  };
+  const answerPost = (path: string, init: RequestInit) => {
+    state.sent.push({
+      url: path,
+      body: JSON.parse(String(init.body ?? "{}")) as Sent["body"],
+    });
+    if (path.endsWith("/approve"))
+      return json(
+        like(PENDING, {
+          assessment: { ...PENDING.assessment!, status: "approved" },
+          approved_versions: [1, 2, 3],
+          can_approve: false,
+          can_reject: false,
+        }),
+      );
+    return json({ id: 999 }, state.sendStatus);
+  };
+  const answerGet = (path: string) => {
     const ecuId = Number(/\/ecus\/(\d+)/.exec(path)?.[1]);
-    if (init?.method === "POST") {
-      state.sent.push({
-        url: path,
-        body: JSON.parse(String(init.body ?? "{}")) as Sent["body"],
-      });
-      if (path.endsWith("/approve"))
-        return json(
-          like(PENDING, {
-            assessment: { ...PENDING.assessment!, status: "approved" },
-            approved_versions: [1, 2, 3],
-            can_approve: false,
-            can_reject: false,
-          }),
-        );
-      return json({ id: 999 }, state.sendStatus);
-    }
     if (path.endsWith("/comments"))
       return json(state.comments.get(ecuId), state.readStatus);
     if (path.endsWith("/assessment")) return json(PENDING);
@@ -130,6 +128,12 @@ const makeServer = () => {
     if (/\/versions\/\d+$/.test(path))
       return json({ version: 2, approved_at: null, entries: [] });
     return json([]);
+  };
+  const answer = (url: string, init?: RequestInit): Response => {
+    if (url === "/api/auth/login") return logInAs(init);
+    if (state.expired) return json({}, 401);
+    const path = url.split("?")[0]!;
+    return init?.method === "POST" ? answerPost(path, init) : answerGet(path);
   };
   vi.stubGlobal(
     "fetch",

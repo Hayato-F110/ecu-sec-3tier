@@ -5,6 +5,42 @@ import { useEffect, useState } from "react";
 import { type EntryOut, getVersion, STATUS_LABELS } from "./api";
 import { ErrorMessage } from "./ErrorMessage";
 
+const textOf = (value: string | null) => value ?? "（なし）";
+const statusOf = (status: EntryOut["status"]) =>
+  status === null ? "（なし）" : STATUS_LABELS[status];
+
+type Content = Pick<EntryOut, "status" | "evidence" | "planned_date">;
+
+/** 「前」の版になかった項目の中身 */
+const NO_ENTRY: Content = { status: null, evidence: null, planned_date: null };
+
+const DiffRow = ({
+  before,
+  after,
+}: {
+  before: Content | undefined;
+  after: EntryOut;
+}) => {
+  const b = before ?? NO_ENTRY;
+  // 対応予定日も承認する中身（予定日だけの変更も見落とさない）
+  const changed =
+    b.status !== after.status ||
+    b.evidence !== after.evidence ||
+    b.planned_date !== after.planned_date;
+  return (
+    <tr>
+      <th scope="row">{after.title}</th>
+      <td>{statusOf(b.status)}</td>
+      <td>{statusOf(after.status)}</td>
+      <td className="comment-body">{textOf(b.evidence)}</td>
+      <td className="comment-body">{textOf(after.evidence)}</td>
+      <td>{textOf(b.planned_date)}</td>
+      <td>{textOf(after.planned_date)}</td>
+      <td>{changed ? <strong>変更あり</strong> : ""}</td>
+    </tr>
+  );
+};
+
 /** 2つの版の、対策項目ごとの状態と根拠の文を並べる。差分は画面で作る
  *  （2つの版の中身を比べるだけで、決まりがないため）。
  *  行は「後」の版の項目の並び。「前」の版になかった項目は（なし） */
@@ -16,50 +52,32 @@ const DiffTable = ({
   caption: string;
   before: EntryOut[];
   after: EntryOut[];
-}) => {
-  const text = (value: string | null) => value ?? "（なし）";
-  const status = (e: EntryOut | undefined) =>
-    e?.status == null ? "（なし）" : STATUS_LABELS[e.status];
-  return (
-    <table>
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th>対策項目</th>
-          <th>前の状態</th>
-          <th>今の状態</th>
-          <th>前の根拠</th>
-          <th>今の根拠</th>
-          <th>前の予定日</th>
-          <th>今の予定日</th>
-          <th>変更</th>
-        </tr>
-      </thead>
-      <tbody>
-        {after.map((a) => {
-          const b = before.find((e) => e.item_id === a.item_id);
-          // 対応予定日も承認する中身（予定日だけの変更も見落とさない）
-          const changed =
-            (b?.status ?? null) !== a.status ||
-            (b?.evidence ?? null) !== a.evidence ||
-            (b?.planned_date ?? null) !== a.planned_date;
-          return (
-            <tr key={a.item_id}>
-              <th scope="row">{a.title}</th>
-              <td>{status(b)}</td>
-              <td>{status(a)}</td>
-              <td className="comment-body">{text(b?.evidence ?? null)}</td>
-              <td className="comment-body">{text(a.evidence)}</td>
-              <td>{text(b?.planned_date ?? null)}</td>
-              <td>{text(a.planned_date)}</td>
-              <td>{changed ? <strong>変更あり</strong> : ""}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-};
+}) => (
+  <table>
+    <caption>{caption}</caption>
+    <thead>
+      <tr>
+        <th>対策項目</th>
+        <th>前の状態</th>
+        <th>今の状態</th>
+        <th>前の根拠</th>
+        <th>今の根拠</th>
+        <th>前の予定日</th>
+        <th>今の予定日</th>
+        <th>変更</th>
+      </tr>
+    </thead>
+    <tbody>
+      {after.map((a) => (
+        <DiffRow
+          key={a.item_id}
+          before={before.find((e) => e.item_id === a.item_id)}
+          after={a}
+        />
+      ))}
+    </tbody>
+  </table>
+);
 
 type Side = number | EntryOut[];
 

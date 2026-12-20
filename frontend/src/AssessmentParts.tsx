@@ -1,14 +1,16 @@
 // 対策状況の入力の画面の、見た目だけの部品。状態は持たず、渡された値を出す
-import { type AssessmentView, STATUS_LABELS } from "./api";
+import { type AssessmentView, STATUS_LABELS, versionLabel } from "./api";
 import {
   type Conflict,
   EVIDENCE_MAX,
   needsPlannedDate,
+  type Rights,
   type Row,
 } from "./assessmentRows";
+import { ErrorMessage } from "./ErrorMessage";
 
 /** 版の状態ごとの説明。保存してよいかは API が決める（画面は知らせるだけ） */
-export const Notice = ({
+const Notice = ({
   view,
   canSave,
 }: {
@@ -29,6 +31,29 @@ export const Notice = ({
   if (a.status === "rejected")
     return <p>差し戻された版です。保存すると下書きに戻ります</p>;
   return null;
+};
+
+/** 今の版の説明と、読む人の役割に合わせた知らせ */
+export const VersionNotes = ({
+  view,
+  isEditor,
+}: {
+  view: AssessmentView;
+  isEditor: boolean;
+}) => {
+  const a = view.assessment;
+  return (
+    <>
+      {a !== null && <p>{versionLabel(a.version, a.status)}</p>}
+      <Notice view={view} canSave={isEditor} />
+      {!isEditor && (
+        <p>入力者だけが入力・保存できます（この画面は読むだけです）</p>
+      )}
+      {a?.status === "rejected" && a.reject_reason && (
+        <p>差し戻しの理由：{a.reject_reason}</p>
+      )}
+    </>
+  );
 };
 
 /** 対策項目ごとの入力欄。locked の間は読むだけ（中身は見せる） */
@@ -107,7 +132,7 @@ export const EntryTable = ({
 );
 
 /** 保存が 409 で断られたあとの知らせ（ほかの人が先に保存・申請した） */
-export const ConflictNotice = ({ conflict }: { conflict: Conflict }) => (
+const ConflictNotice = ({ conflict }: { conflict: Conflict }) => (
   <div role="status">
     {conflict.kind === "lost" ? (
       <p>
@@ -132,4 +157,108 @@ export const ConflictNotice = ({ conflict }: { conflict: Conflict }) => (
       ))}
     </ul>
   </div>
+);
+
+/** 保存のボタンと結果：成功の知らせ、断られた理由、409 のあとの知らせ。error は失敗がなければ null */
+export const SaveArea = ({
+  empty,
+  locked,
+  saved,
+  error,
+  conflict,
+}: {
+  /** 送る項目がない */
+  empty: boolean;
+  locked: boolean;
+  saved: boolean;
+  error: unknown;
+  conflict: Conflict | null;
+}) => (
+  <>
+    <button type="submit" disabled={empty || locked}>
+      下書きを保存
+    </button>
+    {saved && <p role="status">保存しました</p>}
+    {error !== null && <ErrorMessage error={error} />}
+    {conflict !== null && <ConflictNotice conflict={conflict} />}
+  </>
+);
+
+/** 承認フローの操作：申請（入力者）、承認・差し戻し（承認者）と、その知らせ */
+export const WorkflowActions = ({
+  rights,
+  busy,
+  unsaved,
+  unsentAnswerTo,
+  reason,
+  onReason,
+  onSubmit,
+  onApprove,
+  onReject,
+}: {
+  rights: Rights;
+  busy: boolean;
+  /** 保存していない入力があって、操作を止めた */
+  unsaved: boolean;
+  /** 書きかけの回答があって承認を止めたときの、その版の番号。なければ null */
+  unsentAnswerTo: number | null;
+  reason: string;
+  onReason: (reason: string) => void;
+  onSubmit: () => void;
+  onApprove: () => void;
+  onReject: () => void;
+}) => (
+  <>
+    {rights.canSubmit && (
+      <p>
+        <button type="button" onClick={onSubmit} disabled={busy}>
+          承認申請
+        </button>
+      </p>
+    )}
+    {unsaved && (
+      <p role="status">
+        保存していない入力があります。先に下書きを保存してください
+      </p>
+    )}
+    {unsentAnswerTo !== null && (
+      // どの版のコメントかを示す。古い版のコメントを表示していると、書きかけが画面にないため
+      <p role="status">
+        版 {unsentAnswerTo} のコメントに書きかけの回答があります。コメントで版{" "}
+        {unsentAnswerTo} を表示して、先に送るか、消してください
+      </p>
+    )}
+    {/* 未入力の項目があるときは、差し戻しだけができる */}
+    {rights.canReject && (
+      <div>
+        {rights.canApprove ? (
+          <button type="button" onClick={onApprove} disabled={busy}>
+            承認
+          </button>
+        ) : (
+          <p>未入力の項目があるため、承認できません。差し戻してください</p>
+        )}
+        <label>
+          差し戻しの理由
+          <textarea
+            value={reason}
+            maxLength={EVIDENCE_MAX}
+            rows={2}
+            onChange={(e) => onReason(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        <button
+          type="button"
+          onClick={onReject}
+          disabled={busy || reason.trim() === ""}
+        >
+          差し戻し
+        </button>
+      </div>
+    )}
+    {rights.cannotReview && (
+      <p>この版は承認・差し戻しできません（自分が申請・保存した版など）</p>
+    )}
+  </>
 );

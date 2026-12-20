@@ -264,6 +264,57 @@ describe("ほかの人が先に保存したとき（SC3-51）", () => {
     expect(screen.queryByText(/保存できなかった入力/)).toBeNull();
   });
 
+  it("差し戻された版から始めて、同じ版が下書きに戻っていたら、入力を欄に残す", async () => {
+    const { user } = await open([
+      ok(view(FIRST, ["元1", "元2"], "rejected")),
+      conflict,
+      ok(view(SECOND, ["先の人1", "元2"])),
+    ]);
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    expect(await screen.findByText(/あなたの入力は残しています/)).toBeTruthy();
+    expect(box("セキュアブート").value).toBe("私");
+    expect(screen.queryByText(/保存できなかった入力/)).toBeNull();
+  });
+
+  it("409 のあとの読み直しの途中で別の ECU に移ったら、前の ECU の応答を出さない", async () => {
+    let reads = 0;
+    let finish: (response: Response) => void = () => undefined;
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input, init) => {
+        if (init?.method === "PUT") return reply(conflict.body, 409);
+        if (String(input).includes("/ecus/13/"))
+          return reply(view(SECOND, ["別の ECU", "元2"]));
+        reads += 1;
+        if (reads === 1) return reply(BEFORE);
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      }),
+    );
+    const form = (ecuId: number) => (
+      <AssessmentForm token="5" ecuId={ecuId} role="editor" />
+    );
+    const { rerender } = render(form(12));
+    await screen.findByLabelText("セキュアブート の根拠");
+    const user = userEvent.setup();
+    await type(user, "セキュアブート", "私");
+    await user.click(button());
+    await vi.waitFor(() => expect(reads).toBe(2));
+    rerender(form(13));
+    await vi.waitFor(() =>
+      expect(box("セキュアブート").value).toBe("別の ECU"),
+    );
+    finish(reply(view(SECOND, ["前の ECU", "元2"])));
+    // 応答を受け取り終わると、保存のボタンがまた押せる
+    await vi.waitFor(() => expect(box("セキュアブート").disabled).toBe(false));
+    expect(box("セキュアブート").value).toBe("別の ECU");
+    expect(screen.queryByText(/読み直しました/)).toBeNull();
+  });
+
   // お知らせは出した時の版についてのもの。申請で版を出し直したら残さない
   it("409 のお知らせは、そのあと申請が通ったら消す", async () => {
     const { user } = await open([

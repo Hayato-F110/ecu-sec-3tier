@@ -429,6 +429,8 @@
 | 3・6 | 1（先頭の説明） | 画面のアプリ16ファイルと、テスト・テストの準備18ファイルの先頭に、何をするか・どのファイルとつながるかを書いた。検査 `frontend/src/file-headers.test.ts` を足し、説明のないファイルがあれば落ちるようにした | 検査は、説明があるかだけを見る。中身が役に立つかは、読んで確かめる |
 | 3 | 3（コメント） | `App.tsx`・`Master.tsx`・`Matrix.tsx`・`Users.tsx` など11ファイルの、説明のない長い所に「なぜか」の1行を足した | 表の見出し・入力の欄が並ぶだけの所は、見れば分かるので足さない |
 | 3 | 6（古い記述） | `api.ts`（「API が3つだけ」）・`index.css`（「Day 5 以降」）は、経緯を消したときに直した。「今は」「まだ」「Day」「見直す」で画面のコードを探し、ほかになかった | — |
+| 3・6 | 7（複雑さ） | ESLint の `complexity`（10まで）を検査に足し、超えていた8つの関数を分けた。`AssessmentForm.tsx` の部品は43から10以下にした（できることの判断と、保存を断られたあとの計算は `assessmentRows.ts`、見た目は `AssessmentParts.tsx`）。ほかは `Comments.tsx`・`Matrix.tsx`・`VersionDiff.tsx` と、テストの部品 `like.ts`・`pendingTexts.test.tsx` | — |
+| 3 | 5（重なり） | `AssessmentForm.tsx`：保存と、申請・承認・差し戻しが別々に持っていた「409 のあとの読み直し」を1つの関数に寄せた | 見本（`fixtures/`）を使うテストの前置きは、テストごとに読めるように残す |
 | 4 | 2（経緯） | `infra/` の `.tf`・テスト・`user_data.sh.tftpl`、`.github/workflows/`・`tools/ci/`・`docker-compose.yml` の説明の文。CI の手順の名前2つ（`tests/ci/ci.expected.json` に写した）（[PR #206](https://github.com/Hayato-F110/ecu-sec-3tier/pull/206)） | セキュリティグループの `description`（変えると AWS 上で作り直しになる）、`dependabot.yml` の課題番号（PR の題名に使う） |
 | 5 | 2（経緯） | Hook のうち、`answer-in-final`・`guard-aws-cost`・`guard-commit`・`guard-done-evidence`・`guard-jira-fields`・`guard-long-foreground`・`guard-merge-head`・`protect-secrets`・`main-checkout-stale`・`review-before-pr` のコメントと説明の文。`main-checkout-stale`・`guard-done-evidence` は、画面に出す文の課題番号も消した | 残した課題番号：`answer-first`（テストの一覧へのリンク）、`no-idle-stop`（受け入れた残るリスクの記録の場所と、キーの形の例）、`guard-aws-cost`（設計案へのリンク）、`guard-done-evidence`・`review-before-pr`・`protect-secrets`（キーやフォルダ名の例） |
 | 5 | 2（経緯） | スキル7本（`.claude/skills/` の42か所）。決めた日・課題番号・過去の出来事を外し、一般的な理由に言いかえた。手順の中身は変えていない | `story` の、課題キーとフォルダ名の書き方の例（2か所） |
