@@ -164,7 +164,7 @@ describe("DB のユーザーの分け方（SC3-27）", () => {
     "API 用のパスワードを持ち主のものにする": (c) =>
       (c.services.api.environment.POSTGRES_APP_PASSWORD = "${POSTGRES_PASSWORD}"),
     "API 用のユーザーを書かない": (c) => delete c.services.api.environment.POSTGRES_APP_USER,
-    // レビュー2回目の指摘8：同じ名前の変数から始まっていても、既定値で持ち主に戻せる
+    // 同じ名前の変数から始まっていても、既定値で持ち主に戻せる
     "API 用のパスワードの既定値を持ち主のものにする": (c) =>
       (c.services.api.environment.POSTGRES_APP_PASSWORD =
         "${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}"),

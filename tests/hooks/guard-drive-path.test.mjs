@@ -1,5 +1,5 @@
 // SC3-75 のテスト：Windows のプログラムに Git Bash の /c/ で始まる場所を渡すコマンドを止める
-// （2026-12-10 にオーナーが承認。C:/… の書き方は通す）
+// （C:/… の書き方は通す）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { describe, test } from "node:test";

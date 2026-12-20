@@ -125,7 +125,7 @@ def test_routes_with_ids_say_how_to_reach_other_company_data(api: Api, route: Ro
 def test_routes_with_ids_use_known_ids() -> None:
     """#3 の前提の確かめは、ECU の番号と利用者の番号の形だけ。
     ほかの番号（コメントの番号など）の API を足したら、#3 にその形の前提の確かめを足す。
-    版の番号（SC3-17 B）は ECU の中の番号なので、ECU の番号の確かめで足りる
+    版の番号は ECU の中の番号なので、ECU の番号の確かめで足りる
     """
     known = ({"ecu_id"}, {"ecu_id", "version"}, {"user_id"})
     for route in PARAM_ROUTES:
@@ -358,7 +358,7 @@ def test_extra_claims_in_token_are_ignored(api: Api) -> None:
     assert api.get("/api/matrix", headers=forged).status_code == 403
 
 
-# ---- #9 SC3-34：役割と会社の種類が食い違う利用者 ----
+# ---- #9 役割と会社の種類が食い違う利用者 ----
 
 
 def odd_user(s: Session, company: Company, role: str) -> User:

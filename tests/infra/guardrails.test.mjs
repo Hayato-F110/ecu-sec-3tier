@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// 空白・日本語を含むパスでも壊れないよう、URL の表記ではなくファイルのパスにする（レビュー1回目）
+// 空白・日本語を含むパスでも壊れないよう、URL の表記ではなくファイルのパスにする
 const ROOT = fileURLToPath(new URL("../../infra/", import.meta.url));
 
 /** infra/ の下の .tf を全部読む（.terraform/ と tests/ は除く） */
@@ -23,7 +23,7 @@ const readTf = (dir = ROOT) => {
 };
 
 /**
- * 1文字ずつの種類を返す："c"＝コード、"s"＝文字列・heredoc の中、"x"＝コメント（SC3-71 の C2）。
+ * 1文字ずつの種類を返す："c"＝コード、"s"＝文字列・heredoc の中、"x"＝コメント。
  * 文字列の中の ${...} はコードに戻り、その中の文字列も読む。
  * 書き方：https://developer.hashicorp.com/terraform/language/syntax/configuration
  */
@@ -39,7 +39,7 @@ export const kinds = (text) => {
         if (i + 1 < text.length) k[i + 1] = "s";
         i += 2;
       } else if (/^(\$\$|%%)\{/.test(text.slice(i, i + 3))) {
-        // $${ と %%{ は「文字としての ${・%{」（レビュー2回目（PR 2））
+        // $${ と %%{ は「文字としての ${・%{」
         k[i] = k[i + 1] = k[i + 2] = "s";
         i += 3;
       } else if ((text[i] === "$" || text[i] === "%") && text[i + 1] === "{") {
@@ -151,7 +151,7 @@ const named = (text, type) => {
   return out;
 };
 
-// I4 費用ゼロのガードレール（CLAUDE.md）。IGW は SC3-19 から1つだけ（下で数える）
+// I4 費用ゼロのガードレール（CLAUDE.md）。IGW は1つだけ（下で数える）
 const FORBIDDEN = {
   aws_nat_gateway: "NAT Gateway（有料）",
   aws_eip: "Elastic IP（使っていない間も課金）",
@@ -159,7 +159,7 @@ const FORBIDDEN = {
   // 練習用の IAM ユーザー・鍵は Claude からは作らない（CLAUDE.md の費用ゼロのガードレール）
   aws_iam_user: "IAM ユーザー（Terraform で作らない）",
   aws_iam_access_key: "IAM のアクセスキー（Terraform で作らない）",
-  // G1（SC3-20）：S3 ＋ CloudFront で使わないもの
+  // G1：S3 ＋ CloudFront で使わないもの
   aws_wafv2_web_acl: "WAF（月 5 ドルから。IP の制限は CloudFront の関数で行う）",
   aws_s3_bucket_website_configuration: "S3 の静的ウェブサイト（CloudFront を通らずに公開される。OAC も使えない）",
   aws_s3_bucket_acl: "S3 の ACL（公開の入口になる。バケットポリシーだけで許す）",
@@ -167,13 +167,13 @@ const FORBIDDEN = {
   aws_s3_bucket_logging: "S3 のアクセスの記録（記録が溜まり、消し残しになる）",
 };
 
-// T3 SG の規則の表（SC3-19）。どの SG に、どの名前の規則を置いてよいか。ここにない規則は止める
+// T3 SG の規則の表。どの SG に、どの名前の規則を置いてよいか。ここにない規則は止める
 // （規則を足すときは、この表と infra/classic/tests の相手・番号の確かめを一緒に直す）
 const ALLOWED_RULES = {
   ingress: {
     db: ["db_from_app", "db_from_admin_shell"],
     app: ["app_from_alb"],
-    alb: ["alb_from_cloudfront"], // SC3-20：CloudFront の出口の一覧からだけ（オーナーの IP は関数で見る）
+    alb: ["alb_from_cloudfront"], // CloudFront の出口の一覧からだけ（オーナーの IP は関数で見る）
   },
   egress: {
     app: ["app_to_db", "app_https"],
@@ -182,11 +182,11 @@ const ALLOWED_RULES = {
   },
 };
 const SSM_CORE = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore";
-// サーバーレスの Lambda が使ってよい操作（backend/app/dynamo_repository.py が呼ぶものと、鍵・ログ。SC3-22）。
+// サーバーレスの Lambda が使ってよい操作（backend/app/dynamo_repository.py が呼ぶものと、鍵・ログ）。
 // 消す（DeleteItem）・全件読み（Scan）・ログの置き場所の作成（CreateLogGroup）は入れない
 const SERVERLESS_ACTIONS = [
   '"dynamodb:GetItem"',
-  '"dynamodb:BatchGetItem"', // 利用者の一覧で、ログインを止められている人をまとめて読む（SC3-92。本体の表だけ）
+  '"dynamodb:BatchGetItem"', // 利用者の一覧で、ログインを止められている人をまとめて読む（本体の表だけ）
   '"dynamodb:Query"',
   '"dynamodb:PutItem"',
   '"dynamodb:UpdateItem"',
@@ -205,7 +205,7 @@ export const problems = (files) => {
     .map((b) => /^\s*password_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1])
     .filter(Boolean);
   // RDS にパスワードを渡しているのに、出どころ（その場だけの値）が読めない書き方は止める
-  // （読めないと、下の「SSM を RDS のあとに書く」の確かめが素通りになる。レビュー1回目（PR 2））
+  // （読めないと、下の「SSM を RDS のあとに書く」の確かめが素通りになる）
   for (const [path, raw] of Object.entries(files)) {
     for (const b of blocks(code(raw), "aws_db_instance")) {
       if (
@@ -215,7 +215,7 @@ export const problems = (files) => {
         found.push(`${path}: RDS の password_wo は ephemeral.random_password.<名前>.result で直に書く`);
     }
   }
-  // IGW は全部のファイルで1つだけ（レビュー2回目（PR 2）。ファイルごとに数えると、別のファイルの2つ目を見逃す）
+  // IGW は全部のファイルで1つだけ（ファイルごとに数えると、別のファイルの2つ目を見逃す）
   const igwCount = Object.values(files).reduce(
     (n, raw) => n + blocks(code(raw), "aws_internet_gateway").length,
     0,
@@ -242,14 +242,14 @@ export const problems = (files) => {
         found.push(`${path}: manage_master_user_password（Secrets Manager）`);
     }
     for (const b of blocks(text, "aws_ssm_parameter")) {
-      // insecure_value も記録に平文で残る（レビュー2回目）
+      // insecure_value も記録に平文で残る
       if (/^\s*(insecure_)?value\s*=/m.test(b))
         found.push(`${path}: SSM に value・insecure_value（記録に残る）`);
     }
-    // 例外は CloudFront が付ける秘密のヘッダー（SC3-20 の D3。サーバーレスは API が確かめる。SC3-23）の1つだけ：CloudFront の custom_header と ALB の規則の
+    // 例外は CloudFront が付ける秘密のヘッダー（サーバーレスは API が確かめる）の1つだけ：CloudFront の custom_header と ALB の規則の
     // values には書き込みだけの引数がなく、ephemeral の値を渡せない（値はどう作っても state に残る）。
     // ダミーのデータを守る「自分の CloudFront から来たか」の印で、DB・JWT の鍵のような中身の鍵ではない
-    // 名前は "…" の中を全部読む（Terraform の名前には - も使える。レビュー2回目）
+    // 名前は "…" の中を全部読む（Terraform の名前には - も使える）
     for (const m of text.matchAll(/resource\s+"random_password"\s+"([^"]+)"/g)) {
       if (m[1] !== "origin_secret")
         found.push(`${path}: random_password の resource（記録に残る。ephemeral を使う）`);
@@ -258,14 +258,14 @@ export const problems = (files) => {
     for (const b of blocks(text, "aws_vpc_security_group_ingress_rule")) {
       if (/0\.0\.0\.0\/0|::\/0/.test(b)) found.push(`${path}: だれからでも受け付ける規則`);
     }
-    // SG の規則は、上の1つの書き方だけにする（ほかの書き方は上の確かめを通り抜けるため。レビュー1回目）
+    // SG の規則は、上の1つの書き方だけにする（ほかの書き方は上の確かめを通り抜けるため）
     if (/resource\s+"aws_security_group_rule"/.test(text))
       found.push(`${path}: aws_security_group_rule（規則は aws_vpc_security_group_*_rule で書く）`);
     for (const b of blocks(text, "aws_security_group")) {
       if (/^\s*(ingress|egress)\s*\{/m.test(b))
         found.push(`${path}: SG の中に書いた規則（規則は aws_vpc_security_group_*_rule で書く）`);
     }
-    // IGW は1つだけ（SC3-19。count・for_each で増やさない。数は上で全部のファイルをまとめて数える）
+    // IGW は1つだけ（count・for_each で増やさない。数は上で全部のファイルをまとめて数える）
     for (const b of blocks(text, "aws_internet_gateway")) {
       if (/^\s*(count|for_each)\s*=/m.test(b)) found.push(`${path}: IGW を count・for_each で増やせる`);
     }
@@ -295,13 +295,13 @@ export const problems = (files) => {
       }
     }
     // GitHub の URL はファイルに置かず、plan のときに渡す（ログイン名が人の名前を含みうる。CLAUDE.md の
-    // 「人の名前を書かない」。レビュー2回目（PR 2））。文字列の中を見るので、コメントを消した text で探す
+    // 「人の名前を書かない」）。文字列の中を見るので、コメントを消した text で探す
     if (/"https:\/\/github\.com\/[^"]+"/.test(text))
       found.push(`${path}: GitHub の URL（-var で渡す）`);
     // T4 EC2 に SSH の鍵の組を付けない（入るのは Session Manager）
     for (const b of blocks(text, "aws_instance")) {
       if (/^\s*key_name\s*=/m.test(b)) found.push(`${path}: EC2 に SSH の鍵の組（key_name）`);
-      // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す（レビュー1回目（PR 2））
+      // 秘密の値は最初の起動でだけ読むので、鍵か RDS が変わったら EC2 を作り直す
       const triggers = /replace_triggered_by\s*=\s*\[([^\]]*)\]/.exec(b)?.[1] ?? "";
       const needed = ["aws_db_instance.main.id", ...secretParams(dirname(path)).map((n) => `aws_ssm_parameter.${n}`)];
       const missing = needed.filter((n) => !new RegExp(`(^|[\\s,])${n.replaceAll(".", "\\.")}\\s*(,|$)`).test(triggers));
@@ -309,13 +309,13 @@ export const problems = (files) => {
         found.push(`${path}: 鍵や RDS が変わっても EC2 が作り直されない（replace_triggered_by に ${missing.join("・")} がない）`);
     }
     // T5 IAM：自分で書く方針は ssm:GetParameter だけ。管理ポリシーは Session Manager のものだけ
-    // サーバーレス（infra/serverless/。SC3-22）の Lambda は、API が使う操作だけを許す
+    // サーバーレス（infra/serverless/）の Lambda は、API が使う操作だけを許す
     const serverless = /(^|[\\/])serverless[\\/]/.test(path);
     for (const b of blocks(text, "aws_iam_role_policy")) {
       // ログの置き場所の中の流れ（log stream）を指す「:*」だけは、サーバーレスで許す（名前は Lambda が付ける）
       const checked = serverless ? b.replaceAll(/"\$\{aws_cloudwatch_log_group\.\w+\.arn\}:\*"/g, '"LOG_STREAMS"') : b;
       if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) found.push(`${path}: IAM の方針に * ・ssm:* ・kms・iam`);
-      // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める（レビュー2回目（PR 2））
+      // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める
       else if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked))
         found.push(`${path}: IAM の方針にワイルドカードか NotAction などがある`);
       else if (serverless) {
@@ -341,7 +341,7 @@ export const problems = (files) => {
             found.push(`${path}: IAM の方針の action は ssm:GetParameter だけ`);
         }
     }
-    // 管理ポリシー・方針を、ほかの付け方で付けない（下の確かめを通り抜けるため。レビュー2回目（PR 2））
+    // 管理ポリシー・方針を、ほかの付け方で付けない（下の確かめを通り抜けるため）
     for (const type of [
       "aws_iam_policy_attachment",
       "aws_iam_role_policies_exclusive",
@@ -362,21 +362,21 @@ export const problems = (files) => {
     for (const b of blocks(text, "aws_iam_role_policy_attachment")) {
       if (!b.includes(`"${SSM_CORE}"`)) found.push(`${path}: AmazonSSMManagedInstanceCore でない管理ポリシー`);
     }
-    // RDS と SSM のパスワードをずらさない（レビュー1回目）。
-    // 当てるのは、RDS のパスワードと同じ「その場だけの値」を使う SSM だけ（SC3-19 の T6。
+    // RDS と SSM のパスワードをずらさない。
+    // 当てるのは、RDS のパスワードと同じ「その場だけの値」を使う SSM だけ（
     // JWT の鍵のように RDS と関係のない値には当てない。名前ではなく値の出どころで見る）
     for (const b of blocks(text, "aws_ssm_parameter")) {
       const source = /^\s*value_wo\s*=\s*(ephemeral\.random_password\.\w+)\.result/m.exec(b)?.[1];
       if (!/^\s*value_wo\s*=/m.test(b)) continue;
       if (source !== undefined && !dbSecrets.includes(source)) continue;
-      // CloudFront を通った印（SC3-23）。RDS と関係のない値。書き方が完全に同じものだけを外す
+      // CloudFront を通った印。RDS と関係のない値。書き方が完全に同じものだけを外す
       if (/^\s*value_wo\s*=\s*module\.web_front\.origin_secret\s*$/m.test(b)) continue;
       if (!/depends_on\s*=\s*\[\s*aws_db_instance\.main\s*\]/.test(b))
         found.push(`${path}: SSM のパスワードを RDS より先に書きうる（depends_on がない）`);
       if (!/replace_triggered_by\s*=\s*\[\s*aws_db_instance\.main\.id\s*\]/.test(b))
         found.push(`${path}: RDS を作り直しても SSM のパスワードが古いまま（replace_triggered_by がない）`);
     }
-    // G1（SC3-20）：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
+    // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
     for (const b of blocks(text, "aws_cloudfront_distribution")) {
       if (/^\s*logging_config\s*\{/m.test(b)) found.push(`${path}: CloudFront のアクセスの記録（logging_config）`);
     }
@@ -389,7 +389,7 @@ export const problems = (files) => {
     }
   }
   // S3 のバケットごとに、そのバケットを指す公開を止める設定があるか（全部のファイルで見る）。
-  // 数だけでは、2つの設定が同じバケットを指すと見逃す（レビュー2回目）
+  // 数だけでは、2つの設定が同じバケットを指すと見逃す
   const all = (type) => Object.values(files).flatMap((raw) => named(code(raw), type));
   const blocked = new Set(
     all("aws_s3_bucket_public_access_block")
@@ -416,7 +416,7 @@ const readTemplates = (dir = ROOT) => {
 };
 
 /**
- * T7 起動の手順（user_data。EC2 の画面で読める）に秘密の値を書かない（SC3-19）。
+ * T7 起動の手順（user_data。EC2 の画面で読める）に秘密の値を書かない。
  * PASSWORD・SECRET を名前に含む変数は、SSM から読む形（=$(aws ssm get-parameter …）だけ。
  * .env のファイルも作らない（起動の手順で秘密の値をファイルに書き出さない。Docker のコンテナの設定には残る：user_data.sh.tftpl の限界）
  */
@@ -424,7 +424,7 @@ export const templateProblems = (files) => {
   const found = [];
   for (const [path, text] of Object.entries(files)) {
     for (const line of text.split(/\r?\n/)) {
-      // KEY・TOKEN と小文字の名前も見る（レビュー2回目（PR 2））
+      // KEY・TOKEN と小文字の名前も見る
       const m = /\b\w*(PASSWORD|SECRET|TOKEN|KEY)\w*=(.*)$/i.exec(line);
       if (m && !m[2].startsWith("$(aws ssm get-parameter "))
         found.push(`${path}: 秘密の値を SSM から読まずに書いている（${line.trim().slice(0, 40)}）`);
@@ -434,7 +434,7 @@ export const templateProblems = (files) => {
   return found;
 };
 
-/** provider "aws" に、全部のリソースに付ける札（default_tags）があるか（I6。レビュー1回目） */
+/** provider "aws" に、全部のリソースに付ける札（default_tags）があるか（I6） */
 export const hasDefaultTags = (files) =>
   Object.values(files).some((raw) =>
     /provider\s+"aws"\s*\{[\s\S]*?default_tags\s*\{\s*tags\s*=\s*local\.default_tags/.test(code(raw)),
@@ -518,7 +518,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
     assert.deepEqual(problems({ "x.tf": `# resource "aws_nat_gateway" は作らない\n${good}` }), []));
 });
 
-// SC3-19（T3・T5・T6・T7・T8）：ALB・EC2・IAM を足したあとの決まり
+// ALB・EC2・IAM を足したあとの決まり
 describe("ALB・EC2・IAM の決まり（SC3-19）", () => {
   const good = `
 resource "aws_db_instance" "main" {
@@ -601,16 +601,15 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "IAM の Resource が *": good.replace("Resource = [aws_ssm_parameter.db.arn]", 'Resource = ["*"]'),
     "ほかの管理ポリシー": good.replace("AmazonSSMManagedInstanceCore", "AdministratorAccess"),
     "EC2 の SSH の鍵の組": `${good}\nresource "aws_instance" "app" {\n  key_name = "k"\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db, aws_ssm_parameter.jwt]\n  }\n}`,
-    // レビュー1回目（PR 2）：鍵や RDS が変わっても EC2 が古い値のまま動かないように
+    // 鍵や RDS が変わっても EC2 が古い値のまま動かないように
     "EC2 が鍵の作り直しで作り直されない": `${good}\nresource "aws_instance" "app" {\n  ami = "x"\n}`,
     "EC2 が JWT の鍵の作り直しで作り直されない": `${good}\nresource "aws_instance" "app" {\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db]\n  }\n}`,
-    // レビュー1回目（PR 2）：RDS のパスワードを別の書き方にしたら、出どころが分からないとして止める
+    // RDS のパスワードを別の書き方にしたら、出どころが分からないとして止める
     "RDS のパスワードを local で渡す": good.replace(
       "password_wo = ephemeral.random_password.db.result",
       "password_wo = local.db_pw",
     ),
     "IAM ユーザー": `${good}\nresource "aws_iam_user" "u" {}`,
-    // レビュー2回目（PR 2）
     "IAM の Action が ssm:Get*": good.replace('Action = ["ssm:GetParameter"]', 'Action = ["ssm:Get*"]'),
     "IAM の Resource にワイルドカード": good.replace(
       "Resource = [aws_ssm_parameter.db.arn]",
@@ -622,7 +621,7 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "役割の中に書いた方針": `${good}\nresource "aws_iam_role" "r" {\n  inline_policy {\n    name = "x"\n  }\n}`,
     "ほかの付け方の管理ポリシー": `${good}\nresource "aws_iam_policy_attachment" "a" {}`,
     "役割の方針をまとめて付ける": `${good}\nresource "aws_iam_role_policies_exclusive" "a" {}`,
-    // レビュー2回目（PR 2）：GitHub の URL（ログイン名＝人の名前を含みうる）をファイルに置かない
+    // GitHub の URL（ログイン名＝人の名前を含みうる）をファイルに置かない
     "GitHub の URL の既定値": `${good}\nvariable "repo" {\n  default = "https://github.com/someone/x.git"\n}`,
     "起動の手順を .tf に直に書く": `${good}\nresource "aws_instance" "app" {\n  user_data = <<-EOT\n    echo x\n  EOT\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id, aws_ssm_parameter.db, aws_ssm_parameter.jwt]\n  }\n}`,
     "IAM のアクセスキー": `${good}\nresource "aws_iam_access_key" "k" {}`,
@@ -634,7 +633,7 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
   it("別のファイルの2つ目の IGW を見つける（レビュー2回目（PR 2））", () =>
     assert.equal(problems({ "x.tf": good, "y.tf": 'resource "aws_internet_gateway" "extra" {}' }).length, 1));
 
-  // T5（サーバーレス。SC3-22）：Lambda の役割は、API が使う操作だけ。
+  // T5（サーバーレス）：Lambda の役割は、API が使う操作だけ。
   // 「*」はログの置き場所の中の流れ（\${aws_cloudwatch_log_group.<名前>.arn}:*）だけを許す
   const goodLambda = `resource "aws_iam_role_policy" "api" {
   policy = jsonencode({
@@ -656,7 +655,7 @@ resource "aws_vpc_security_group_${dir}_rule" "${name}" {
     "ログの置き場所でない * ": goodLambda.replace('"${aws_cloudwatch_log_group.api.arn}:*"', '"arn:aws:logs:*:*:*"'),
     "ログの置き場所を作る権限": goodLambda.replace('"logs:CreateLogStream"', '"logs:CreateLogGroup"'),
     "Resource が *": goodLambda.replace("[aws_dynamodb_table.audit.arn]", '["*"]'),
-    // 操作は全部の文を合わせた一覧では許されていても、監査ログの表に付けたら止める（L4。レビュー1回目の指摘1）
+    // 操作は全部の文を合わせた一覧では許されていても、監査ログの表に付けたら止める（L4）
     "監査ログの表に書き換え（UpdateItem）": goodLambda.replace(
       '{ Action = ["dynamodb:PutItem", "dynamodb:Query"], Resource = [aws_dynamodb_table.audit.arn] }',
       '{ Action = ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.audit.arn] }',
@@ -704,7 +703,7 @@ export JWT_SECRET_KEY POSTGRES_PASSWORD
     "秘密の値をそのまま書く": tpl.replace(/JWT_SECRET_KEY=\$\(aws ssm get-parameter[^\n]*/, "JWT_SECRET_KEY=abcdefabcdefabcdef"),
     "パスワードを変数から書く": tpl.replace(/POSTGRES_PASSWORD=\$\(aws ssm get-parameter[^\n]*/, "POSTGRES_PASSWORD=${db_password}"),
     ".env を書く": `${tpl}cat > /opt/app/.env <<EOF\nX=1\nEOF\n`,
-    // レビュー2回目（PR 2）：KEY・TOKEN と小文字の名前も見る
+    // KEY・TOKEN と小文字の名前も見る
     "KEY の名前の値を書く": `${tpl}docker run -e JWT_KEY=abc x\n`,
     "TOKEN の名前の値を書く": `${tpl}API_TOKEN=abc\n`,
     "小文字の名前の値を書く": `${tpl}db_password=abc\n`,
@@ -719,7 +718,7 @@ export JWT_SECRET_KEY POSTGRES_PASSWORD
   });
 });
 
-// C2（SC3-71）：文字列・heredoc の中の //・#・{ } を、コメントや波かっこと読み違えない
+// C2：文字列・heredoc の中の //・#・{ } を、コメントや波かっこと読み違えない
 describe("Terraform の読み取り（C2）", () => {
   it("文字列の中の // と # はコメントではない（後ろの違反を見落とさない）", () => {
     const anyone = (text) => problems({ "x.tf": text }).filter((p) => p.includes("だれからでも"));
@@ -764,7 +763,6 @@ describe("Terraform の読み取り（C2）", () => {
 }`;
     assert.equal(problems({ "x.tf": text }).length, 1);
   });
-  // レビュー2回目（PR 2）
   it("文字列の中の %{ } とその中の文字列で、ずれない", () => {
     const text = `resource "aws_ssm_parameter" "p" {
   description = "%{ if var.a == "}" }x%{ endif }"
@@ -790,7 +788,7 @@ describe("Terraform の読み取り（C2）", () => {
 });
 
 /**
- * CI（Linux）と手元（Windows）の両方で、入れたプロバイダを lock file のハッシュで照合できるか（SC3-19 PR 2 の CI の失敗）。
+ * CI（Linux）と手元（Windows）の両方で、入れたプロバイダを lock file のハッシュで照合できるか。
  * h1 は展開したあとの中身のハッシュで、OS ごとに違う。Windows の h1 だけだと、CI の `init -lockfile=readonly` が
  * Linux の h1 を書き足せず、そのあとの validate・test が「チェックサムが合わない」で止まる。
  * 直し方：`terraform providers lock -platform=linux_amd64 -platform=windows_amd64`
@@ -881,9 +879,9 @@ resource "random_password" "origin_secret" {
     "公開を止める設定のないバケット": `${good}\nresource "aws_s3_bucket" "other" {\n  bucket = "x"\n}`,
     // 記録に残る乱数の例外は、秘密のヘッダー（origin_secret）の1つだけ
     "ほかの名前の random_password": `${good}\nresource "random_password" "db" {\n  length = 16\n}`,
-    // レビュー2回目：Terraform の名前には - も使える（\w だけで読むと素通りする）
+    // Terraform の名前には - も使える（\w だけで読むと素通りする）
     "- を含む名前の random_password": `${good}\nresource "random_password" "db-pass" {\n  length = 16\n}`,
-    // レビュー2回目：数が合っていても、公開を止める設定が別のバケットを指していれば見つける
+    // 数が合っていても、公開を止める設定が別のバケットを指していれば見つける
     "公開を止める設定が別のバケットを指す": `${good}\nresource "aws_s3_bucket" "logs" {\n  bucket = "x"\n}\nresource "aws_s3_bucket_public_access_block" "logs" {\n  bucket                  = aws_s3_bucket.web.id\n  block_public_acls       = true\n  block_public_policy     = true\n  ignore_public_acls      = true\n  restrict_public_buckets = true\n}`,
   };
   it("見本の正しい書き方は通る", () => assert.deepEqual(problems({ "x.tf": good }), []));

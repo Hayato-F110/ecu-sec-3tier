@@ -64,7 +64,7 @@ export const forwardedProblems = (config) => {
 export const imageProblems = (dockerfile) =>
   /forwarded[-_]allow[-_]ips/i.test(dockerfile) ? ["イメージで決めている"] : [];
 
-// PC に公開するポートの決まり（SC3-41）に反するところ（空なら問題なし）。
+// PC に公開するポートの決まりに反するところ（空なら問題なし）。
 // 画面と API の入口は nginx（web の 8080番）だけ。API は公開しない。公開するものは、どれも 127.0.0.1 だけ
 // 値は「PC のアドレス:PC の番号:コンテナの番号」
 const PUBLISHED = { db: "127.0.0.1:5432:5432", dynamodb: "127.0.0.1:8001:8000", web: "127.0.0.1:8080:80" };
@@ -82,7 +82,7 @@ export const portProblems = (config) => {
   return found;
 };
 
-// DB のユーザーの分け方（SC3-27）に反するところ（空なら問題なし）。
+// DB のユーザーの分け方に反するところ（空なら問題なし）。
 // API のコンテナは API 用のユーザーだけを持ち、持ち主のパスワードは表の準備（migrate）だけが持つ。
 // migrate は1回だけ動き（restart: "no"）、DB の準備ができてから動き、API はその成功を待つ（R7）
 export const dbUserProblems = (config) => {
@@ -92,7 +92,7 @@ export const dbUserProblems = (config) => {
   for (const name of ["POSTGRES_USER", "POSTGRES_PASSWORD"])
     if (name in apiEnv) found.push(`API に持ち主の ${name} を渡している`);
   // 値は同じ名前の変数だけ（${名前} か、なければ止める ${名前:?文}）。既定値（:- や -）や、
-  // ほかの変数をつなげる書き方は、持ち主の値に戻せるので通さない（レビュー2回目の指摘8）
+  // ほかの変数をつなげる書き方は、持ち主の値に戻せるので通さない
   for (const name of ["POSTGRES_APP_USER", "POSTGRES_APP_PASSWORD"])
     if (!new RegExp(`^\\$\\{${name}(:\\?[^$}]*)?\\}$`).test(String(apiEnv[name] ?? "")))
       found.push(`API に ${name} を同じ名前の変数だけから渡していない`);

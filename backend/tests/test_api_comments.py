@@ -138,7 +138,7 @@ def test_question_does_not_change_review_status(api: Api) -> None:
 
 
 def test_question_goes_to_approved_version_not_open_one(api: Api) -> None:
-    """作業中の版がある ECU でも、質問は承認済みの版に付く（決めたこと1）"""
+    """作業中の版がある ECU でも、質問は承認済みの版に付く"""
     ecu = api.ecu(PENDING)
     res = ask(api, ecu)
     assert res.status_code == 200, res.text
@@ -459,7 +459,7 @@ def test_no_approved_version_has_no_threads(api: Api, email: str) -> None:
 @pytest.mark.parametrize("email", A_AND_OEM)
 def test_comments_tell_which_ecu(api: Api, email: str) -> None:
     """別の ECU を開いたまま質問しないように、どの ECU かを返す。欄はこれだけ
-    （approved_versions は SC3-17 B で足した、承認済みの版の番号だけ）"""
+    （approved_versions は、承認済みの版の番号だけ）"""
     ecu = api.ecu(APPROVED_ONLY)
     body = api.get(comments_url(ecu), email).json()
     assert set(body) == {

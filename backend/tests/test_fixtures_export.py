@@ -72,7 +72,7 @@ def stable_ids(value: object, seen: dict[tuple[str, int], int], kind: str = "") 
     out: dict[str, object] = {}
     for key, v in value.items():
         if key == "revision":
-            # 中身の印（SC3-51）は番号からも計算するので、流すたびに変わる。形を確かめて置きかえる
+            # 中身の印は番号からも計算するので、流すたびに変わる。形を確かめて置きかえる
             assert isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v), v
             out[key] = "0" * 64
             continue
@@ -119,11 +119,11 @@ LISTS = {
     "matrix": ("/api/matrix", OEM_REVIEWER),
     "users-supplier-admin": ("/api/users", A_ADMIN),
     "users-sys-admin": ("/api/users", OEM_ADMIN),
-    # マスタ管理（SC3-16 ②。システム管理者だけ）
+    # マスタ管理（システム管理者だけ）
     "companies": ("/api/companies", OEM_ADMIN),
     "ecus-master": ("/api/ecus-master", OEM_ADMIN),
     "measure-items": ("/api/measure-items", OEM_ADMIN),
-    # 監査ログ（SC3-16 ③。システム管理者だけ）。中身は audit_rows で決まった行だけにする
+    # 監査ログ（システム管理者だけ）。中身は audit_rows で決まった行だけにする
     "audit-logs": ("/api/audit-logs", OEM_ADMIN),
 }
 # 見本の名前 → 一覧の1件の「id」の種類

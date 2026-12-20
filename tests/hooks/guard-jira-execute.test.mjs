@@ -1,5 +1,5 @@
 // SC3-82 のテスト：汎用の書き込み（executeWrite）で課題を作るときも、3つの欄を確かめる。
-// 元の場所（Hook が動く場所）が origin/main より古い版のときに、警告を出す（2026-12-10 にオーナーが承認。案 A）
+// 元の場所（Hook が動く場所）が origin/main より古い版のときに、警告を出す
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";

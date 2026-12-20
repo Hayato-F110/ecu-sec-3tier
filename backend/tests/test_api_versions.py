@@ -152,7 +152,7 @@ def test_old_change_request_is_readable_after_new_version(api: Api) -> None:
 
 
 def test_old_version_comments_are_never_unread_and_reading_marks_nothing(api: Api) -> None:
-    """未読は最新の版だけ（決めたこと L）。前の版を読んでも既読は増えない"""
+    """未読は最新の版だけ。前の版を読んでも既読は増えない"""
     s = api.session
     ecu = api.ecu(REJECTED)
     approve_new_version(api, ecu)

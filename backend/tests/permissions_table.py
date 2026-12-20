@@ -4,7 +4,7 @@
 URL に番号を持つ API は、`foreign` に「他社のデータを読もうとする組み合わせ」を必ず書く
 （CLAUDE.md 守りの決まり7：新しい API には、他社のユーザーで呼んで 404 になるテストを入れる）。
 例外は `foreign_status=403` だけ：メーカー用（kind=OEM）で、サプライヤを ECU を探す前に断る API
-（確認。2026-11-28 にオーナーが決めた。docs/test-plans/SC3-15.md）。サプライヤも呼ぶ API
+（確認。2026-11-28 にオーナーが決めた）。サプライヤも呼ぶ API
 （コメントなど）は kind を OEM にせず、他社には 404 にする。
 test_foreign_status_is_403_only_for_oem_routes が、403 を OEM の行だけに限る。
 
@@ -108,7 +108,7 @@ def ecu_pending(s: Session) -> Params:
 
 
 def with_version(make: Callable[[Session], Params]) -> Callable[[Session], Params]:
-    """版の番号を持つ URL 用（SC3-17 B）。v1 は DMY-A001 の承認済みの版"""
+    """版の番号を持つ URL 用。v1 は DMY-A001 の承認済みの版"""
     return lambda s: make(s) | {"version": 1}
 
 
@@ -167,7 +167,7 @@ def no_params(_s: Session) -> Params:
     return {}
 
 
-# ---- 利用者の番号（SC3-16） ----
+# ---- 利用者の番号 ----
 
 A_ADMIN = "a-supplier_admin@example.com"
 B_ADMIN = "b-supplier_admin@example.com"
@@ -356,7 +356,7 @@ ROUTES: tuple[Route, ...] = (
         OEM,
         dict.fromkeys(OEM_ROLES, 200) | dict.fromkeys(SUPPLIER_ROLES, 403),
     ),
-    # CSV の出力（SC3-17 C1）。URL に番号がないので、マトリクスと同じくサプライヤは 403
+    # CSV の出力。URL に番号がないので、マトリクスと同じくサプライヤは 403
     Route(
         "GET",
         "/api/matrix.csv",
@@ -388,7 +388,7 @@ ROUTES: tuple[Route, ...] = (
         missing=ecu_missing,
         probes=ecu_probes,
     ),
-    # 前の承認済みの版を読む（SC3-17 B）。コメントを読むのと同じ人が読める。他社には 404
+    # 前の承認済みの版を読む。コメントを読むのと同じ人が読める。他社には 404
     Route(
         "GET",
         "/api/ecus/{ecu_id}/versions/{version}",
@@ -422,7 +422,7 @@ ROUTES: tuple[Route, ...] = (
         probes=ecu_probes,
         body=read_body,
     ),
-    # ユーザー管理（SC3-16）。サプライヤ管理者は自社だけ、システム管理者は全社
+    # ユーザー管理。サプライヤ管理者は自社だけ、システム管理者は全社
     Route("GET", "/api/users", ADMIN, ADMIN_ONLY),
     Route("POST", "/api/users", ADMIN, ADMIN_ONLY, body=new_user_body),
     Route(
@@ -436,7 +436,7 @@ ROUTES: tuple[Route, ...] = (
         probes=user_probes,
         body=patch_body,
     ),
-    # ログインの止めを解く（SC3-92）。範囲は利用者の変更と同じ。本文はない
+    # ログインの止めを解く。範囲は利用者の変更と同じ。本文はない
     Route(
         "DELETE",
         "/api/users/{user_id}/login-lock",
@@ -456,14 +456,14 @@ ROUTES: tuple[Route, ...] = (
         probes=lambda s: [with_current_passwords(s)],
         body=password_body,
     ),
-    # マスタ管理（SC3-16 ②）
+    # マスタ管理
     Route("GET", "/api/companies", SYSADMIN, SYSADMIN_ONLY),
     Route("POST", "/api/companies", SYSADMIN, SYSADMIN_ONLY, body=company_body),
     Route("GET", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY),
     Route("POST", "/api/ecus-master", SYSADMIN, SYSADMIN_ONLY, body=ecu_master_body),
     Route("GET", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY),
     Route("POST", "/api/measure-items", SYSADMIN, SYSADMIN_ONLY, body=item_body),
-    # 監査ログ（SC3-16 ③）。読むだけ
+    # 監査ログ。読むだけ
     Route("GET", "/api/audit-logs", SYSADMIN, SYSADMIN_ONLY),
 )
 
@@ -471,6 +471,6 @@ ROUTES: tuple[Route, ...] = (
 PUBLIC = {
     ("POST", "/api/auth/login"),
     # ALB の死活確認の先。会社のデータを返さないので、他社 404 の対象外
-    # （SC3-19。tests/test_health.py）
+    # （tests/test_health.py）
     ("GET", "/api/health"),
 }

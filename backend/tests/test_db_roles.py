@@ -1,4 +1,4 @@
-"""API 用の DB ユーザー（SC3-27。設計案 tmp/plan-SC3-27.md のテスト 1・2・3・5・7）。
+"""API 用の DB ユーザー（SC3-27）。
 
 完了条件：API 用のユーザーで audit_logs の UPDATE・DELETE が拒否される。
 専用の DB（ecu_sec_test_roles）と、その場で作るパスワードを使う。ロールは DB をまたいで共有なので、
@@ -48,7 +48,7 @@ def app_url(url: URL, password: str) -> URL:
 
 def check_connect(url: URL) -> None:
     """1回つないで切る。接続をためない（ためたまま捨てると「閉じていない」という警告が、
-    あとの関係のないテストで出て落ちる。SC3-28）。"""
+    あとの関係のないテストで出て落ちる）。"""
     create_engine(url, poolclass=NullPool).connect().close()
 
 
@@ -63,7 +63,7 @@ def drop_role() -> None:
 @pytest.fixture(scope="module")
 def roles_url() -> Iterator[URL]:
     # 前の実行が途中で止まると、ROLES_DB に API 用のユーザーへの権限が残り、ロールを消せない。
-    # 終わりと同じ順（DB を消してからロール）で片付ける（レビュー1回目）
+    # 終わりと同じ順（DB を消してからロール）で片付ける
     drop_test_database(ROLES_DB)
     drop_role()
     url = recreate_test_database(ROLES_DB)
@@ -158,7 +158,7 @@ def test_app_user_can_add_and_read_audit_logs(app_conn: Connection) -> None:
 
 @pytest.mark.parametrize("sql", ["DELETE FROM login_attempts", "TRUNCATE login_attempts"])
 def test_app_user_cannot_delete_login_attempts(app_conn: Connection, sql: str) -> None:
-    """失敗の数を、行ごと消してなかったことにできない（SC3-36）"""
+    """失敗の数を、行ごと消してなかったことにできない"""
     assert refused(app_conn, sql)
 
 
@@ -290,7 +290,7 @@ def test_apply_removes_membership_and_public_create(owner: Connection, password:
     新しく作った API 用のユーザーは、もともと役割に入っておらず、PostgreSQL 15 からは PUBLIC の
     CREATE も既定で外れているので、外す処理を消しても前のテストは落ちなかった（守りを外す確かめ。
     2026-12-07）。先に付けてから流して確かめる。ロールは DB をまたいで残るので、終わりに消す
-    （持ち主の接続は AUTOCOMMIT で、巻き戻らない。レビュー1回目）。
+    （持ち主の接続は AUTOCOMMIT で、巻き戻らない）。
     """
     owner.execute(text('DROP ROLE IF EXISTS "sc3_27_parent"'))
     owner.execute(text('CREATE ROLE "sc3_27_parent" NOLOGIN'))
@@ -321,7 +321,7 @@ def test_set_role_twice_as_non_superuser(owner: Connection) -> None:
     """RDS の管理者のように superuser でない持ち主でも、2回目（ALTER ROLE）が断られない。
 
     PostgreSQL は、値が同じでも NOSUPERUSER などを書くだけで断る（2026-12-07 に手元の 18.7 で
-    確かめた。レビュー1回目）。EC2 を作り直すたびに流れるので、2回目で止まると API が起動しない。
+    確かめた）。EC2 を作り直すたびに流れるので、2回目で止まると API が起動しない。
     """
     admin, role = "sc3_27_try_admin", "sc3_27_try_app"
     for name in (role, admin):
@@ -347,7 +347,7 @@ def test_set_role_twice_as_non_superuser(owner: Connection) -> None:
 
 
 def test_password_is_sent_as_scram_verifier(owner: Connection, password: str) -> None:
-    """パスワードは手元で SCRAM-SHA-256 の形にして送る（文の記録に平文を残さない。レビュー1回目）。
+    """パスワードは手元で SCRAM-SHA-256 の形にして送る（文の記録に平文を残さない）。
 
     つながること自体は test_apply_with_new_password_replaces_old で確かめる。
     """
@@ -362,7 +362,7 @@ def test_password_is_sent_as_scram_verifier(owner: Connection, password: str) ->
 
 def test_apply_stops_when_another_grantor_left_privileges(owner: Connection, password: str) -> None:
     """ほかのユーザーが付けた権限は REVOKE で外れない（公式：sql-revoke.html）。流したあとに確かめ、
-    残っていれば止める（RDS で監査ログの DELETE が残るのを防ぐ。レビュー1回目）。"""
+    残っていれば止める（RDS で監査ログの DELETE が残るのを防ぐ）。"""
     other = "sc3_27_other_grantor"
     owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
     owner.execute(text(f'CREATE ROLE "{other}" NOLOGIN'))
@@ -394,7 +394,7 @@ def test_apply_stops_when_another_grantor_left_other_privileges(
     owner: Connection, password: str, kind: str
 ) -> None:
     """表の権限のほかに、列・番号（シーケンス）・DB の権限がほかのユーザーから残っていても止める
-    （レビュー2回目の指摘2。表の権限だけを見ていたので、列の UPDATE が残っても通っていた）。"""
+    （表の権限だけを見ていたので、列の UPDATE が残っても通っていた）。"""
     other = "sc3_27_other_grantor2"
     database = owner.scalar(text("SELECT current_database()"))
     seq = first_sequence(owner)
@@ -437,7 +437,7 @@ def test_apply_removes_privileges_given_to_public(
     owner: Connection, password: str, target: str
 ) -> None:
     """だれでも（PUBLIC）に付けた権限は、API 用のユーザーも使える。流せば外れる
-    （レビュー2回目の指摘2。PUBLIC の分を外さず、確かめもしていなかった）。"""
+    （PUBLIC の分を外さず、確かめもしていなかった）。"""
     on = "TABLE audit_logs" if target == "table" else f'SEQUENCE "{first_sequence(owner)}"'
     privilege = "DELETE" if target == "table" else "UPDATE"
     owner.execute(text(f"GRANT {privilege} ON {on} TO PUBLIC"))
@@ -456,7 +456,7 @@ def test_apply_resets_connection_limit_expiry_and_settings(
     roles_url: URL, owner: Connection, password: str
 ) -> None:
     """2回目以降（ALTER ROLE）でも、接続数の上限・パスワードの期限・ロールごとの設定を戻す
-    （レビュー2回目の指摘3。上限 0 や過去の期限が残ると、API がつながらない。設定が残ると、
+    （上限 0 や過去の期限が残ると、API がつながらない。設定が残ると、
     search_path などで API の動きが変わる）。"""
     database = owner.scalar(text("SELECT current_database()"))
     owner.execute(text(f"ALTER ROLE \"{APP_ROLE}\" CONNECTION LIMIT 0 VALID UNTIL '2000-01-01'"))
@@ -497,7 +497,7 @@ def test_apply_refuses_passwords_outside_printable_ascii(
     owner: Connection, password: str, bad: str
 ) -> None:
     """SCRAM の形は手元で作り、文字の正規化（SASLprep）をしない。印字できる ASCII のほかの文字や
-    空のパスワードは、サーバーの計算と合わずにつながらなくなるので、先に止める（レビュー2回目の指摘5）。
+    空のパスワードは、サーバーの計算と合わずにつながらなくなるので、先に止める。
     """
     try:
         with pytest.raises(db_roles.RoleError, match="ASCII") as info:
@@ -511,7 +511,7 @@ def test_apply_refuses_passwords_outside_printable_ascii(
 
 def test_db_error_tells_sqlstate_but_not_the_password(owner: Connection) -> None:
     """SQL が失敗した道でも、文にパスワードを出さず、SQLSTATE と主な文は出す
-    （レビュー2回目の指摘4・7。予約の名前 pg_… は CREATE ROLE が断る）。"""
+    （予約の名前 pg_… は CREATE ROLE が断る）。"""
     secret = "do-not-show-" + secrets.token_urlsafe(16)
     with pytest.raises(db_roles.RoleError) as info:
         db_roles.set_role(owner, "pg_sc3_27_reserved", secret)
@@ -602,7 +602,7 @@ def test_apply_refuses_admin_or_owner_roles(
     owner: Connection, password: str, attribute: str
 ) -> None:
     other = "ecu_sec_test_other_owner"
-    # 前の実行が途中で止まって残っていても流せるようにする（レビュー2回目の指摘6）
+    # 前の実行が途中で止まって残っていても流せるようにする
     owner.execute(text("DROP SCHEMA IF EXISTS extra_s CASCADE"))
     owner.execute(text(f'DROP ROLE IF EXISTS "{other}"'))
     owner.execute(text(f'CREATE ROLE "{other}"'))

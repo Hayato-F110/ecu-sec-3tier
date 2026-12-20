@@ -333,7 +333,7 @@ describe("画面 B2：メーカーは承認済みの版を選んで、その版�
   });
 });
 
-// SC3-17 画面 C3：差分の表に出るどの文字も、HTML・プログラムとして動かない
+// 差分の表に出るどの文字も、HTML・プログラムとして動かない
 describe("画面 C3：差分の表の XSS", () => {
   afterEach(() => {
     delete (window as { __hacked?: unknown }).__hacked;

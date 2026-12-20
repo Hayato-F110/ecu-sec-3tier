@@ -11,7 +11,7 @@ import { like } from "./like";
 
 // docs/test-plans/SC3-11.md の #17、SC3-12.md の #14・#16・#17・#18
 
-// 応答の形は、API の実際の応答（SC3-30）から取る
+// 応答の形は、API の実際の応答から取る
 const realMatrix = matrixJson as MatrixView;
 const MATRIX: MatrixView = {
   items: [{ id: 1, code: "SB", title: "セキュアブート" }],
@@ -190,7 +190,7 @@ describe("ログインしたあと", () => {
     expect(
       await screen.findByRole("heading", { name: "自社 ECU 一覧" }),
     ).toBeTruthy();
-    // 見出しが出た時点では、一覧の API をまだ呼んでいないことがある（5回に1回落ちた。SC3-38 のレビュー1回目）
+    // 見出しが出た時点では、一覧の API をまだ呼んでいないことがある（5回に1回落ちた）
     const ecusCall = await vi.waitFor(() => {
       const call = fetchMock.mock.calls.find(([u]) => u === "/api/ecus");
       expect(call).toBeTruthy();

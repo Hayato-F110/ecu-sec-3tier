@@ -197,7 +197,7 @@ def test_folder_hash_belongs_to_commit(doc: Path) -> None:
         assert git("rev-parse", f"{commit}:backend") == tree
 
 
-# 全部の主張の表（SC3-59）：計画書 第1章の完了条件 C1〜C6 と、守りの決まり G1〜G7
+# 全部の主張の表：計画書 第1章の完了条件 C1〜C6 と、守りの決まり G1〜G7
 ALL_CLAIMS = ROOT / "docs" / "assurance" / "all-claims.md"
 WANTED = [f"C{n}" for n in range(1, 7)] + [f"G{n}" for n in range(1, 8)]
 

@@ -182,7 +182,7 @@ def test_login_success_and_failure_are_logged_without_secrets(with_passwords: Ap
             assert secret not in text
 
 
-# ---- 回数の制限（SC3-36） ----
+# ---- 回数の制限 ----
 
 EDITOR = "a-editor@example.com"
 WRONG = "wrong password"
@@ -389,7 +389,7 @@ def test_set_passwords_changes_only_hashes(db_session: Session) -> None:
 def test_set_passwords_command_prints_only_the_count(
     conn: Connection, db_session: Session, monkeypatch, capsys
 ) -> None:
-    """--set-passwords の表示は人数だけ。パスワードもハッシュも出さない（SC3-96）"""
+    """--set-passwords の表示は人数だけ。パスワードもハッシュも出さない"""
     import sys
     from types import SimpleNamespace
 
