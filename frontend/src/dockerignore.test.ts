@@ -1,3 +1,4 @@
+// 画面のイメージを作るときに、入れてはいけないファイルが外れていることのテスト
 import { readFileSync } from "node:fs";
 import path from "node:path";
 

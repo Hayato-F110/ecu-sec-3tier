@@ -1,3 +1,4 @@
+// AssessmentForm.tsx のテスト（入力・保存・申請・承認のふつうの流れ）。同時の保存は AssessmentForm.conflict.test.tsx
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";

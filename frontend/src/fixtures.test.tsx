@@ -1,3 +1,4 @@
+// API の実際の応答（fixtures/）で各画面を動かし、画面と API の食い違いを見つけるテスト
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";

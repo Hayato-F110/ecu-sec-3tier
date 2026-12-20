@@ -1,3 +1,7 @@
+// 対策状況の入力の画面（/ecus/番号）：読み込み・保存・申請・承認・差し戻しの流れ。App.tsx から呼ばれる。
+// 見た目の部品は AssessmentParts.tsx、行の計算は assessmentRows.ts、前の版との差分は VersionDiff.tsx。
+// 保存・承認のときに、読んだ時の「中身の印」（revision）を一緒に送る。先にほかの人が変えていたら
+// API が 409 で断るので、今の版を読み直し、自分の入力を残して知らせる
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
@@ -407,6 +411,7 @@ export const AssessmentForm = ({
           {previous} を表示して、先に送るか、消してください
         </p>
       )}
+      {/* 未入力の項目があるときは、差し戻しだけができる */}
       {canReject && (
         <div>
           {canApprove ? (

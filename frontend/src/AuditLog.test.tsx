@@ -1,3 +1,4 @@
+// AuditLog.tsx のテスト：監査ログの表の中身、続きの読み込み、見る権限がないとき
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

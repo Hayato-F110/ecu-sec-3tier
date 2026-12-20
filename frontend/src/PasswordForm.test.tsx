@@ -1,3 +1,4 @@
+// PasswordForm.tsx のテスト：パスワードの変更と、入力を画面に残さないこと
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -1,3 +1,4 @@
+// 自分のパスワードを変える画面（/password。ログインした人の全員）。App.tsx から呼ばれる
 import { type FormEvent, useState } from "react";
 
 import { changePassword } from "./api";
@@ -56,6 +57,7 @@ export const PasswordForm = ({ token }: { token: string }) => {
     </p>
   );
 
+  // 決まりは、送る前に読めるように欄の上に出す
   return (
     <form onSubmit={submit}>
       {mismatch && (

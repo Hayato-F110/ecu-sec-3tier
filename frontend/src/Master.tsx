@@ -1,3 +1,5 @@
+// マスタ管理の画面（/master。システム管理者だけ）：会社・ECU・対策項目の一覧と登録。App.tsx から呼ばれる。
+// 登録の欄は3つの部品に分け、送る・待つ・失敗を出す流れは useRegister に1つだけ書く。変更・削除はない
 import {
   type FormEvent,
   type ReactNode,
@@ -46,6 +48,7 @@ const useRegister = (
   return { busy, submit };
 };
 
+/** 見出しと入力の欄の組。欄の id は、この部品が作って中身に渡す */
 const Field = ({
   label,
   children,
@@ -133,6 +136,7 @@ const AddEcu = ({
       setModel("");
     },
   );
+  // サプライヤが1社もないときは、登録のボタンを押せない
   return (
     <form onSubmit={submit}>
       <h4>ECU の登録</h4>
@@ -319,6 +323,7 @@ export const Master = ({ token }: { token: string }) => {
   return (
     <>
       {error !== null && <ErrorMessage error={error} />}
+      {/* 会社・ECU・対策項目の順に、今ある一覧と登録の欄を並べる */}
       <h3>会社</h3>
       <table>
         <thead>
@@ -359,6 +364,7 @@ export const Master = ({ token }: { token: string }) => {
           ))}
         </tbody>
       </table>
+      {/* ECU を持てるのはサプライヤだけなので、メーカーの会社は選択肢に出さない */}
       <AddEcu
         {...forms}
         suppliers={view.companies.filter((c) => c.type === "supplier")}
