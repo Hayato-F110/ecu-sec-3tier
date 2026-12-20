@@ -1,6 +1,6 @@
 # 仕様：ECU セキュリティ対策状況の管理システム
 
-元は計画書（`3層クライアントサーバー開発 練習計画.docx`）の第2章。違いがあれば計画書を正とし、ここを直す。仕様を変えるときはオーナーの承認が要る（CLAUDE.md「必ず止まる」6）。
+元は計画書（`3層クライアントサーバー開発 練習計画.docx`）の第2章。途中で決めた変更は、理由を添えてここに書く。理由のない違いは写しの誤りなので、計画書を正としてここを直す。仕様を変えるときはオーナーの承認が要る（CLAUDE.md「必ず止まる」6）。
 
 各 ECU サプライヤが自社 ECU の対策状況を入力し、社内で承認する。メーカーは、承認済みの内容だけを全 ECU 分まとめて確認する。データはすべてダミーとし、会社の情報は使わない。
 
@@ -133,6 +133,7 @@ stateDiagram-v2
 | 下書きの保存 | `create_draft_version`（新しい版）・`save_draft`・`reopen_rejected`（差し戻しの版を下書きに戻す） | `assessment:<番号>` |
 | 申請・承認・差し戻し | `submit`・`approve`・`reject` | `assessment:<番号>` |
 | メーカーの確認 | `confirm`・`request_change` | `assessment:<番号>` |
+| 一括確認の CSV の出力 | `matrix_exported` | `matrix:<絞り込みの条件>;rows=<行の数>`（条件がなければ `matrix:all`） |
 | コメント | `comment_question`・`comment_answer`・`comment_change_request` | `comment:<番号>` |
 | 利用者 | `user_created`・`user_role_changed`・`user_activated`・`user_deactivated` | `user:<番号>`（役割の変更は `user:<番号>:<前の役割>-><後の役割>`） |
 | パスワード | `password_changed`・`password_change_failed` | `user:<番号>` |
