@@ -11,6 +11,8 @@ export default tseslint.config(
   {
     languageOptions: { globals: globals.browser },
     rules: {
+      // 1つの関数の分かれ道の数。超えたら、判断・計算・表示を別の関数に分ける
+      complexity: ["error", 10],
       // 送られた文字を HTML として動かさない（XSS を防ぐ）
       "no-restricted-syntax": [
         "error",

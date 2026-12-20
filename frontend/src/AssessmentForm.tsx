@@ -12,17 +12,22 @@ import {
   rejectAssessment,
   saveDraft,
   submitAssessment,
-  versionLabel,
 } from "./api";
-import { ConflictNotice, EntryTable, Notice } from "./AssessmentParts";
 import {
+  EntryTable,
+  SaveArea,
+  VersionNotes,
+  WorkflowActions,
+} from "./AssessmentParts";
+import {
+  afterConflict,
   type Conflict,
-  describeRow,
   type DraftRow,
   entriesOf,
-  EVIDENCE_MAX,
   type KeptInput,
+  lastApprovedOf,
   restoreInto,
+  rightsOf,
   type Row,
   rowsOf,
   sameBase,
@@ -32,6 +37,60 @@ import { ErrorMessage } from "./ErrorMessage";
 import { VersionDiff } from "./VersionDiff";
 
 export type { DraftRow, KeptInput };
+
+/** 保存・申請などの失敗。どのユーザー・ECU のものか（target）と組で持つ */
+type Failure = { target: string; error: unknown } | null;
+
+/** 今のユーザー・ECU の失敗だけを出す。なければ null */
+const errorFor = (failure: Failure, target: string): unknown =>
+  failure?.target === target ? failure.error : null;
+
+const FailureMessage = ({ error }: { error: unknown }) =>
+  error === null ? null : <ErrorMessage error={error} />;
+
+/** 承認者が見る、承認待ちの版と、前の承認済みの版（previous）との差分 */
+const ReviewDiff = ({
+  show,
+  token,
+  ecuId,
+  view,
+  previous,
+}: {
+  show: boolean;
+  token: string;
+  ecuId: number;
+  view: AssessmentView;
+  previous: number | null;
+}) =>
+  show && (
+    <VersionDiff
+      // 中身が変わったら作り直す（差分の表は、同じ目印の間は読んだ中身のまま）
+      key={view.revision}
+      token={token}
+      ecuId={ecuId}
+      before={previous}
+      after={view.entries}
+      caption={`前の承認済みの版（版 ${previous}）との差分`}
+    />
+  );
+
+/** 戻した・戻さなかった入力の知らせ */
+const RestoreNotes = ({
+  restored,
+  skipped,
+}: {
+  restored: boolean;
+  skipped: boolean;
+}) => (
+  <>
+    {restored && (
+      <p>ログインし直す前の入力を戻しました（まだ保存していません）</p>
+    )}
+    {skipped && (
+      <p>ログインし直す間に版が変わったため、前の入力は戻していません</p>
+    )}
+  </>
+);
 
 /** 対策状況の入力。項目ごとに状態・根拠・対応予定日を入れ、下書きとして保存する */
 export const AssessmentForm = ({
@@ -98,10 +157,7 @@ export const AssessmentForm = ({
   // 保存の結果は「どのユーザー・ECU の保存か」と組で持ち、今の組と同じときだけ出す
   const target = `${token}:${ecuId}`;
   const [savedFor, setSavedFor] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<{
-    target: string;
-    error: unknown;
-  } | null>(null);
+  const [saveError, setSaveError] = useState<Failure>(null);
   // 保存の応答が届いたときの組。送ったときと違えば（途中でユーザー ID を変えた）、応答を捨てる
   const currentTarget = useRef(target);
   useEffect(() => {
@@ -110,10 +166,7 @@ export const AssessmentForm = ({
   // 承認フロー：申請・承認・差し戻しの途中か、差し戻しの理由、失敗、保存していない入力の知らせ
   const [acting, setActing] = useState(false);
   const [reason, setReason] = useState("");
-  const [actionError, setActionError] = useState<{
-    target: string;
-    error: unknown;
-  } | null>(null);
+  const [actionError, setActionError] = useState<Failure>(null);
   const [unsavedNotice, setUnsavedNotice] = useState(false);
   const [answerNotice, setAnswerNotice] = useState(false);
 
@@ -190,54 +243,28 @@ export const AssessmentForm = ({
 
   /** 保存の 409 のあと：今の版を読み直して出す。自分が変えた行は捨てない */
   const showAfterConflict = (latest: AssessmentView) => {
-    const mine = rows.filter((r) => changed.has(r.item_id));
-    const now = rowsOf(latest);
+    const next = afterConflict({ view, rows, changed, revision }, latest);
     show(latest);
-    if (mine.length === 0) {
-      // 自分の入力がない：409 の理由（保存のエラー）だけで足りる
-      setConflict(null);
-      return;
+    setRows(next.rows);
+    setChanged(new Set(next.changed));
+    setConflict(next.conflict);
+  };
+
+  /** 409（開いたあとに版や対策項目が変わった）なら、今の版を読み直して apply に渡す */
+  const reloadAfter409 = async (
+    e: unknown,
+    sentFor: string,
+    apply: (latest: AssessmentView) => void,
+  ) => {
+    if (!(e instanceof ApiError && e.status === 409)) return;
+    try {
+      const latest = await getAssessment(token, ecuId);
+      if (currentTarget.current !== sentFor) return;
+      apply(latest);
+    } catch {
+      // 読み直しの失敗は出さない（409 の理由は出している）。入力も古い印もそのままなので、
+      // もう一度送ると 409 になり、また読み直す
     }
-    // 自分の入力を続けて使える版か：同じ版のまま、または保存で下書きができただけ（承認済み・版なし
-    // から下書き、差し戻しから同じ版の下書き）。申請・承認で版が変わっていたら、古い版に打った入力を
-    // 新しい版に書かない（預かった入力を戻すときの sameBase と同じ考え）。
-    // 承認済み・版なしからの下書きは、版の番号が1つだけ進んだときだけ続きとみなす（間にほかの版の
-    // 申請・承認があれば、読んでいない版なので。新しい版は「いちばん大きい版＋1」）
-    const before = view.assessment;
-    const after = latest.assessment;
-    const sameLine =
-      sameBase(before, after) ||
-      (after?.status === "draft" &&
-        (((before === null || before.status === "approved") &&
-          after.version === (before?.version ?? 0) + 1) ||
-          (before?.status === "rejected" && before.id === after.id)));
-    if (after?.status === "pending" || !sameLine) {
-      // 書けない・別の版なので、欄は今の値にし、自分の入力は写せるように文で出す
-      setConflict({ kind: "lost", rows: mine.map(describeRow) });
-      return;
-    }
-    setRows(restoreInto(now, mine.map(toDraftRow)));
-    setChanged(new Set(mine.map((r) => r.item_id)));
-    // ほかの人も変えた行：今の値が、自分の入力とも、入力を始めた時の値とも違う。
-    // 戻した入力（預かった時の印のまま）では始めた時の値が分からないので、自分の入力と違えば出す
-    const known = revision === view.revision;
-    const start = known ? rowsOf(view) : [];
-    const textOf = (from: Row[], id: number) => {
-      const row = from.find((r) => r.item_id === id);
-      return row === undefined ? undefined : describeRow(row);
-    };
-    setConflict({
-      kind: "kept",
-      known,
-      rows: mine.flatMap((m) => {
-        const text = textOf(now, m.item_id);
-        return text === undefined ||
-          text === describeRow(m) ||
-          text === textOf(start, m.item_id)
-          ? []
-          : [text];
-      }),
-    });
   };
 
   const entries = entriesOf(rows);
@@ -262,17 +289,7 @@ export const AssessmentForm = ({
     } catch (e: unknown) {
       if (currentTarget.current !== sentFor) return;
       setSaveError({ target: sentFor, error: e });
-      // 409 は、開いたあとにほかの人が保存・申請したとき。今の版を読み直す
-      if (e instanceof ApiError && e.status === 409) {
-        try {
-          const latest = await getAssessment(token, ecuId);
-          if (currentTarget.current !== sentFor) return;
-          showAfterConflict(latest);
-        } catch {
-          // 読み直しの失敗は出さない（409 の理由は出している）。入力も古い印もそのままなので、
-          // もう一度保存すると 409 になり、また読み直す
-        }
-      }
+      await reloadAfter409(e, sentFor, showAfterConflict);
     } finally {
       setSaving(false);
     }
@@ -295,17 +312,8 @@ export const AssessmentForm = ({
     } catch (e: unknown) {
       if (currentTarget.current !== sentFor) return;
       setActionError({ target: sentFor, error: e });
-      // 409 は、開いたあとに版や対策項目が変わったとき。読み直して、出すボタンと案内を今の状態にする
-      // （項目が増えた承認待ちの版で、承認ボタンが残り続けないように）
-      if (e instanceof ApiError && e.status === 409) {
-        try {
-          const latest = await getAssessment(token, ecuId);
-          if (currentTarget.current !== sentFor) return;
-          show(latest);
-        } catch {
-          // 読み直しの失敗は出さない（409 の理由はすでに出している）
-        }
-      }
+      // 出すボタンと案内を今の状態にする（項目が増えた承認待ちの版で、承認ボタンが残り続けないように）
+      await reloadAfter409(e, sentFor, show);
     } finally {
       setActing(false);
     }
@@ -326,23 +334,12 @@ export const AssessmentForm = ({
   // 保存か申請・承認・差し戻しの途中。どちらかの途中は、ほかの操作と入力をさせない（応答の順で画面の状態が
   // サーバーとずれたり、途中の入力が知らせなく消えたりしないように）
   const busy = saving || acting;
-  const status = view.assessment?.status;
-  // 保存できるのは入力者だけで、承認待ちの版は保存できない（API の決まりと同じ）。役割が分からないときも
-  // 読むだけにする（安全な側）。欄は消さずに出す（承認者が中身を読むため）。最後の判断は API
-  const editable = role === "editor" && status !== "pending";
-  const locked = busy || !editable;
-  const canSubmit = role === "editor" && status === "draft";
-  const canApprove = role === "approver" && view.can_approve === true;
-  const canReject = role === "approver" && view.can_reject === true;
-  // 承認者で承認待ちなのに、API が差し戻しもできないと言う（自分が申請・保存した版）
-  const cannotReview =
-    role === "approver" && status === "pending" && !canReject;
-  // 承認者が承認待ちの版を見るとき、前の承認済みの版（いちばん新しいもの）との差分を出す
-  const approved = view.approved_versions ?? [];
-  const previous = approved.length === 0 ? null : Math.max(...approved);
+  const rights = rightsOf(role, view);
+  const locked = busy || !rights.editable;
+  const previous = lastApprovedOf(view);
   // 承認すると新しい版に替わり、今の版の質問には回答できなくなる。書きかけがあれば、送らずに知らせる。
   // 前の版への書きかけはもう送れないので、承認を止めない
-  const unsentAnswer = previous !== null && pendingAnswers.includes(previous);
+  const unsentAnswer = pendingAnswers.some((version) => version === previous);
   // 書きかけがなくなったら、知らせも消す。また書き始めても、承認を押し直すまで出さない。
   // 描画の途中で状態を合わせる書き方（React の「props が変わったときに state を合わせる」）
   if (answerNotice && !unsentAnswer) setAnswerNotice(false);
@@ -351,105 +348,40 @@ export const AssessmentForm = ({
     if (!unsentAnswer)
       actOnSaved(() => approveAssessment(token, ecuId, view.revision));
   };
+  const onReject = () =>
+    actOnSaved(() => rejectAssessment(token, ecuId, reason, view.revision));
 
   return (
     <form onSubmit={onSubmit}>
-      {/* 今の版の説明と、読む人の役割に合わせた知らせ */}
-      {view.assessment !== null && (
-        <p>{versionLabel(view.assessment.version, view.assessment.status)}</p>
-      )}
-      <Notice view={view} canSave={role === "editor"} />
-      {role !== "editor" && (
-        <p>入力者だけが入力・保存できます（この画面は読むだけです）</p>
-      )}
-      {status === "rejected" && view.assessment?.reject_reason && (
-        <p>差し戻しの理由：{view.assessment.reject_reason}</p>
-      )}
-      {role === "approver" && status === "pending" && (
-        <VersionDiff
-          // 中身が変わったら作り直す（差分の表は、同じ目印の間は読んだ中身のまま）
-          key={view.revision}
-          token={token}
-          ecuId={ecuId}
-          before={previous}
-          after={view.entries}
-          caption={`前の承認済みの版（版 ${previous}）との差分`}
-        />
-      )}
-      {restored && (
-        <p>ログインし直す前の入力を戻しました（まだ保存していません）</p>
-      )}
-      {skipped && (
-        <p>ログインし直す間に版が変わったため、前の入力は戻していません</p>
-      )}
+      <VersionNotes view={view} isEditor={rights.isEditor} />
+      <ReviewDiff
+        show={rights.reviewing}
+        token={token}
+        ecuId={ecuId}
+        view={view}
+        previous={previous}
+      />
+      <RestoreNotes restored={restored} skipped={skipped} />
       <EntryTable rows={rows} locked={locked} onChange={update} />
-      <button type="submit" disabled={entries.length === 0 || locked}>
-        下書きを保存
-      </button>
-      {savedFor === target && <p role="status">保存しました</p>}
-      {saveError !== null && saveError.target === target && (
-        <ErrorMessage error={saveError.error} />
-      )}
-      {conflict !== null && <ConflictNotice conflict={conflict} />}
-      {/* 承認フロー：申請（入力者）、承認・差し戻し（承認者） */}
-      {canSubmit && (
-        <p>
-          <button type="button" onClick={onRequestApproval} disabled={busy}>
-            承認申請
-          </button>
-        </p>
-      )}
-      {unsavedNotice && (
-        <p role="status">
-          保存していない入力があります。先に下書きを保存してください
-        </p>
-      )}
-      {answerNotice && unsentAnswer && (
-        // どの版のコメントかを示す。古い版のコメントを表示していると、書きかけが画面にないため
-        <p role="status">
-          版 {previous} のコメントに書きかけの回答があります。コメントで版{" "}
-          {previous} を表示して、先に送るか、消してください
-        </p>
-      )}
-      {/* 未入力の項目があるときは、差し戻しだけができる */}
-      {canReject && (
-        <div>
-          {canApprove ? (
-            <button type="button" onClick={onApprove} disabled={busy}>
-              承認
-            </button>
-          ) : (
-            <p>未入力の項目があるため、承認できません。差し戻してください</p>
-          )}
-          <label>
-            差し戻しの理由
-            <textarea
-              value={reason}
-              maxLength={EVIDENCE_MAX}
-              rows={2}
-              onChange={(e) => setReason(e.target.value)}
-              disabled={busy}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() =>
-              actOnSaved(() =>
-                rejectAssessment(token, ecuId, reason, view.revision),
-              )
-            }
-            disabled={busy || reason.trim() === ""}
-          >
-            差し戻し
-          </button>
-        </div>
-      )}
-      {cannotReview && (
-        <p>この版は承認・差し戻しできません（自分が申請・保存した版など）</p>
-      )}
-      {actionError !== null && actionError.target === target && (
-        <ErrorMessage error={actionError.error} />
-      )}
+      <SaveArea
+        empty={entries.length === 0}
+        locked={locked}
+        saved={savedFor === target}
+        error={errorFor(saveError, target)}
+        conflict={conflict}
+      />
+      <WorkflowActions
+        rights={rights}
+        busy={busy}
+        unsaved={unsavedNotice}
+        unsentAnswerTo={answerNotice ? previous : null}
+        reason={reason}
+        onReason={setReason}
+        onSubmit={onRequestApproval}
+        onApprove={onApprove}
+        onReject={onReject}
+      />
+      <FailureMessage error={errorFor(actionError, target)} />
     </form>
   );
 };

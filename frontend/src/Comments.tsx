@@ -1,7 +1,7 @@
 // ECU のコメントの部品：質問・回答・修正依頼の一覧と、書く欄。App.tsx から呼ばれ、サプライヤは入力の画面の下、
 // メーカーは /matrix/ecus/番号 で使う。書きかけの文は pendingTexts.ts の置き場に置き、画面を移っても失わない。
 // もう送れない書きかけは、LeftTexts.tsx が読むだけの文で出す
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import {
   addComment,
@@ -149,6 +149,170 @@ const Writer = ({
   );
 };
 
+/** 承認済みの版の番号と、最新・1つ前の番号。version は出ている応答の版 */
+const versionsOf = (view: CommentsView, version: number) => {
+  const approved = view.approved_versions ?? [];
+  return {
+    approved,
+    latest: approved.length === 0 ? version : Math.max(...approved),
+    previous: approved.length < 2 ? null : approved[approved.length - 2]!,
+  };
+};
+
+/** 読む版を選ぶ欄。最新を選んだら undefined を渡す */
+const VersionSelect = ({
+  approved,
+  version,
+  latest,
+  onSelect,
+}: {
+  approved: number[];
+  version: number;
+  latest: number;
+  onSelect: (version: number | undefined) => void;
+}) => (
+  <label>
+    版
+    <select
+      aria-label="版"
+      value={String(version)}
+      onChange={(e) => {
+        const n = Number(e.target.value);
+        onSelect(n === latest ? undefined : n);
+      }}
+    >
+      {approved.map((n) => (
+        <option key={n} value={String(n)}>
+          {n === latest ? `版 ${n}（最新）` : `版 ${n}`}
+        </option>
+      ))}
+    </select>
+  </label>
+);
+
+/** 読み終えた1つの版のコメントと、書く欄 */
+const VersionComments = ({
+  token,
+  ecuId,
+  role,
+  store,
+  view,
+  version,
+  old,
+  ecu,
+  retry,
+  onSelect,
+  send,
+}: {
+  token: string;
+  ecuId: number;
+  role: string;
+  store: PendingTexts;
+  view: CommentsView;
+  version: number;
+  /** 前の版。読むだけ（書く欄を出さない） */
+  old: boolean;
+  /** どの ECU のコメントか */
+  ecu: ReactNode;
+  /** 読み直すボタンと、失敗の理由 */
+  retry: ReactNode;
+  onSelect: (version: number | undefined) => void;
+  send: (comment: CommentIn) => Promise<void>;
+}) => {
+  const { items } = view;
+  // 書けるのは最新の承認済みの版だけなので、ほかの版の書きかけは欄に入れない
+  const { approved, latest, previous } = versionsOf(view, version);
+  const targetOf = (c: CommentOut) => {
+    if (c.kind !== "question") return undefined;
+    if (c.item_id === null) return WHOLE_ECU;
+    return items.find((i) => i.id === c.item_id)?.title ?? "不明な対策項目";
+  };
+
+  const questions = view.threads.filter((t) => t.kind === "question");
+
+  return (
+    <section>
+      <h3>{`版 ${version} のコメント`}</h3>
+      {ecu}
+      {approved.length > 1 && (
+        <VersionSelect
+          approved={approved}
+          version={version}
+          latest={latest}
+          onSelect={onSelect}
+        />
+      )}
+      {old && <p>前の版は読むだけです（コメントは最新の版に書きます）</p>}
+      {/* メーカーには、最新の版と1つ前の版の差分も出す */}
+      {OEM_ROLES.has(role) && previous !== null && (
+        <VersionDiff
+          token={token}
+          ecuId={ecuId}
+          before={previous}
+          after={latest}
+          caption={`版 ${previous} と版 ${latest} の差分`}
+        />
+      )}
+      {retry}
+      {view.threads.length === 0 && <p>コメントはありません</p>}
+      <ul>
+        {view.threads.map((t) => (
+          <li key={t.id}>
+            <Item comment={t} target={targetOf(t)} />
+            <ul>
+              {t.answers.map((a) => (
+                <li key={a.id}>
+                  <Item comment={a} />
+                </li>
+              ))}
+            </ul>
+            {!old && role === "approver" && t.kind === "question" && (
+              <Writer
+                store={store}
+                slot={{ kind: "answer", ecuId, version, questionId: t.id }}
+                label="回答"
+                button="回答する"
+                about={`質問${questions.indexOf(t) + 1}「${headOf(t.body)}」`}
+                onSend={(body) =>
+                  send({ kind: "answer", parent_id: t.id, body })
+                }
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+      {!old && role === "reviewer" && (
+        // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
+        <Writer
+          key={version}
+          store={store}
+          slot={{ kind: "question", ecuId, version }}
+          label="質問"
+          button="質問する"
+          items={items}
+          onSend={(body, itemId) =>
+            send({
+              kind: "question",
+              version,
+              body,
+              ...(itemId === null ? {} : { item_id: itemId }),
+            })
+          }
+        />
+      )}
+      <LeftTexts
+        store={store}
+        latest={latest}
+        isLeft={({ slot }) =>
+          slot.ecuId === ecuId &&
+          slot.kind !== "reason" &&
+          slot.version !== latest
+        }
+      />
+    </section>
+  );
+};
+
 /** ECU のコメント（質問・回答・修正依頼）。サプライヤとメーカーの両方が使う。
  *  どの ECU を見せるか・だれが書けるかは API が決める。画面は欄を出し分けるだけ。
  *  人・ECU が変わったら、呼ぶ側が key を変えて作り直す（前のコメントを残さない） */
@@ -235,17 +399,6 @@ export const Comments = ({
         {retry}
       </section>
     );
-  const { version, items } = view;
-  const approved = view.approved_versions ?? [];
-  const latest = approved.length === 0 ? version : Math.max(...approved);
-  // 前の版は読むだけ（書く欄を出さない）。選んだ版ではなく、出ている応答の選び方で決める
-  const old = shown !== undefined;
-  const previous = approved.length < 2 ? null : approved[approved.length - 2]!;
-  const targetOf = (c: CommentOut) => {
-    if (c.kind !== "question") return undefined;
-    if (c.item_id === null) return WHOLE_ECU;
-    return items.find((i) => i.id === c.item_id)?.title ?? "不明な対策項目";
-  };
 
   const send = async (comment: CommentIn) => {
     try {
@@ -260,100 +413,21 @@ export const Comments = ({
     }
     setReload((n) => n + 1);
   };
-  // 最新の承認済みの版。書けるのはこの版だけなので、ほかの版の書きかけは欄に入れない
-  const newest = latest ?? version;
-  const questions = view.threads.filter((t) => t.kind === "question");
 
   return (
-    <section>
-      <h3>{`版 ${version} のコメント`}</h3>
-      {ecu}
-      {approved.length > 1 && (
-        <label>
-          版
-          <select
-            aria-label="版"
-            value={String(version)}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              setSelected(n === latest ? undefined : n);
-            }}
-          >
-            {approved.map((n) => (
-              <option key={n} value={String(n)}>
-                {n === latest ? `版 ${n}（最新）` : `版 ${n}`}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {old && <p>前の版は読むだけです（コメントは最新の版に書きます）</p>}
-      {/* メーカーには、最新の版と1つ前の版の差分も出す */}
-      {OEM_ROLES.has(role) && previous !== null && latest !== null && (
-        <VersionDiff
-          token={token}
-          ecuId={ecuId}
-          before={previous}
-          after={latest}
-          caption={`版 ${previous} と版 ${latest} の差分`}
-        />
-      )}
-      {retry}
-      {view.threads.length === 0 && <p>コメントはありません</p>}
-      <ul>
-        {view.threads.map((t) => (
-          <li key={t.id}>
-            <Item comment={t} target={targetOf(t)} />
-            <ul>
-              {t.answers.map((a) => (
-                <li key={a.id}>
-                  <Item comment={a} />
-                </li>
-              ))}
-            </ul>
-            {!old && role === "approver" && t.kind === "question" && (
-              <Writer
-                store={store}
-                slot={{ kind: "answer", ecuId, version, questionId: t.id }}
-                label="回答"
-                button="回答する"
-                about={`質問${questions.indexOf(t) + 1}「${headOf(t.body)}」`}
-                onSend={(body) =>
-                  send({ kind: "answer", parent_id: t.id, body })
-                }
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-      {!old && role === "reviewer" && (
-        // 版が変わったら作り直す（前の版について書いた質問を、新しい版に送らない）
-        <Writer
-          key={version}
-          store={store}
-          slot={{ kind: "question", ecuId, version }}
-          label="質問"
-          button="質問する"
-          items={items}
-          onSend={(body, itemId) =>
-            send({
-              kind: "question",
-              version,
-              body,
-              ...(itemId === null ? {} : { item_id: itemId }),
-            })
-          }
-        />
-      )}
-      <LeftTexts
-        store={store}
-        latest={newest}
-        isLeft={({ slot }) =>
-          slot.ecuId === ecuId &&
-          slot.kind !== "reason" &&
-          slot.version !== newest
-        }
-      />
-    </section>
+    <VersionComments
+      token={token}
+      ecuId={ecuId}
+      role={role}
+      store={store}
+      view={view}
+      version={view.version}
+      // 選んだ版ではなく、出ている応答の選び方で決める
+      old={shown !== undefined}
+      ecu={ecu}
+      retry={retry}
+      onSelect={setSelected}
+      send={send}
+    />
   );
 };
