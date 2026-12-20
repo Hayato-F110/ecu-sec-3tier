@@ -1,9 +1,8 @@
 // SessionStart・PostToolUse（Bash）の Hook：元の場所（CLAUDE_PROJECT_DIR。Hook が動く場所）の HEAD が origin/main を
 // 含まない（古い版を取り出している）なら、追加の文脈（additionalContext）で Claude に知らせる。止めはしない。
-// 理由：2026-12-09 に、テストのために元の場所で古い版（a4f4d05）を取り出し、Hook も古い版に戻って、
-//       main にマージ済みの guard-jira-fields の直しが効かずに止められた（SC3-82 の調べ）。
-//       取り出し自体はテストに要る（作業場所には環境変数のファイルがない）ので、止めずに気づける形にした
-//       （2026-12-10 にオーナーが案 A を承認）。
+// 理由：テストのために元の場所で古い版を取り出すと、Hook も古い版に戻り、
+//       main にマージ済みの Hook の直しが効かずに止められることがある。
+//       取り出し自体はテストに要る（作業場所には環境変数のファイルがない）ので、止めずに気づける形にした。
 // 入力と出力の形は https://code.claude.com/docs/en/hooks で確かめた（exit 0 の標準エラーは Claude に見えない。
 // additionalContext は hookSpecificOutput に入れる）。
 // 見ないもの：origin/main がない・Git でない場所（何も出さない）。origin/main は手元の記録で比べる（fetch はしない）。
@@ -32,7 +31,7 @@ const staleState = (root) => {
   return {
     key: `${name}:${head}:${main}`,
     warning:
-      `注意（SC3-82）：元の場所（${root}）が origin/main（${main}）より古い版（${head}）です。` +
+      `注意：元の場所（${root}）が origin/main（${main}）より古い版（${head}）です。` +
       "Hook は元の場所のファイルで動くので、main にマージ済みの Hook の直しが効いていません。" +
       `テストが終わったら、元の場所で最新にします（${fix}）。`,
   };
