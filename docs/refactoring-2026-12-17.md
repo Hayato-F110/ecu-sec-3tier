@@ -418,6 +418,8 @@
 | PR | 観点 | 直したファイル | 直さなかったファイルと理由 |
 | --- | --- | --- | --- |
 | 1-1 | 13（ライセンス） | `LICENSE`（新しく作った）、`README.md`（ライセンスの節と、外から持ってきたものの条件） | 外から持ってきたもの（スクラムガイドの写し、パスワードの一覧）は、元のライセンスのまま |
+| 1 | 2（経緯）・4（長さ） | `docs/design-decisions.md`（758行）を、目次とテーマ別の6ファイル（`docs/design/`）に分けた。`docs/claude-setup.md`・`SECURITY.md`・`docs/assurance/` の見出しと説明から経緯を外した（[PR #193](https://github.com/Hayato-F110/ecu-sec-3tier/pull/193)） | `docs/assurance/` の証拠の日付・コミットは、記録そのものなので残した。`docs/spec.md`・`docs/dynamodb-design.md` は未着手 |
+| 1 | 2（経緯） | `CLAUDE.md`（28か所）。決めた日と課題番号を外し、理由だけを残した。決まりを変えるときにオーナーの承認が要ることは、先頭の1文にまとめた | エピック・ストーリーのキーと、キーの書き方の例（このプロジェクトの作業で使う） |
 | 2 | 2（経緯） | `backend/app/` の28ファイルと `backend/Dockerfile`・`backend/pyproject.toml`。課題番号・レビューの回・決めた日・守りの決まりの番号を消し、理由だけを残した | `backend/alembic/versions/` は、DB に適用した順の記録なので変えない。`dynamo_*.py` の K1〜K7 は、`docs/dynamodb-design.md` の表を指すので残し、そのことを先頭に書いた |
 | 2 | 3（コメント） | `repository.py`・`dynamo_repository.py`・`seed.py`・`schemas.py`・`api/master.py` に、区切りの見出しと「なぜか」を足した | 名前だけで意味が分かる短い関数・入れ物の定義が並ぶ所には足さない |
 | 2 | 4（長さ） | なし | `db_roles.py` の `verify`・`set_role`、`seed.py` の `seed` などは、上から順に1回だけ流す手順なので分けない。`repository.py`・`dynamo_repository.py` は、同じ関数の組を1つのファイルで見比べるので分けない |
@@ -425,5 +427,6 @@
 | 2 | 6（古い記述） | `repository.py`（「今は PostgreSQL 用だけ」）、`models.py`（「Day 6 から」）、`config.py`・`origin_verify.py`（「今までどおり」） | — |
 | 3 | 2（経緯）・4（長さ） | `frontend/src/` の経緯の記述を消した。`AssessmentForm.tsx`（645行）を、`AssessmentForm.tsx`（流れ）・`AssessmentParts.tsx`（入力の表と知らせ）・`assessmentRows.ts`（画面を含まない計算）に分けた（[PR #207](https://github.com/Hayato-F110/ecu-sec-3tier/pull/207)） | `api.ts`（約600行）は分けない。API を呼ぶ関数と応答の型を、`backend/app/schemas.py` と1対1で見比べるため |
 | 4 | 2（経緯） | `infra/` の `.tf`・テスト・`user_data.sh.tftpl`、`.github/workflows/`・`tools/ci/`・`docker-compose.yml` の説明の文。CI の手順の名前2つ（`tests/ci/ci.expected.json` に写した）（[PR #206](https://github.com/Hayato-F110/ecu-sec-3tier/pull/206)） | セキュリティグループの `description`（変えると AWS 上で作り直しになる）、`dependabot.yml` の課題番号（PR の題名に使う） |
-| 5 | 2（経緯） | Hook のうち、`answer-in-final`・`guard-aws-cost`・`guard-commit`・`guard-done-evidence`・`guard-jira-fields`・`guard-long-foreground`・`guard-merge-head`・`protect-secrets`・`main-checkout-stale`・`review-before-pr` のコメントと説明の文。`main-checkout-stale`・`guard-done-evidence` は、画面に出す文の課題番号も消した | スキルと `CLAUDE.md` は未着手。残した課題番号：`answer-first`（テストの一覧へのリンク）、`no-idle-stop`（受け入れた残るリスクの記録の場所と、キーの形の例）、`guard-aws-cost`（設計案へのリンク）、`guard-done-evidence`・`review-before-pr`・`protect-secrets`（キーやフォルダ名の例） |
+| 5 | 2（経緯） | Hook のうち、`answer-in-final`・`guard-aws-cost`・`guard-commit`・`guard-done-evidence`・`guard-jira-fields`・`guard-long-foreground`・`guard-merge-head`・`protect-secrets`・`main-checkout-stale`・`review-before-pr` のコメントと説明の文。`main-checkout-stale`・`guard-done-evidence` は、画面に出す文の課題番号も消した | 残した課題番号：`answer-first`（テストの一覧へのリンク）、`no-idle-stop`（受け入れた残るリスクの記録の場所と、キーの形の例）、`guard-aws-cost`（設計案へのリンク）、`guard-done-evidence`・`review-before-pr`・`protect-secrets`（キーやフォルダ名の例） |
+| 5 | 2（経緯） | スキル7本（`.claude/skills/` の42か所）。決めた日・課題番号・過去の出来事を外し、一般的な理由に言いかえた。手順の中身は変えていない | `story` の、課題キーとフォルダ名の書き方の例（2か所） |
 | 6 | 2（経緯） | `backend/tests/`・`frontend/src/` のテスト・`tests/`（hooks・ci・compose・infra・docs・web）のコメントから、課題番号・レビューの回・決めた日を外した。テストの中身（期待する値）は変えていない | テストの先頭の1行（D2）。`tests/` と画面のテストの題名にある番号（172件）は、D2 の対象がコメントなので残した。題名を変えると、前の CI の記録と名前で比べられなくなる。Hook に渡す見本の入力の課題キーも残した |
