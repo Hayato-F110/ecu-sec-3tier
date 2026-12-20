@@ -34,8 +34,13 @@ line-length = 100
 target-version = "py314"
 
 [tool.ruff.lint]
-# E・F：基本の誤り、I：import の並び、B：よくある不具合、UP：古い書き方、S：セキュリティ
-select = ["E", "F", "I", "B", "UP", "S"]
+# E・F：基本の誤り、I：import の並び、B：よくある不具合、UP：古い書き方、S：セキュリティ、
+# C901：1つの関数の分かれ道が多すぎないか（超えたら、役割ごとに分ける。分けると読みにくくなるなら、
+# その行に理由と noqa を書く）
+select = ["E", "F", "I", "B", "UP", "S", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.isort]
 # backend/alembic/ フォルダ（変更履歴）と、外部の部品の alembic を取り違えないように
