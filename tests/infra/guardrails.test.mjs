@@ -231,8 +231,18 @@ const splitAtClose = (text, start) => {
   return end === -1 ? null : { inner: text.slice(start + 1, end), rest: text.slice(end + 1) };
 };
 
+/** いちばん外側に、式（かっこ）や ${…}・\ の入った文字列で書いたキーがあるか。何というキーか読めないので止める */
+const hasComputedKey = (object) => {
+  const d = depths(object);
+  const k = kinds(object);
+  return [...object.matchAll(/(^|[,\n])\s*(\(|"[^"]*[\\$%])/g)].some(
+    (m) => d[m.index] === 0 && (m[1] === "" || k[m.index] === "c"),
+  );
+};
+
 /** { } の中の、いちばん外側にある「名前 = 値」の値から後ろ。ちょうど1つでなければ null */
 const valueOf = (object, name) => {
+  if (hasComputedKey(object)) return null;
   const d = depths(object);
   const found = [...object.matchAll(new RegExp(`(?<![\\w"-])("${name}"|${name})\\s*[=:]\\s*`, "g"))].filter(
     (m) => d[m.index] === 0,
@@ -464,6 +474,16 @@ const securityGroupRules = (text) =>
     }),
   );
 
+/** 種類・名前を引用符なしで書いたブロック。Terraform では有効だが、ほかの決まりは引用符つきの形で探すので、書き方を1つにする */
+const unquotedLabels = (text) => {
+  const k = kinds(text);
+  const strict = /^(resource\s+"[\w-]+"\s+"[\w-]+"|dynamic\s+"[\w-]+")\s*\{/;
+  return [...text.matchAll(/^[ \t]*(?=(resource|dynamic)\b(?!\s*[=.[]))/gm)]
+    .map((m) => m.index + m[0].length)
+    .filter((at) => k[at] === "c" && !strict.test(text.slice(at)))
+    .map(() => "resource・dynamic の種類と名前は、引用符を付けて書く");
+};
+
 /** ファイル1つの中身（コメントを消したもの）の決まり。ブロックの種類によらないもの */
 const textProblems = (text) => [
   ...Object.entries(FORBIDDEN)
@@ -488,6 +508,7 @@ const textProblems = (text) => [
     (type) => `${type}（役割への付け方は2つだけにする）`,
   ),
   ...securityGroupRules(text),
+  ...unquotedLabels(text),
 ];
 
 /** 全部のファイルをまとめて見る決まり（ファイルごとに見ると、別のファイルの2つ目などを見逃す） */
@@ -1104,6 +1125,9 @@ describe("別の書き方で通り抜けない", () => {
       1,
     ],
     ["A17 文が0個", BOTH, doc("[]"), 1],
+    ["A18 Action と同じキーを、式で書いて足す", BOTH, doc(`[${stmt('Action = ["ssm:GetParameter"], (local.key) = ["ssm:PutParameter"]')}]`), 1],
+    ["A18 Action と同じキーを、${…} の文字列で足す", BOTH, doc(`[${stmt('Action = ["ssm:GetParameter"], "${var.k}" = ["ssm:PutParameter"]')}]`), 1],
+    ["A18 Statement と同じキーを、式で書いて足す", BOTH, doc(`[${ok}]\n    (local.key) = local.more`), 1],
     ["A16 方針を merge で足す", BOTH, policy(`jsonencode(merge({ Statement = [${ok}] }, local.more))`), 1],
   ]);
 
@@ -1129,6 +1153,10 @@ describe("別の書き方で通り抜けない", () => {
           count("x.tf", `resource "${type}" "r" {\n  a = 1\n  ${text}\n}\n`, 1));
 
   run([
+    ["B10 引用符なしの dynamic", ["x.tf"], `resource "aws_security_group" "r" {\n  dynamic ingress {\n    for_each = [22]\n  }\n}\n`, 1],
+    ["B10 引用符なしの resource", ["x.tf"], "resource aws_nat_gateway n {\n}\n", 1],
+    ["B10 名前だけ引用符なしの resource", ["x.tf"], 'resource "aws_security_group" r {\n}\n', 1],
+    ["C2 heredoc の中の resource という言葉", ["x.tf"], 'locals {\n  a = <<-EOT\n    resource x\n  EOT\n}\n', 0],
     [
       "C2 関係のないブロック・方針",
       ["x.tf"],
