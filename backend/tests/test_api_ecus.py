@@ -89,19 +89,19 @@ def snapshot(s: Session) -> tuple:
     ]
     logs = s.scalar(select(func.count()).select_from(AuditLog))
     # コメントと既読も比べる（断られた修正依頼・コメントの投稿で、何も残らないことを
-    # 確かめる。SC3-15）
+    # 確かめる）
     cs = [
         (c.id, c.assessment_id, c.item_id, c.parent_id, c.author_id, c.kind, c.body)
         for c in s.scalars(select(Comment).order_by(Comment.id))
     ]
     reads = sorted(s.execute(select(CommentRead.user_id, CommentRead.comment_id)))
-    # 利用者と、版を保存した人も比べる（断られたユーザー管理で、何も変わらないこと。SC3-16）
+    # 利用者と、版を保存した人も比べる（断られたユーザー管理で、何も変わらないこと）
     us = [
         (u.id, u.company_id, u.email, u.password_hash, u.role, u.is_active)
         for u in s.scalars(select(User).order_by(User.id))
     ]
     editors = sorted(s.execute(select(AssessmentEditor.assessment_id, AssessmentEditor.user_id)))
-    # 会社・ECU・対策項目も比べる（断られた登録で、何も増えないこと。SC3-16 ②）
+    # 会社・ECU・対策項目も比べる（断られた登録で、何も増えないこと）
     masters = [
         (c.id, c.name, c.type) for c in s.scalars(select(Company).order_by(Company.id))
     ] + [
@@ -592,7 +592,7 @@ def test_db_conflict_while_creating_version_is_409(
     assert snapshot(api.session) == before
 
 
-# ---- レビュー2回目（2026-11-23）の指摘から足したテスト ----
+# ---- 入力の端の値、IP の形、確定の失敗 ----
 
 
 def test_lone_surrogate_in_evidence_is_422(api: Api) -> None:

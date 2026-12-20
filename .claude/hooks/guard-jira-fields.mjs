@@ -187,8 +187,7 @@ export const createInputOf = (toolName, toolInput) => {
 // 課題を作らないと discover で確かめた操作（名前に create と issue を含むが、課題は作らない）
 const NOT_CREATING = new Set(["createjiraissuelink", "createjiraissueremoteissuelink"]);
 /**
- * 汎用の書き込みで、課題を作るらしいが、確かめ方を知らない操作か（createJiraIssues など。読めないとして止める。
- * SC3-82 レビュー1回目の指摘6）
+ * 汎用の書き込みで、課題を作るらしいが、確かめ方を知らない操作か（createJiraIssues など。読めないとして止める）
  */
 const unknownCreate = (toolName, toolInput) => {
   if (!String(toolName ?? "").endsWith("__executeWrite")) return false;

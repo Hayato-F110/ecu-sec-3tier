@@ -1,7 +1,7 @@
 """設定のテスト（docs/test-plans/SC3-19.md の A2・A3）。
 
 A2：API の説明の画面（/docs・/redoc・/openapi.json）を設定で出さなくできる
-（SC3-37。AWS では出さない）。
+（AWS では出さない）。
 A3：DB への SSL の設定（AWS では verify-full。相手が本物の RDS かを証明書で確かめる）。
 """
 
@@ -19,9 +19,7 @@ CERT = "/etc/ecu-sec/rds-global-bundle.pem"
 
 @pytest.fixture(autouse=True)
 def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """環境変数に AWS 用の値（EC2 の上など）があっても、既定の確かめを変えない。
-
-    （レビュー1回目）"""
+    """環境変数に AWS 用の値（EC2 の上など）があっても、既定の確かめを変えない。"""
     for name in ("API_DOCS_ENABLED", "POSTGRES_SSLMODE", "POSTGRES_SSLROOTCERT"):
         monkeypatch.delenv(name, raising=False)
 
@@ -41,7 +39,7 @@ def db_settings(**values) -> DbSettings:
     return DbSettings(_env_file=None, **(base | values))  # pyright: ignore[reportCallIssue]
 
 
-# 接続の URL：API は API 用のユーザー（SC3-27）、移行（Alembic）などは持ち主
+# 接続の URL：API は API 用のユーザー、移行（Alembic）などは持ち主
 def api_url(**values):
     return settings(**values).app_database_url()
 
@@ -62,7 +60,7 @@ def test_docs_are_shown_by_default() -> None:
 
 
 def test_docs_can_be_hidden() -> None:
-    """AWS では出さない（SC3-37。2026-12-04 にオーナーが決めた）。死活確認はそのまま動く"""
+    """AWS では出さない（2026-12-04 にオーナーが決めた）。死活確認はそのまま動く"""
     with TestClient(create_app(settings(api_docs_enabled=False))) as client:
         for path in DOCS:
             assert client.get(path).status_code == 404, path
@@ -111,7 +109,7 @@ def test_verifying_modes_need_a_certificate(mode: str) -> None:
 def test_certificate_without_verifying_mode_is_rejected(mode: str | None) -> None:
     """証明書の場所だけを書いて、確かめる形（verify-ca・verify-full）を書き忘れたら断る。
 
-    書き忘れると libpq の既定（prefer）になり、相手を確かめずにつながる（レビュー1回目）"""
+    書き忘れると libpq の既定（prefer）になり、相手を確かめずにつながる"""
     with pytest.raises(ValidationError):
         settings(postgres_sslmode=mode, postgres_sslrootcert=CERT)
 
@@ -121,6 +119,6 @@ def test_unknown_ssl_mode_is_rejected(mode: str) -> None:
     """libpq の6つの値だけを許す（https://www.postgresql.org/docs/current/libpq-ssl.html ）。
 
     証明書は渡さない（渡すと「証明書だけで確かめる形がない」の確かめで落ち、6つに絞る守りを
-    外しても緑のままになる。レビュー2回目）"""
+    外しても緑のままになる）"""
     with pytest.raises(ValidationError, match="literal_error|Input should be"):
         settings(postgres_sslmode=mode)

@@ -44,7 +44,7 @@ class Api:
 
     client: Any  # fastapi.testclient.TestClient
     session: Session
-    # 今の保存先の読み書きの層を新しく作る（API が書いた結果をテストで読むときに使う。SC3-22）。
+    # 今の保存先の読み書きの層を新しく作る（API が書いた結果をテストで読むときに使う）。
     # 保存先が PostgreSQL ならテストの接続の上、DynamoDB ならテスト用の表
     repo: Callable[[], Any]
     backend: str = "postgres"

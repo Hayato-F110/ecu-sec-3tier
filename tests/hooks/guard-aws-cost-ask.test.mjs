@@ -116,7 +116,7 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
     assert.equal(planned.status, 0);
     assert.equal(planned.stdout, "");
   });
-  // ---- /code-review 1回目の指摘の直し（R1〜R9） ----
+  // ---- 見落としやすい書き方（R1〜R9） ----
   test("R1：閉じない引用符（コメントの don't など）のあとの呼び出しも見る", () => {
     const read = files({ "tmp/x/d.sh": `# don't run twice\nTF=${TF_BASH}\n"$TF" destroy -auto-approve\n` });
     assert.ok(ask("bash tmp/x/d.sh", read));
@@ -209,7 +209,7 @@ describe("guard-aws-cost：呼び方によらず確認を出す（SC3-79）", ()
     assert.ok(ask("terraform apply 2>tmp/e.log"));
     assert.ok(ask("terraform apply &>tmp/e.log"));
   });
-  // ---- /code-review 2回目の指摘の直し（S1〜S9） ----
+  // ---- 見落としやすい書き方の続き（S1〜S9） ----
   test("S1：値の分からない変数（$(…)・式）で呼ぶ変える操作は、確認を出す", () => {
     assert.ok(ask('TF="$(command -v terraform)"; "$TF" -chdir=x destroy -auto-approve'));
     assert.ok(ask('TF="$(which terraform)"\n"$TF" apply'));

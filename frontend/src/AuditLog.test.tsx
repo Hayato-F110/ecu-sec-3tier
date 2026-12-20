@@ -11,7 +11,7 @@ import { AuditLog } from "./AuditLog";
 import pageJson from "./fixtures/audit-logs.json";
 import { type Loose } from "./like";
 
-// docs/test-plans/SC3-16.md の画面 L1・L2。応答の形は、API の実際の応答（SC3-30）から取る
+// docs/test-plans/SC3-16.md の画面 L1・L2。応答の形は、API の実際の応答から取る
 const page = pageJson satisfies Loose<AuditLogPage> as AuditLogPage;
 const [unknownAction, withUser, withoutUser] = page.items;
 
