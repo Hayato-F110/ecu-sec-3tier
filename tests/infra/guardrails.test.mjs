@@ -73,7 +73,8 @@ export const kinds = (text) => {
       i += 1;
       inString();
     } else if (rest === "<<") {
-      const m = /^<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t]*\r?\n/.exec(text.slice(i));
+      // 印の名前は Terraform の名前と同じ文字（英字か _ で始まり、英数字・_・- が続く）
+      const m = /^<<-?([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n/.exec(text.slice(i));
       if (!m) {
         i += 1;
         continue;
@@ -294,6 +295,25 @@ const actionsOf = (statement) => {
   return actions.length > 0 && actions.every((a) => LITERAL.exec(a)?.[0] === a) ? actions : null;
 };
 
+// サーバーレスの Lambda の方針で、Resource に書いてよい形（名前の文字列で表を指すと、監査ログの表の確かめを通り抜けるため）。
+// ログの置き場所の「:*」は、rolePolicy で "LOG_STREAMS" に置き換えてから読む
+const SERVERLESS_RESOURCE =
+  /^(aws_dynamodb_table\.(main|audit)\.arn|"\$\{aws_dynamodb_table\.main\.arn\}\/index\/GSI\d+"|aws_ssm_parameter\.\w+\.arn|"LOG_STREAMS")$/;
+
+/** 文1つの Resource が、決まった形の参照1つか、その並び（1つ以上）か */
+const resourcesOk = (statement) => {
+  const value = valueOf(statement, "Resource");
+  if (value === null) return false;
+  if (value[0] !== "[") {
+    const single = /^[^,\r\n]*/.exec(value)[0].trim();
+    return SERVERLESS_RESOURCE.test(single);
+  }
+  const list = splitAtClose(value, 0);
+  if (list === null || !VALUE_END.test(list.rest)) return false;
+  const items = list.inner.split(",").map((r) => r.trim()).filter(Boolean);
+  return items.length > 0 && items.every((r) => SERVERLESS_RESOURCE.test(r));
+};
+
 /** 方針を、文1つずつの { statement, actions } にする。1つでも読めなければ null */
 const readPolicy = (body) => {
   const read = statementsOf(body)?.map((statement) => ({ statement, actions: actionsOf(statement) }));
@@ -366,8 +386,10 @@ const lambdaPolicy = (read) => {
     .filter(({ statement }) => /aws_dynamodb_table\.audit\b/.test(statement))
     .map(({ actions }) => actions.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a)))
     .filter((bad) => bad.length > 0);
+  const badResources = read.filter(({ statement }) => !resourcesOk(statement)).length;
   return [
     ...when(extra.length > 0, `Lambda の役割に、API が使わない操作（${extra.join("・")}）`),
+    ...when(badResources > 0, `Lambda の役割の Resource が決まった参照の形でない文が ${badResources} 個`),
     ...audit.map((bad) => `監査ログの表に、追加と読み取りのほかの操作（${bad.join("・")}）`),
   ];
 };
@@ -376,6 +398,8 @@ const lambdaPolicy = (read) => {
 const rolePolicy = (b, { serverless }) => {
   // ログの置き場所の中の流れ（log stream）を指す「:*」だけは、サーバーレスで許す（名前は Lambda が付ける）
   const checked = serverless ? b.replaceAll(/"\$\{aws_cloudwatch_log_group\.\w+\.arn\}:\*"/g, '"LOG_STREAMS"') : b;
+  // \ で始まる書き方（"\u002a" は * と同じ）は、読み替えずに止める
+  if (checked.includes("\\")) return ["IAM の方針の文字列に \\ がある（\\u002a などの別の書き方）"];
   if (/"\*"|ssm:\*|"kms:|"iam:/.test(checked)) return ["IAM の方針に * ・ssm:* ・kms・iam"];
   // ワイルドカード（ssm:Get* など）・Not で始まる書き方・GetParameter でない action も止める
   if (/\*|\bNot(Action|Resource|Principal)\b/.test(checked)) return ["IAM の方針にワイルドカードか NotAction などがある"];
@@ -434,7 +458,12 @@ const BLOCK_RULES = [
   ],
   [
     "aws_iam_role_policy_attachment",
-    (b) => when(!b.includes(`"${SSM_CORE}"`), "AmazonSSMManagedInstanceCore でない管理ポリシー"),
+    // 値の全体が許した名前の行だけを通す（条件の式などで、許した名前を片方に入れる書き方を止める）
+    (b) =>
+      when(
+        !new RegExp(`^\\s*policy_arn\\s*=\\s*"${SSM_CORE.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}"\\s*$`, "m").test(b),
+        "AmazonSSMManagedInstanceCore でない管理ポリシー",
+      ),
   ],
   // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
   [
@@ -1190,4 +1219,93 @@ resource "aws_s3_bucket_policy" "b" {
       0,
     ],
   ]);
+});
+
+// 残りの抜け4つ（一覧：docs/test-plans/SC3-102.md）
+describe("別の書き方で通り抜けない（残りの4つ）", () => {
+  const CLASSIC = "classic/iam.tf";
+  const SERVERLESS = "serverless/lambda.tf";
+  const BOTH = [CLASSIC, SERVERLESS];
+  const ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess";
+  const attach = (value) => `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = ${value}\n}\n`;
+  const policy = (statements) =>
+    `resource "aws_iam_role_policy" "p" {\n  role = aws_iam_role.app.id\n  policy = jsonencode({\n    Version = "2012-10-17"\n    Statement = [\n${statements}\n    ]\n  })\n}\n`;
+  const stmt = (actions, resource) => `      { Effect = "Allow", Action = [${actions}], Resource = ${resource} },`;
+  // 今の infra/serverless/lambda.tf と同じ形の4つの文
+  const MAIN = stmt('"dynamodb:GetItem", "dynamodb:UpdateItem"', '[aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/GSI1", "${aws_dynamodb_table.main.arn}/index/GSI2"]');
+  const AUDIT = stmt('"dynamodb:PutItem", "dynamodb:Query"', "[aws_dynamodb_table.audit.arn]");
+  const SSM = stmt('"ssm:GetParameter"', "[aws_ssm_parameter.jwt_secret.arn, aws_ssm_parameter.origin_verify.arn]");
+  const LOGS = stmt('"logs:CreateLogStream", "logs:PutLogEvents"', '["${aws_cloudwatch_log_group.api.arn}:*"]');
+  const lambda = (...more) => policy([MAIN, AUDIT, SSM, LOGS, ...more].join("\n"));
+  const count = (path, text, expected) => {
+    const found = problems({ [path]: text });
+    assert.equal(found.length, expected, found.join("\n") || "違反なし");
+  };
+  const run = (cases) => {
+    for (const [name, paths, text, expected] of cases)
+      for (const path of paths) it(`${name}（${path}）：違反 ${expected}`, () => count(path, text, expected));
+  };
+
+  run([
+    // 1. policy_arn は、許した名前を値の全体として書いたときだけ通す
+    ["P1 許した名前だけ", [CLASSIC], attach(`"${SSM_CORE}"`), 0],
+    ["P2 条件の式で、許した名前が後ろ", [CLASSIC], attach(`var.admin ? "${ADMIN}" : "${SSM_CORE}"`), 1],
+    ["P3 条件の式で、許した名前が前", [CLASSIC], attach(`var.ok ? "${SSM_CORE}" : "${ADMIN}"`), 1],
+    ["P4 管理者の名前", [CLASSIC], attach(`"${ADMIN}"`), 1],
+    ["P5 ${…} を前に足す", [CLASSIC], attach(`"\${var.prefix}${SSM_CORE}"`), 1],
+    ["P5 local で渡す", [CLASSIC], attach("local.arn"), 1],
+    [
+      "P6 ほかの属性に許した名前がある",
+      [CLASSIC],
+      `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${ADMIN}"\n  # "${SSM_CORE}"\n  depends_on = [terraform_data.x] # "${SSM_CORE}"\n}\nresource "terraform_data" "x" {\n  input = "${SSM_CORE}"\n}\n`,
+      1,
+    ],
+    // 2. サーバーレスの方針の Resource は、決まった参照の形だけ
+    ["R5 今の方針と同じ形", [SERVERLESS], lambda(), 0],
+    [
+      "R1 監査ログの表を名前の文字列で指して書き換える",
+      [SERVERLESS],
+      lambda(stmt('"dynamodb:UpdateItem"', '["${aws_dynamodb_table.main.arn}-audit"]')),
+      1,
+    ],
+    ["R2 Resource が変数", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "var.arns")), 1],
+    ["R2 Resource が関数", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "concat([aws_dynamodb_table.main.arn], var.more)")), 1],
+    ["R3 許していない参照を1つ足す", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "[aws_dynamodb_table.main.arn, aws_dynamodb_table.other.arn]")), 1],
+    ["R4 角かっこなしの参照1つ", [SERVERLESS], lambda(stmt('"dynamodb:Query"', "aws_dynamodb_table.audit.arn")), 0],
+    ["R6 Resource が空", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "[]")), 1],
+    ["R6 Resource がない", [SERVERLESS], lambda('      { Effect = "Allow", Action = ["dynamodb:GetItem"] },'), 1],
+    ["R6 Resource のあとに取り出しの式", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "[aws_dynamodb_table.main.arn][var.n]")), 1],
+    ["R7 従来型の Resource は今までどおり", [CLASSIC], policy(stmt('"ssm:GetParameter"', "[aws_ssm_parameter.db.arn]")), 0],
+    // 4. 方針の文字列に \ があれば違反
+    ["E1 Resource に \\u002a", BOTH, policy(stmt('"ssm:GetParameter"', '["\\u002a"]')), 1],
+    ["E2 Action に \\u0050", BOTH, policy(stmt('"ssm:Get\\u0050arameter"', "[aws_ssm_parameter.db.arn]")), 1],
+    ["E3 Resource に \\*", BOTH, policy(stmt('"ssm:GetParameter"', '["arn:aws:ssm:x:1:parameter/\\*"]')), 1],
+    ["E4 \\ のない方針", BOTH, policy(stmt('"ssm:GetParameter"', "[aws_ssm_parameter.db.arn]")), 0],
+    ["C2 方針でないブロックの \\", ["x.tf"], 'locals {\n  a = "x\\\\y"\n}\nresource "aws_lambda_function" "f" {\n  description = "a\\"b"\n}\n', 0],
+  ]);
+
+  // 3. 印に - を含む heredoc を正しく読む（読み違えると、後ろのブロックが検査から消える）
+  const after = 'resource "aws_instance" "app" {\n  key_name = "k"\n  lifecycle {\n    replace_triggered_by = [aws_db_instance.main.id]\n  }\n}\n';
+  const heredoc = (open, close, body = '  { "a": "}" }') => `locals {\n  a = ${open}\n${body}\n${close}\n}\n${after}`;
+  const sshKey = (text) => problems({ "x.tf": text }).filter((p) => p.includes("SSH の鍵の組"));
+  it("H1 印に - を含む heredoc のあとのブロックを見逃さない", () =>
+    assert.equal(sshKey(heredoc("<<END-POLICY", "END-POLICY")).length, 1));
+  it("H1 印に - を含む heredoc の中の引用符1つは、後ろのブロックを隠さない", () =>
+    assert.equal(sshKey(heredoc("<<END-POLICY", "END-POLICY", '  say "hi')).length, 1));
+  it("H2 今まで読めていた印（END_POLICY・EOT）", () => {
+    assert.equal(sshKey(heredoc("<<END_POLICY", "END_POLICY")).length, 1);
+    assert.equal(sshKey(heredoc("<<EOT", "EOT")).length, 1);
+  });
+  it("H3 - や数字で始まる印は heredoc と読まない", () => {
+    const k = kinds("a = <<-1X\nb\n");
+    assert.equal(k[k.length - 2], "c");
+  });
+  it("H4 前の空白を許す形（<<-）で、印に - を含む", () =>
+    assert.equal(sshKey(heredoc("<<-END-POLICY", "    END-POLICY")).length, 1));
+  it("H4 印に - を含む heredoc の中身は文字列", () => {
+    const text = "a = <<END-X\n#y\nEND-X\nb = 1\n";
+    const k = kinds(text);
+    assert.equal(k[text.indexOf("#y")], "s");
+    assert.equal(k[text.indexOf("b = 1")], "c");
+  });
 });
