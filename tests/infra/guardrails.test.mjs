@@ -459,11 +459,18 @@ const BLOCK_RULES = [
   [
     "aws_iam_role_policy_attachment",
     // 値の全体が許した名前の行だけを通す（条件の式などで、許した名前を片方に入れる書き方を止める）
-    (b) =>
-      when(
-        !new RegExp(`^\\s*policy_arn\\s*=\\s*"${SSM_CORE.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}"\\s*$`, "m").test(b),
+    // 文字列・heredoc の中や、中のブロックに書いた同じ形の行は数えない（コードで、いちばん外側の1つだけを読む）
+    (b) => {
+      const d = depths(b);
+      const k = kinds(b);
+      const found = [...b.matchAll(/(?<![\w"-])policy_arn\s*=\s*/g)].filter((m) => d[m.index] === 0 && k[m.index] === "c");
+      const value = found.length === 1 ? b.slice(found[0].index + found[0][0].length) : "";
+      const allowed = `"${SSM_CORE}"`;
+      return when(
+        !(value.startsWith(allowed) && VALUE_END.test(value.slice(allowed.length))),
         "AmazonSSMManagedInstanceCore でない管理ポリシー",
-      ),
+      );
+    },
   ],
   // G1：CloudFront のアクセスの記録は S3 に溜まり、消し残しと費用になる
   [
@@ -1258,6 +1265,18 @@ describe("別の書き方で通り抜けない（残りの4つ）", () => {
       "P6 ほかの属性に許した名前がある",
       [CLASSIC],
       `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${ADMIN}"\n  # "${SSM_CORE}"\n  depends_on = [terraform_data.x] # "${SSM_CORE}"\n}\nresource "terraform_data" "x" {\n  input = "${SSM_CORE}"\n}\n`,
+      1,
+    ],
+    [
+      "P7 許した名前の行を heredoc の中に書く（レビューのあとに追加）",
+      [CLASSIC],
+      `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${ADMIN}"\n  lifecycle {\n    precondition {\n      condition     = true\n      error_message = <<EOT\npolicy_arn = "${SSM_CORE}"\nEOT\n    }\n  }\n}\n`,
+      1,
+    ],
+    [
+      "P7 許した名前の行を、いちばん外側の heredoc の中に書く（レビューのあとに追加）",
+      [CLASSIC],
+      `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${ADMIN}"\n  x = <<EOT\npolicy_arn = "${SSM_CORE}"\nEOT\n}\n`,
       1,
     ],
     // 2. サーバーレスの方針の Resource は、決まった参照の形だけ
