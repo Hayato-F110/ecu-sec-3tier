@@ -6,15 +6,15 @@ description = "ECU セキュリティ対策状況の管理システムの API（
 requires-python = ">=3.14"
 dependencies = [
     "alembic==1.20.1",
-    "boto3==1.44.23",
-    "fastapi==0.167.0",
+    "boto3==1.45.3",
+    "fastapi==0.168.3",
     "mangum==0.22.0",
     "psycopg[binary]==3.3.10",
     "pwdlib[bcrypt]==0.4.2",
     "pydantic-settings==2.16.4",
     "pyjwt==2.15.1",
     "sqlalchemy==2.1.10",
-    "uvicorn==0.56.0",
+    "uvicorn==0.58.0",
 ]
 
 [tool.uv]
@@ -57,6 +57,6 @@ known-first-party = ["app", "tests"]
 dev = [
     "httpx2==2.18.1",
     "pytest>=9.2.0",
-    "pyyaml==6.0.4",
+    "pyyaml==6.0.5",
     "ruff>=0.17.6",
 ]
