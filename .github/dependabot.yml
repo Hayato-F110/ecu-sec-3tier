@@ -1,6 +1,6 @@
 # Dependabot に、依存の新しい版を見張らせ、更新の PR を作らせる。
 # 書き方：https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
-# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから書く（対象のファイルがないフォルダを書くと、その実行は失敗する。SC3-87）。
+# 各層を作った日に、そのフォルダ（backend・frontend・infra）がそろってから書く（対象のファイルがないフォルダを書くと、その実行は失敗する）。
 version: 2 # 設定ファイルの書式の版（常に 2）
 updates:
   - package-ecosystem: "uv" # backend の pyproject.toml と uv.lock
@@ -69,7 +69,7 @@ updates:
     commit-message:
       prefix: "SC3-89"
 
-  # Terraform のプロバイダ：従来型・サーバーレスと、画面と API の入口の部品（SC3-23）。3つの lock file は同じ版にそろえる（tests/infra の検査）ので、
+  # Terraform のプロバイダ：従来型・サーバーレスと、画面と API の入口の部品。3つの lock file は同じ版にそろえる（tests/infra の検査）ので、
   # 1つの依存の更新を、3つのフォルダで1つの PR にする（group-by: dependency-name。フォルダごとに別の PR だと、どれも検査で赤になる）。
   # 確かめられなかったこと：資料は group-by を使える仕組みを並べておらず、terraform で効くかは書いていない。別々の PR が来たら、
   # 1つの PR に、残りの2つのフォルダの lock file の更新（terraform providers lock）を足してからマージする
