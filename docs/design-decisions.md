@@ -58,9 +58,12 @@
 |  | [秘密の印は、1つの番号で3か所を一緒に作り直す](design/network-and-aws.md#秘密の印は1つの番号で3か所を一緒に作り直す) |
 |  | [画面と API の入口を、従来型とサーバーレスの共通の部品にする](design/network-and-aws.md#画面と-api-の入口を従来型とサーバーレスの共通の部品にする) |
 |  | [Lambda は VPC に入れず、鍵は環境変数に置かずに SSM から読む](design/network-and-aws.md#lambda-は-vpc-に入れず鍵は環境変数に置かずに-ssm-から読む) |
+|  | [IAM の方針の「対象」は、決まった参照の形だけを許す（Terraform のファイルの検査）](design/network-and-aws.md#iam-の方針の対象は決まった参照の形だけを許すterraform-のファイルの検査) |
 | [テスト・CI・開発の道具](design/development.md) | [GitHub Actions でテストを自動で流し、CI には最小の権限だけを渡す](design/development.md#github-actions-でテストを自動で流しci-には最小の権限だけを渡す) |
 |  | [依存とイメージの脆弱性の検査は、別の CI にし、赤でも前からあるものはマージを止めない](design/development.md#依存とイメージの脆弱性の検査は別の-ci-にし赤でも前からあるものはマージを止めない) |
 |  | [土台のイメージに古いまま入っている OS の部品は、Dockerfile で直った版へ上げるだけにする](design/development.md#土台のイメージに古いまま入っている-os-の部品はdockerfile-で直った版へ上げるだけにする) |
 |  | [画面のテストの見本は、API の実際の応答から作る](design/development.md#画面のテストの見本はapi-の実際の応答から作る) |
 |  | [同じ API のテストを、PostgreSQL と DynamoDB の両方で流す](design/development.md#同じ-api-のテストをpostgresql-と-dynamodb-の両方で流す) |
 |  | [Hook のレビューの時刻は、呼び出しではなく結果の時刻で git と比べる](design/development.md#hook-のレビューの時刻は呼び出しではなく結果の時刻で-git-と比べる) |
+|  | [1つの関数の分かれ道は10までにし、静的解析で戻らないようにする](design/development.md#1つの関数の分かれ道は10までにし静的解析で戻らないようにする) |
+|  | [直した版がない部品の脆弱性は、公式のイメージの更新を待つ](design/development.md#直した版がない部品の脆弱性は公式のイメージの更新を待つ) |

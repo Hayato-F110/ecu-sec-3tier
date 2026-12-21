@@ -257,3 +257,24 @@
 - **外すと落ちるテスト**：`backend/tests/test_lambda_handler.py` の `test_jwt_key_is_read_from_ssm`（実装の前に落ちることを確かめた）。`infra/serverless/tests/serverless.tftest.hcl` の `lambda_settings`（VPC に入れない・環境変数に `JWT_SECRET_KEY` がない）
 - **車載ソフト開発に例えると**：鍵をソフトの中に書かず、HSM（鍵を守る専用の回路）に置き、起動のときに鍵の番号で使う
 - **ISO/SAE 21434・TARA**：鍵の機密性（鍵の管理）。費用の面では、常に動いているもの（NAT Gateway）を作らない
+
+## IAM の方針の「対象」は、決まった参照の形だけを許す（Terraform のファイルの検査）
+
+- **判断**：Terraform のファイルの検査（`tests/infra/guardrails.test.mjs`）で、IAM の方針の `Resource`（権限を使ってよい相手）は、決まった参照の形だけを許す。サーバーレスは DynamoDB の2つの表・その索引・SSM のパラメータ・ログの置き場所、従来型は SSM のパラメータだけ。変数・関数・名前の文字列・`local` で渡す書き方は違反にする。方針の文字列に `\`（`\u002a` などの別の書き方）があれば、それだけで違反にする。heredoc（文書をそのまま埋める書き方）の終わりの印は、Terraform の名前の決まり（`-` や日本語も使える）で読む
+- **実際のコード**：`tests/infra/guardrails.test.mjs`
+
+  ```js
+  const SERVERLESS_RESOURCE =
+    /^(aws_dynamodb_table\.(main|audit)\.arn|"\$\{aws_dynamodb_table\.main\.arn\}\/index\/GSI\d+"|aws_ssm_parameter\.\w+\.arn|"LOG_STREAMS")$/;
+  const CLASSIC_RESOURCE = /^aws_ssm_parameter\.\w+\.arn$/;
+  ```
+
+- **採らなかったら何が起きるか**：
+  - 「`*` を書いていないか」だけを見ると、`locals { all = "*" }` と書いて `Resource = [local.all]` で渡すと通る。EC2 の役割が、全部のパラメータ（DB の持ち主のパスワードも）を読めるようになる
+  - 監査ログの表を `"${aws_dynamodb_table.main.arn}-audit"` のように名前の文字列で指すと、「監査ログの表に書き換えの権限を渡さない」確かめを通り抜け、Lambda から監査ログを書き換えられる
+  - `"\u002a"` は Terraform では `*` と同じ意味になるが、文字としては `*` がないので見逃す
+  - 終わりの印に `-` を含む heredoc（`<<END-POLICY`）を読めないと、そのあとのブロックが全部、検査から消える
+- **外すと落ちるテスト**：`tests/infra/guardrails.test.mjs` の「別の書き方で通り抜けない（残りの4つ）」の R1〜R8（対象の形）・E1〜E5（`\` の書き方）・P1〜P8（管理ポリシーの名前）・H1〜H5（heredoc の印）。守りを1つずつ外して、それぞれ落ちることを確かめた
+- **守れていないこと・残るリスク**：文字で読む検査なので、Terraform が実際に作る値（plan の結果）までは見ない。`terraform test` の偽のプロバイダの検査と2重にしている
+- **車載ソフト開発に例えると**：MISRA C の検査で「禁止の関数名を探す」だけでなく、マクロや関数ポインタで呼ぶ別の書き方も止める。許す書き方を表で決めておき、表にないものは全部違反にする
+- **ISO/SAE 21434・TARA**：最小の権限（権限の昇格の脅威への対策）。検査の抜けを、攻撃者の書き方で1つずつ確かめるのは、侵入テストの考え方と同じ
