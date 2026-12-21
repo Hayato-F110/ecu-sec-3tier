@@ -87,6 +87,7 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+// Hook の入口（返答の終わり）：最後の返答の中の、リンクでないパスと、開けないリンクを探す
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   if (input.stop_hook_active === true) return;
