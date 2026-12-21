@@ -73,14 +73,16 @@ export const kinds = (text) => {
       i += 1;
       inString();
     } else if (rest === "<<") {
-      // 印の名前は Terraform の名前と同じ文字（英字か _ で始まり、英数字・_・- が続く）
-      const m = /^<<-?([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n/.exec(text.slice(i));
+      // 印の名前は Terraform の名前（Identifier）と同じ文字：ID_Start で始まり、ID_Continue か - が続く。
+      // 日本語などの英字以外も使える。読めない印を残すと、中の引用符が後ろのブロックを隠すため、_ で始まる名前も読む
+      // 出典：https://github.com/hashicorp/hcl/blob/main/hclsyntax/spec.md の Identifiers・Template Expressions
+      const m = /^<<-?([\p{ID_Start}_](?:\p{ID_Continue}|-)*)[ \t]*\r?\n/u.exec(text.slice(i));
       if (!m) {
         i += 1;
         continue;
       }
       // 終わりの印だけの行まで（前の空白は許す）を文字列として扱う
-      const endRe = new RegExp(`^[ \\t]*${m[1]}[ \\t]*\\r?$`, "m");
+      const endRe = new RegExp(`^[ \\t]*${m[1]}[ \\t]*\\r?$`, "mu");
       const bodyStart = i + m[0].length;
       const e = endRe.exec(text.slice(bodyStart));
       const stop = e === null ? text.length : bodyStart + e.index + e[0].length;
@@ -1343,6 +1345,10 @@ describe("別の書き方で通り抜けない（残りの4つ）", () => {
   it("H3 - や数字で始まる印は heredoc と読まない", () => {
     const k = kinds("a = <<-1X\nb\n");
     assert.equal(k[k.length - 2], "c");
+  });
+  it("H5 印に日本語の文字を使った heredoc のあとのブロックを見逃さない（2回目のレビューのあとに追加）", () => {
+    assert.equal(sshKey(heredoc("<<終わり", "終わり", '  say "hi')).length, 1);
+    assert.equal(sshKey(heredoc("<<-終わり-X", "  終わり-X", '  say "hi')).length, 1);
   });
   it("H4 前の空白を許す形（<<-）で、印に - を含む", () =>
     assert.equal(sshKey(heredoc("<<-END-POLICY", "    END-POLICY")).length, 1));
