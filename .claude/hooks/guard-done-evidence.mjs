@@ -212,6 +212,7 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+// Hook の入口：「完了」への遷移のときだけ、この会話の記録（transcript）から証拠の表のコメントを探す
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   const transition = asTransition(input.tool_name, input.tool_input);

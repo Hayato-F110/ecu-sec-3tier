@@ -462,6 +462,7 @@ class SqlRepository:
 
     # ---- 版と入力 ----
 
+    # lock=True は行のロック（SELECT … FOR UPDATE）。同時の保存・承認を1つずつにする
     def open_version(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
         query = select(Assessment).where(
             Assessment.ecu_id == ecu_id, Assessment.status.in_(OPEN_STATUSES)
@@ -482,6 +483,7 @@ class SqlRepository:
         return self.session.scalars(query).one_or_none()
 
     def db_now(self) -> datetime:
+        """DB の時計（取引の開始の時刻）。アプリの時計を使うと、DB が付ける日時と前後しうる"""
         return self.session.scalar(select(func.now()))
 
     def approved_version_numbers(self, ecu_id: int) -> list[int]:
@@ -612,6 +614,8 @@ class SqlRepository:
         return self.session.get(MeasureItem, item_id) is not None
 
     def question_in_version(self, assessment_id: int, comment_id: int) -> Comment | None:
+        """回答の親にできる質問か。同じ版の中だけを探す
+        （他社・ほかの ECU の番号は、存在しない番号と同じ扱い）"""
         return self.session.scalars(
             select(Comment).where(
                 Comment.id == comment_id,
@@ -621,6 +625,7 @@ class SqlRepository:
         ).one_or_none()
 
     def question_of_ecu_exists(self, ecu_id: int, comment_id: int) -> bool:
+        """同じ ECU の前の版の質問か（「版が変わった」と伝えるため。ほかの ECU は探さない）"""
         found = self.session.scalar(
             select(Comment.id)
             .join(Assessment, Assessment.id == Comment.assessment_id)

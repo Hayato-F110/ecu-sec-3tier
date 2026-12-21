@@ -499,6 +499,7 @@ const readStdin = async () => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+// Hook の入口：Bash・PowerShell は aws CLI の操作を、Write・Edit は .tf に書く中身を見る
 const main = async () => {
   const input = JSON.parse((await readStdin()) || "{}");
   const toolName = input.tool_name;
@@ -528,6 +529,7 @@ const main = async () => {
     process.exit(BLOCK);
   }
 
+  // .tf の書き込み：やらないもの（NAT Gateway など）は止め、大きいインスタンスは確認を出す
   const filePath = String(toolInput.file_path ?? "");
   if (!/\.tf$/.test(filePath)) return;
   const { block, ask } = checkTerraform(writtenText(toolName, toolInput));

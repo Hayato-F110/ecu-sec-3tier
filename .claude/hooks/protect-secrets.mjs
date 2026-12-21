@@ -302,6 +302,7 @@ const main = async () => {
   const toolName = input.tool_name;
   const toolInput = input.tool_input ?? {};
 
+  // 1. 読む・書く場所 → 2. コマンドでの写し → 3. 書く中身に秘密がないか、の順に見る。どれか1つで止める
   for (const candidate of collectPathCandidates(toolName, toolInput)) {
     if (candidate === "") continue;
     const reason = findPathReason(candidate, cwd, root);

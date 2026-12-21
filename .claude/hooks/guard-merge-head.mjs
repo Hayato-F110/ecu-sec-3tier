@@ -334,6 +334,7 @@ export const run = (input, viewPr) => {
           "CI が終わってから、--auto なしでマージしてください。",
       };
     }
+    // PR の最後のコミットと説明を gh から読む。読めなければ確かめられないので、通さずに止める
     let pr;
     try {
       pr = viewPr({ target: m.target, repo: m.repo, dir: m.dir });
@@ -355,6 +356,7 @@ export const run = (input, viewPr) => {
   return { block: false, message: "" };
 };
 
+// gh pr view で、最後のコミット（headRefOid）と説明を読む。テストでは、この関数を差し替える
 const ghView =
   (cwd) =>
   ({ target, repo, dir }) =>

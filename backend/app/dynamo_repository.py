@@ -921,6 +921,7 @@ class DynamoRepository:
         return [a for a in self._versions(ecu_id) if a.status == "approved"]
 
     def open_version(self, ecu_id: int, *, lock: bool = False) -> Assessment | None:
+        # lock は、PostgreSQL の行のロックの代わりに、ECU の印を確定のときの条件に入れる（lock_ecu）
         found = [a for a in self._versions(ecu_id) if a.status in OPEN_STATUSES]
         if lock:
             self.lock_ecu(ecu_id)
@@ -942,6 +943,7 @@ class DynamoRepository:
         versions = self._versions(ecu_id)
         return versions[-1].version if versions else None
 
+    # 一覧の画面用：ECU ごとに版を読む（DynamoDB には複数の ECU をまとめて絞る問い合わせがないため）
     def newest_version_by_ecu(self, ecu_ids: list[int]) -> dict[int, Assessment]:
         out = {}
         for ecu_id in ecu_ids:
@@ -1086,6 +1088,7 @@ class DynamoRepository:
     def comments_of_version(
         self, assessment_id: int, reader_id: int
     ) -> list[tuple[Comment, str, int | None]]:
+        """版のコメントと、書いた人の会社名・既読か。既読はコメントごとでなく、版の分を1回の問い合わせで読む"""
         read = self._read_ids(reader_id, assessment_id)
         out = []
         for comment in self._comments(assessment_id):
@@ -1095,6 +1098,8 @@ class DynamoRepository:
         return out
 
     def question_in_version(self, assessment_id: int, comment_id: int) -> Comment | None:
+        """回答の親にできる質問か。同じ版の中だけを探す
+        （他社・ほかの ECU の番号は、存在しない番号と同じ扱い）"""
         return next(
             (
                 c
@@ -1120,6 +1125,7 @@ class DynamoRepository:
         body: str,
         created_at: datetime | None = None,
     ) -> Comment:
+        # 版の項目と同じ区画（PK）に置き、版を読むときにコメントもまとめて読めるようにする
         pk, _ = self._version_keys[assessment_id]
         version = self._version_of(assessment_id).version
         comment = Comment(

@@ -81,6 +81,7 @@ export const splitCommands = (command, tool) => {
         }
         i += 1;
       } else if (c === "'") {
+        // 引用符の中は、区切りの記号（; && |）も文字として1つの語に入れる。"…" の中の $( … ) は、中のコマンドも読む
         const end = s.indexOf("'", i + 1);
         add(s.slice(i + 1, end < 0 ? s.length : end));
         i = end < 0 ? s.length : end + 1;

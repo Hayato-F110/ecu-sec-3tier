@@ -343,6 +343,7 @@ export const AssessmentForm = ({
   // 書きかけがなくなったら、知らせも消す。また書き始めても、承認を押し直すまで出さない。
   // 描画の途中で状態を合わせる書き方（React の「props が変わったときに state を合わせる」）
   if (answerNotice && !unsentAnswer) setAnswerNotice(false);
+  // 書きかけの回答があるうちは承認の API を呼ばず、知らせだけを出す（理由は上の unsentAnswer）
   const onApprove = () => {
     setAnswerNotice(unsentAnswer);
     if (!unsentAnswer)
@@ -370,6 +371,7 @@ export const AssessmentForm = ({
         error={errorFor(saveError, target)}
         conflict={conflict}
       />
+      {/* 申請・承認・差し戻しのボタン。押せるかは rights（役割と版の状態）で決め、API も同じ決まりで確かめる */}
       <WorkflowActions
         rights={rights}
         busy={busy}
