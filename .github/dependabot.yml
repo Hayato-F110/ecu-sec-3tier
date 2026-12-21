@@ -15,7 +15,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     commit-message:
-      prefix: "SC3-89" # コミットと PR の題の先頭に課題キーを付ける（CLAUDE.md の決まり。SC3-89 は依存の更新の課題）
+      prefix: "SC3-89" # コミットと PR の題の先頭に課題キーを付ける（CLAUDE.md の決まり。依存の更新をまとめる課題のキー）
 
   - package-ecosystem: "npm" # frontend の package.json と package-lock.json
     directory: "/frontend"
