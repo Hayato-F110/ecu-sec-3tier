@@ -299,19 +299,21 @@ const actionsOf = (statement) => {
 // ログの置き場所の「:*」は、rolePolicy で "LOG_STREAMS" に置き換えてから読む
 const SERVERLESS_RESOURCE =
   /^(aws_dynamodb_table\.(main|audit)\.arn|"\$\{aws_dynamodb_table\.main\.arn\}\/index\/GSI\d+"|aws_ssm_parameter\.\w+\.arn|"LOG_STREAMS")$/;
+// 従来型の EC2 の方針で、Resource に書いてよい形（SSM のパラメータの参照だけ。* を別の所の値から渡す書き方を止める）
+const CLASSIC_RESOURCE = /^aws_ssm_parameter\.\w+\.arn$/;
 
-/** 文1つの Resource が、決まった形の参照1つか、その並び（1つ以上）か */
-const resourcesOk = (statement) => {
+/** 文1つの Resource が、決まった形（allowed）の参照1つか、その並び（1つ以上）か */
+const resourcesOk = (statement, allowed) => {
   const value = valueOf(statement, "Resource");
   if (value === null) return false;
   if (value[0] !== "[") {
     const single = /^[^,\r\n]*/.exec(value)[0].trim();
-    return SERVERLESS_RESOURCE.test(single);
+    return allowed.test(single);
   }
   const list = splitAtClose(value, 0);
   if (list === null || !VALUE_END.test(list.rest)) return false;
   const items = list.inner.split(",").map((r) => r.trim()).filter(Boolean);
-  return items.length > 0 && items.every((r) => SERVERLESS_RESOURCE.test(r));
+  return items.length > 0 && items.every((r) => allowed.test(r));
 };
 
 /** 方針を、文1つずつの { statement, actions } にする。1つでも読めなければ null */
@@ -386,7 +388,7 @@ const lambdaPolicy = (read) => {
     .filter(({ statement }) => /aws_dynamodb_table\.audit\b/.test(statement))
     .map(({ actions }) => actions.filter((a) => !['"dynamodb:PutItem"', '"dynamodb:Query"'].includes(a)))
     .filter((bad) => bad.length > 0);
-  const badResources = read.filter(({ statement }) => !resourcesOk(statement)).length;
+  const badResources = read.filter(({ statement }) => !resourcesOk(statement, SERVERLESS_RESOURCE)).length;
   return [
     ...when(extra.length > 0, `Lambda の役割に、API が使わない操作（${extra.join("・")}）`),
     ...when(badResources > 0, `Lambda の役割の Resource が決まった参照の形でない文が ${badResources} 個`),
@@ -408,9 +410,13 @@ const rolePolicy = (b, { serverless }) => {
   if (read === null)
     return ["IAM の方針を読み取れない（policy = jsonencode({ … }) に、文ごとの Action を決まった文字で書く）"];
   if (serverless) return lambdaPolicy(read);
-  return read
-    .filter(({ actions }) => actions.some((a) => a !== '"ssm:GetParameter"'))
-    .map(() => "IAM の方針の action は ssm:GetParameter だけ");
+  const badResources = read.filter(({ statement }) => !resourcesOk(statement, CLASSIC_RESOURCE)).length;
+  return [
+    ...read
+      .filter(({ actions }) => actions.some((a) => a !== '"ssm:GetParameter"'))
+      .map(() => "IAM の方針の action は ssm:GetParameter だけ"),
+    ...when(badResources > 0, `IAM の方針の Resource が SSM のパラメータの参照でない文が ${badResources} 個`),
+  ];
 };
 
 // 方針・管理ポリシーの、ほかの付け方（方針の確かめを通り抜けるため、使わない）
@@ -1279,6 +1285,12 @@ describe("別の書き方で通り抜けない（残りの4つ）", () => {
       `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${ADMIN}"\n  x = <<EOT\npolicy_arn = "${SSM_CORE}"\nEOT\n}\n`,
       1,
     ],
+    [
+      "P8 許した名前が外側にあり、heredoc の中に別の policy_arn の行がある（誤って止めない）",
+      [CLASSIC],
+      `resource "aws_iam_role_policy_attachment" "a" {\n  role       = aws_iam_role.app.id\n  policy_arn = "${SSM_CORE}"\n  lifecycle {\n    precondition {\n      condition     = true\n      error_message = <<EOT\npolicy_arn = "x"\nEOT\n    }\n  }\n}\n`,
+      0,
+    ],
     // 2. サーバーレスの方針の Resource は、決まった参照の形だけ
     ["R5 今の方針と同じ形", [SERVERLESS], lambda(), 0],
     [
@@ -1294,11 +1306,24 @@ describe("別の書き方で通り抜けない（残りの4つ）", () => {
     ["R6 Resource が空", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "[]")), 1],
     ["R6 Resource がない", [SERVERLESS], lambda('      { Effect = "Allow", Action = ["dynamodb:GetItem"] },'), 1],
     ["R6 Resource のあとに取り出しの式", [SERVERLESS], lambda(stmt('"dynamodb:GetItem"', "[aws_dynamodb_table.main.arn][var.n]")), 1],
-    ["R7 従来型の Resource は今までどおり", [CLASSIC], policy(stmt('"ssm:GetParameter"', "[aws_ssm_parameter.db.arn]")), 0],
+    // 従来型も、SSM のパラメータの参照だけ（レビューのあとにオーナーが範囲に足した。* を別の所の値から渡す書き方を止める）
+    ["R7 従来型：SSM のパラメータの参照", [CLASSIC], policy(stmt('"ssm:GetParameter"', "[aws_ssm_parameter.db.arn, aws_ssm_parameter.jwt_secret.arn]")), 0],
+    ["R7 従来型：参照1つを角かっこなしで", [CLASSIC], policy(stmt('"ssm:GetParameter"', "aws_ssm_parameter.db.arn")), 0],
+    ["R8 従来型：Resource を local で渡す（local の中身が *）", [CLASSIC], `locals {\n  all = "*"\n}\n${policy(stmt('"ssm:GetParameter"', "[local.all]"))}`, 1],
+    ["R8 従来型：Resource が変数", [CLASSIC], policy(stmt('"ssm:GetParameter"', "var.arns")), 1],
+    ["R8 従来型：Resource が名前の文字列", [CLASSIC], policy(stmt('"ssm:GetParameter"', '["arn:aws:ssm:ap-northeast-1:111122223333:parameter/x"]')), 1],
+    ["R8 従来型：Resource に DynamoDB の表", [CLASSIC], policy(stmt('"ssm:GetParameter"', "[aws_dynamodb_table.main.arn]")), 1],
+    ["R8 従来型：Resource がない", [CLASSIC], policy('      { Effect = "Allow", Action = ["ssm:GetParameter"] },'), 1],
     // 4. 方針の文字列に \ があれば違反
     ["E1 Resource に \\u002a", BOTH, policy(stmt('"ssm:GetParameter"', '["\\u002a"]')), 1],
     ["E2 Action に \\u0050", BOTH, policy(stmt('"ssm:Get\\u0050arameter"', "[aws_ssm_parameter.db.arn]")), 1],
     ["E3 Resource に \\*", BOTH, policy(stmt('"ssm:GetParameter"', '["arn:aws:ssm:x:1:parameter/\\*"]')), 1],
+    [
+      "E5 条件の値に \\（ほかの決まりでは止まらない所）",
+      BOTH,
+      policy('      { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = [aws_ssm_parameter.db.arn], Condition = { StringLike = { "ssm:x" = "a\\u002a" } } },'),
+      1,
+    ],
     ["E4 \\ のない方針", BOTH, policy(stmt('"ssm:GetParameter"', "[aws_ssm_parameter.db.arn]")), 0],
     ["C2 方針でないブロックの \\", ["x.tf"], 'locals {\n  a = "x\\\\y"\n}\nresource "aws_lambda_function" "f" {\n  description = "a\\"b"\n}\n', 0],
   ]);
