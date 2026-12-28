@@ -6,10 +6,10 @@ description = "ECU セキュリティ対策状況の管理システムの API（
 requires-python = ">=3.14"
 dependencies = [
     "alembic==1.20.1",
-    "boto3==1.45.3",
-    "fastapi==0.168.3",
+    "boto3==1.45.8",
+    "fastapi==0.168.4",
     "mangum==0.22.0",
-    "psycopg[binary]==3.3.10",
+    "psycopg[binary]==3.3.11",
     "pwdlib[bcrypt]==0.4.2",
     "pydantic-settings==2.16.4",
     "pyjwt==2.15.1",
@@ -55,7 +55,7 @@ known-first-party = ["app", "tests"]
 
 [dependency-groups]
 dev = [
-    "httpx2==2.18.1",
+    "httpx2==2.18.2",
     "pytest>=9.2.0",
     "pyyaml==6.0.5",
     "ruff>=0.17.6",
